@@ -214,6 +214,7 @@ static __thread uint8_t* rt_http_pool_ptr[RT_HTTP_BUF_POOL];
 static __thread size_t rt_http_pool_cap[RT_HTTP_BUF_POOL];
 static __thread int rt_http_pool_n;
 static int g_rt_http_tcp_nodelay = 1;
+static int g_rt_http_sockbuf = 4096;
 static __thread int g_rt_http_in_continuation;
 static __thread uint32_t g_rt_http_gpu_gen;
 static __thread uint32_t g_rt_http_gpu_timer_gen;
@@ -669,19 +670,35 @@ static RT_UNUSED void rt_http_arm_recv(rt_http_ring* r, rt_http_conn* c, bool* n
     rt_http_mark_submit(r, need_submit);
 }
 
-static RT_UNUSED void rt_http_queue_nodelay(rt_http_ring* r, rt_http_conn* c, bool* need_submit) {
+static RT_UNUSED void rt_http_queue_setsockopt(rt_http_ring* r, rt_http_conn* c, uint32_t level, uint32_t optname, void* val, uint32_t len, bool* need_submit) {
     struct io_uring_sqe* sqe = rt_http_get_sqe(r);
     if (sqe == NULL) return;
     memset(sqe, 0, sizeof(*sqe));
     sqe->opcode = IORING_OP_URING_CMD;
     sqe->fd = c->fd;
     sqe->cmd_op = SOCKET_URING_OP_SETSOCKOPT;
-    sqe->addr = ((uint64_t)TCP_NODELAY << 32) | (uint32_t)IPPROTO_TCP;
-    sqe->file_index = (uint32_t)sizeof(g_rt_http_tcp_nodelay);
-    sqe->addr3 = (uint64_t)(uintptr_t)&g_rt_http_tcp_nodelay;
+    sqe->addr = ((uint64_t)optname << 32) | level;
+    sqe->file_index = len;
+    sqe->addr3 = (uint64_t)(uintptr_t)val;
     sqe->flags = IOSQE_FIXED_FILE;
     sqe->user_data = rt_http_ud(RT_HTTP_OP_SOCKOPT, (unsigned)r->index, (unsigned)c->slot);
     rt_http_mark_submit(r, need_submit);
+}
+
+static RT_UNUSED void rt_http_queue_nodelay(rt_http_ring* r, rt_http_conn* c, bool* need_submit) {
+    rt_http_queue_setsockopt(r, c, IPPROTO_TCP, TCP_NODELAY, &g_rt_http_tcp_nodelay, sizeof(g_rt_http_tcp_nodelay), need_submit);
+}
+
+/* Autotuned socket buffers grow when the core falls behind and can exhaust a
+   2 GB limit. 16 KB is enough for these requests and responses. */
+static RT_UNUSED void rt_http_cap_sockbuf(rt_http_ring* r, rt_http_conn* c, bool* need_submit) {
+    if (r->fixed) {
+        rt_http_queue_setsockopt(r, c, SOL_SOCKET, SO_RCVBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf), need_submit);
+        rt_http_queue_setsockopt(r, c, SOL_SOCKET, SO_SNDBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf), need_submit);
+        return;
+    }
+    (void)setsockopt(c->fd, SOL_SOCKET, SO_RCVBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf));
+    (void)setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf));
 }
 
 static RT_UNUSED void rt_http_arm_accept(rt_http_ring* r, int multi, bool* need_submit) {
@@ -700,6 +717,48 @@ static RT_UNUSED void rt_http_arm_accept(rt_http_ring* r, int multi, bool* need_
     if (multi) r->multi_on = 1;
     else r->singles++;
     rt_http_mark_submit(r, need_submit);
+}
+
+static RT_UNUSED int rt_http_read_ll(const char* path, long long* out) {
+    FILE* f = fopen(path, "r");
+    if (f == NULL) return 0;
+    char buf[64];
+    if (fgets(buf, (int)sizeof(buf), f) == NULL) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    if (strncmp(buf, "max", 3) == 0) return 0;
+    *out = atoll(buf);
+    return 1;
+}
+
+static RT_UNUSED int rt_http_cgroup_mem(long long* current, long long* limit) {
+    static char path_cur[640];
+    static char path_max[640];
+    static int ready = 0;
+    if (ready == 0) {
+        ready = -1;
+        FILE* f = fopen("/proc/self/cgroup", "r");
+        if (f != NULL) {
+            char line[512];
+            while (fgets(line, (int)sizeof(line), f) != NULL) {
+                char* sep = strstr(line, "::");
+                if (sep == NULL) continue;
+                char* rel = sep + 2;
+                size_t n = strcspn(rel, "\n");
+                if (n == 0 || n > 400) continue;
+                rel[n] = '\0';
+                if (snprintf(path_cur, sizeof(path_cur), "/sys/fs/cgroup%s/memory.current", rel) < 0) continue;
+                if (snprintf(path_max, sizeof(path_max), "/sys/fs/cgroup%s/memory.max", rel) < 0) continue;
+                ready = 1;
+                break;
+            }
+            fclose(f);
+        }
+    }
+    if (ready != 1) return 0;
+    return rt_http_read_ll(path_cur, current) && rt_http_read_ll(path_max, limit);
 }
 
 static RT_UNUSED int rt_http_mem_ok(void) {
@@ -722,6 +781,13 @@ static RT_UNUSED int rt_http_mem_ok(void) {
     if (end == env || floor_mb <= 0) {
         cached_ok = 1;
         return 1;
+    }
+    long long cg_cur = 0;
+    long long cg_max = 0;
+    if (rt_http_cgroup_mem(&cg_cur, &cg_max) && cg_max > cg_cur) {
+        long free_mb = (long)((cg_max - cg_cur) / (1024LL * 1024LL));
+        cached_ok = (free_mb >= floor_mb);
+        return cached_ok;
     }
     struct sysinfo si;
     if (sysinfo(&si) == 0) {
@@ -1530,6 +1596,7 @@ static RT_UNUSED void rt_http_on_accept(rt_http_ring* r, unsigned kind, int res,
         int one = 1;
         (void)setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     }
+    rt_http_cap_sockbuf(r, c, need_submit);
     rt_http_arm_recv(r, c, need_submit);
     rt_http_maybe_grow(r->worker);
     rt_http_arm_accepts(r, need_submit);
@@ -1656,7 +1723,7 @@ static RT_UNUSED void rt_http_drain_cq(rt_http_ring* r) {
             if (slot < r->nslots && r->conns[slot].in_use) {
                 rt_http_queue_fixed_close(r, &r->conns[slot], &need_submit);
             }
-        } else if (op == RT_HTTP_OP_SHUTDOWN) {
+        } else if (op == RT_HTTP_OP_SHUTDOWN || op == RT_HTTP_OP_SOCKOPT) {
             (void)res;
         } else if (op == RT_HTTP_OP_CLOSE) {
             if (slot < r->nslots) {
