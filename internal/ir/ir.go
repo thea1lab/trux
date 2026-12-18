@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -47,13 +48,24 @@ type Stmt interface {
 	stmtNode()
 }
 
+// A BlockLocal is shared by a nested declaration and all its uses. Taking
+// its address anywhere in the block changes storage from the declaration
+// onward, including uses before the first &. Function locals and parameters
+// already live until return.
+type BlockLocal struct {
+	Offset       int
+	AddressTaken bool
+}
+
 type LetBinding struct {
-	Pos  token.Position
-	Name string
-	Type ast.Type
+	Local *BlockLocal `json:",omitempty"`
+	Pos   token.Position
+	Name  string
+	Type  ast.Type
 }
 
 type LetStmt struct {
+	Local    *BlockLocal `json:",omitempty"`
 	Name     string
 	Pos      token.Position
 	Type     ast.Type
@@ -73,11 +85,13 @@ type ReturnStmt struct {
 func (*ReturnStmt) stmtNode() {}
 
 type AssignTarget struct {
-	Pos  token.Position
-	Name string
+	Local *BlockLocal `json:",omitempty"`
+	Pos   token.Position
+	Name  string
 }
 
 type AssignStmt struct {
+	Local   *BlockLocal `json:",omitempty"`
 	Name    string
 	Pos     token.Position
 	Targets []AssignTarget
@@ -375,6 +389,7 @@ type Expr interface {
 }
 
 type IdentExpr struct {
+	Local  *BlockLocal `json:",omitempty"`
 	Name   string
 	Typ    ast.Type
 	Origin types.Origin
@@ -1154,6 +1169,7 @@ func (u *usedTypes) note(typ ast.Type) {
 }
 
 type builder struct {
+	locals       map[string]*BlockLocal
 	accesses     *kernelAccesses
 	bufferWrites map[string]bool
 	current      string
@@ -1241,6 +1257,45 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 	return out, nil
 }
 
+// The builder has value receivers, so entering a scope only replaces the
+// local name map for that block. Outer declarations remain shared.
+func (b builder) nestedLocals() map[string]*BlockLocal {
+	if b.locals == nil {
+		return make(map[string]*BlockLocal)
+	}
+	return maps.Clone(b.locals)
+}
+
+func (b builder) declare(name string, pos token.Position) *BlockLocal {
+	if b.locals == nil || name == "_" || name == "" {
+		return nil
+	}
+	local := &BlockLocal{Offset: pos.Offset}
+	b.locals[name] = local
+	return local
+}
+
+func markAddressTaken(operand Expr) {
+	// Fields of a value struct live inside the containing local. Following
+	// a pointer or indexing a collection reaches separate storage.
+	for {
+		switch v := operand.(type) {
+		case *IdentExpr:
+			if v.Local != nil {
+				v.Local.AddressTaken = true
+			}
+			return
+		case *FieldExpr:
+			if _, ok := v.Object.Type().(*ast.PointerType); ok {
+				return
+			}
+			operand = v.Object
+		default:
+			return
+		}
+	}
+}
+
 func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 	switch stmt := stmt.(type) {
 	case *ast.LetStmt:
@@ -1262,12 +1317,14 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		var bindings []LetBinding
 		for _, binding := range stmt.Bindings {
 			bindings = append(bindings, LetBinding{
-				Pos:  binding.Pos,
-				Name: binding.Name,
-				Type: binding.Type,
+				Local: b.declare(binding.Name, binding.Pos),
+				Pos:   binding.Pos,
+				Name:  binding.Name,
+				Type:  binding.Type,
 			})
 		}
 		return &LetStmt{
+			Local:    b.locals[stmt.Name],
 			Name:     stmt.Name,
 			Pos:      stmt.Start,
 			Type:     stmt.Type,
@@ -1299,11 +1356,13 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		var targets []AssignTarget
 		for _, t := range stmt.Targets {
 			targets = append(targets, AssignTarget{
-				Pos:  t.Pos,
-				Name: t.Name,
+				Local: b.locals[t.Name],
+				Pos:   t.Pos,
+				Name:  t.Name,
 			})
 		}
 		return &AssignStmt{
+			Local:   b.locals[stmt.Name],
 			Name:    stmt.Name,
 			Pos:     stmt.Start,
 			Targets: targets,
@@ -1365,6 +1424,7 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		}
 		return &IfStmt{Pos: stmt.Pos(), Condition: condition, Then: thenStmts, Else: elseStmts}, nil
 	case *ast.ForStmt:
+		b.locals = b.nestedLocals()
 		var init Stmt
 		if stmt.Init != nil {
 			var err error
@@ -1667,7 +1727,7 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		}
 		return &MakeExpr{Len: length, Typ: typ, Origin: origin}, nil
 	case *ast.IdentExpr:
-		return &IdentExpr{Name: expr.Name, Typ: typ, Origin: origin}, nil
+		return &IdentExpr{Local: b.locals[expr.Name], Name: expr.Name, Typ: typ, Origin: origin}, nil
 	case *ast.CallExpr:
 		if gpuSig, ok := b.info.GPUCalls[expr]; ok {
 			if b.gpu != nil {
@@ -1796,6 +1856,9 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		operand, err := b.buildExpr(expr.Operand)
 		if err != nil {
 			return nil, err
+		}
+		if expr.Operator == "&" {
+			markAddressTaken(operand)
 		}
 		return &UnaryExpr{Operator: expr.Operator, Operand: operand, Pos: expr.Start, Typ: typ, Origin: origin}, nil
 	case *ast.FieldExpr:
@@ -1984,6 +2047,7 @@ func (b builder) buildHTTPExpr(expr *ast.CallExpr, sig types.HTTPCallSig, typ as
 }
 
 func (b builder) buildStmts(stmts []ast.Statement) ([]Stmt, error) {
+	b.locals = b.nestedLocals()
 	out := make([]Stmt, 0, len(stmts))
 	for _, stmt := range stmts {
 		irStmt, err := b.buildStmt(stmt)

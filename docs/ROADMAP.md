@@ -1,0 +1,987 @@
+# Trux engineering roadmap
+
+The P0 pointer lifetime fixes and MEM-03 loop temporary reclamation are complete. The optimized block example now prints `42` instead of reading an out-of-scope C local, indirect pointer and string parameter stores copy into durable storage, and updating a scalar struct field in the 128-iteration slice benchmark now uses 2.2 MiB instead of 128.9 MiB.
+
+We can keep the C and CUDA backends and the [arena memory model](ARENAS.md). The next priorities are predictable memory use, numeric conversions and types, GPU performance, and the standard library.
+
+## How to use this tracker
+
+The review covers commit `3cdfc96` on December 18, 2026. We reproduced MEM-01 through MEM-04 and measured GPU-01. The remaining work is a proposed sequence. Names and APIs in the proposals are open for discussion.
+
+| Priority | Work | Evidence to collect |
+| --- | --- | --- |
+| P0 | [Pointer lifetimes](#p0-pointer-lifetimes) | Regression test and generated C |
+| P1 | [Memory use](#p1-memory-use) | Peak memory as the workload grows |
+| P1 | [GPU access tracking](#p1-gpu-access-tracking) | Kernel timings and race tests |
+| Next | [Compiler and language work](#compiler-and-language-work) | Tests, examples, and updated specifications |
+| Next | [GPU programming and inference](#gpu-programming-and-inference) | CPU comparisons and transfer counts |
+| Later | [Larger applications](#larger-applications) | Designs and end-to-end examples |
+
+When we close an item, check its box and add a link to the change and the test or measurement that verifies it. Keep the original numbers below so we can compare results. See [verification and known limits](OPEN_ISSUES.md) for dependencies and test commands.
+
+## Findings and causes
+
+The [original engineering review](#original-engineering-review) records the investigation, benchmark results and recommendations. Use the numbered tasks here to track progress. The checklist in the review preserves the original priorities.
+
+| Task | What we observed | Why it happens |
+| --- | --- | --- |
+| [MEM-01 and MEM-02](#p0-pointer-lifetimes) | A pointer read returned `0` after a block ended. Returning the address from a function produced `42`. | The return path copies the local into the result arena. The block assignment leaves a pointer to a C local whose lifetime ends at the closing brace. |
+| [MEM-03](#loop-temporaries) | Updating a struct field raised peak memory from 2.2 to 128.9 MiB. | The compiler treats every field store as a possible escape. It skips reclaiming the temporary slice even though only an integer survives. |
+| [MEM-04](#string-construction) | Building a 16,000-byte string used 123.1 MiB of process memory. | Each append copies the previous string. The arena keeps every prefix until the function returns. |
+| [GPU-01 and GPU-02](#p1-gpu-access-tracking) | The offset kernel took 309 microseconds per launch versus 55 for direct indexing. | The compiler recognizes `dst[i]` as independent. For `dst[i + base]` it adds runtime tracking even when `base` is zero. The timing also includes the extra arithmetic. |
+| [MODEL-01 and MODEL-02](#transformer-generation) | Each generation step repeats work and transfers data between the CPU and GPU. | The CPU selects tokens from downloaded logits, and the forward pass recomputes earlier positions. We measured total generation time, so the separate costs still need profiling. |
+
+## P0 Pointer lifetimes
+
+- [x] MEM-01. Prevent a pointer from outliving the local variable it refers to.
+
+Save this as `block.tx` and run `./bin/trux run block.tx` after `make build`.
+
+```go
+package main
+
+func main() int {
+  let p *int = nil
+  if true {
+    let x int = 42
+    p = &x
+  }
+  print(*p)
+  return 0
+}
+```
+
+The [IR builder](../internal/ir/ir.go#L1278) tracks which declaration each address refers to, and the [type checker](../internal/types/types.go#L915) preserves target origins across nested value-struct fields. The [C emitter](../internal/codegen/c/c.go#L1000) allocates addressed block locals in the function frame when the declaration runs, keeps by-value local struct writes in the frame, and [copies dynamic parameter values](../internal/codegen/c/c.go#L1939) when storing through caller pointers or `mut` collections.
+
+The example printed `42` with GCC `-O3` and with AddressSanitizer and UndefinedBehaviorSanitizer. The [arena runtime](../internal/runtime/c/rt.go#L38) now poisons released and rewound frame regions under AddressSanitizer, and the [sanitizer script](../benchmarks/runtime/sanitize.sh#L7) enables `detect_stack_use_after_return=1`. The [block pointer tests](../internal/codegen/c/c_test.go#L1894) and [durable store tests](../internal/codegen/c/c_test.go#L2019) check generated storage, aliases, fields, multi-value returns, shadowed names and nested loops.
+
+- [x] MEM-02. Reconcile the [arena notes](ARENAS.md#pointers-to-locals) and the [memory guide](../website/content/docs/guide/memory.md#pointers-to-locals).
+
+A block exit preserves the local and its aliases. On `return &x`, the caller receives a pointer to a copy in the result arena. The [ownership benchmark](../benchmarks/runtime/ownership.tx#L85) exercises both paths along with indirect parameter stores, and the [code generation tests](../internal/codegen/c/c_test.go#L1894) check the return and durable copies.
+
+## P1 Memory use
+
+### Loop temporaries
+
+- [x] MEM-03. Reclaim temporary allocations when a loop only updates a scalar field.
+
+Save this as `loop.tx`. Each iteration allocates a temporary 1 MiB slice.
+
+```go
+package main
+
+type State struct { total int }
+
+func main() int {
+  let s State = State{total: 0}
+  for let i int = 0; i < 128; i = i + 1 {
+    let x []int = make([]int, 131072)
+    x[i] = i
+    s.total = s.total + x[i]
+  }
+  print(s.total)
+  return 0
+}
+```
+
+For the comparison, replace the declaration of `s` with `let total int = 0` and replace every `s.total` with `total`. Save it as `scalar.tx`. Measure each executable separately from compilation.
+
+```sh
+./bin/trux build -o /tmp/trux-loop loop.tx
+./bin/trux build -o /tmp/trux-scalar scalar.tx
+/usr/bin/time -f '%M KiB' /tmp/trux-loop
+/usr/bin/time -f '%M KiB' /tmp/trux-scalar
+```
+
+| Accumulator | Output | Original peak memory | Peak memory after fix |
+| --- | ---: | ---: | ---: |
+| Local integer (128 iterations) | 8128 | 2.2 MiB | 2.1 MiB |
+| Integer field (128 iterations) | 8128 | 128.9 MiB | 2.2 MiB |
+| Integer field (512 iterations) | 130816 | not measured | 2.2 MiB |
+
+The [loop analysis](../internal/codegen/c/c.go#L374) previously treated every field or pointer store as a possible escape and disabled frame rewinding. It now inspects side effects in the target and value, whether the stored value references frame memory, and whether a dynamic write stays inside a non-addressed struct declared in the same iteration. [Rewinding](../internal/runtime/c/rt.go#L487) also returns extra iteration chunks to the context pool so the active chunk chain matches the saved mark.
+
+The [chunk reuse test](../internal/codegen/c/c_test.go#L2094) verifies that 128 iterations of 1 MiB slice allocations reuse a single chunk across scalar field, pointer and struct-literal updates. The [escape counterexamples](../internal/codegen/c/c_test.go#L2134) and [ownership sanitizer benchmark](../benchmarks/runtime/ownership.tx#L129) verify that slices stored into outer struct fields, pointers, copied local structs or side-effecting target expressions prevent rewinding and remain readable.
+
+### String construction
+
+- [ ] MEM-04. Add a string builder with geometric capacity growth and use it in [transformer token decoding](../examples/projects/tiny_transformer/main.tx#L709).
+
+Save this as `string.tx` to measure repeated concatenation.
+
+```go
+package main
+import "io"
+
+func main() int {
+  let n int = io.readInt()
+  let result string = ""
+  for let i int = 0; i < n; i = i + 1 {
+    result = result + "x"
+  }
+  print(len(result))
+  return 0
+}
+```
+
+```sh
+./bin/trux build -o /tmp/trux-string string.tx
+for n in 4000 8000 16000; do
+  echo "$n" | /usr/bin/time -f '%M KiB' /tmp/trux-string
+done
+```
+
+| Final length in bytes | Peak resident memory |
+| ---: | ---: |
+| 4,000 | 8.8 MiB |
+| 8,000 | 31.5 MiB |
+| 16,000 | 123.1 MiB |
+
+[Concatenation](../internal/runtime/c/rt.go#L983) copies the entire prefix on every append. The arena retains the old prefixes, so doubling the output roughly quadruples peak memory. Compare the builder against this baseline. Verify identical contents and linear growth in allocated bytes. Document the cost of repeated `+` in the [memory guide](../website/content/docs/guide/memory.md#L18).
+
+### Additional memory work
+
+These are follow-up investigations. Measure the impact before choosing limits or changing ownership rules.
+
+- [ ] MEM-05. Measure [frame chunk reuse](../internal/runtime/c/rt.go#L419) after one large request followed by many small ones. Bound how many bytes a context can retain in its pool.
+- [ ] MEM-06. Count copies on function returns. Allocate directly in the result arena when safe, and preserve borrowed views and explicit `clone` semantics.
+- [ ] MEM-07. Define how cloning handles shared pointers and cycles. Test two fields pointing to one object and a self-referential structure.
+- [ ] MEM-08. Measure repeated replacement of dynamic values through pointers and `mut` parameters. Use the destination's lifetime where possible and test aliases that still reference an older value.
+- [ ] MEM-09. Add peak memory and allocation regression tests to [the runtime benchmarks](../benchmarks/runtime/). Cover the loops and strings above, and extend [sanitizer coverage](../benchmarks/runtime/sanitize.sh) to nested lifetimes.
+
+## P1 GPU access tracking
+
+- [ ] GPU-01. Extend the [independent index analysis](../internal/ir/kernel.go#L36) to recognize safe offsets, strides, rows and batch offsets.
+
+We compared two kernels with the same output. The compiler proved that the first kernel writes distinct elements. The second used [runtime tracking](../internal/runtime/c/rt.go#L1923) even when the caller passed zero for `base`.
+
+| Store | Median time per launch |
+| --- | ---: |
+| `dst[i] = i` | 55 microseconds |
+| `dst[i + base] = i` with `base = 0` | 309 microseconds |
+
+The second path took about 5.6 times as long. The comparison includes the extra arithmetic and tracking. Tracking uses one 64-bit word per watched element, initializes the words and uses atomic operations to record access.
+
+Use the [comparison program](#gpu-comparison-program) to repeat the measurement. Check stride, dimensions, integer overflow and buffer aliases before skipping tracking. Retain runtime checks whenever the compiler lacks proof. Run the [GPU safety tests](../cmd/trux/gpu_safety_test.go) in both debug and optimized modes, including overlapping accesses and aliases.
+
+- [ ] GPU-02. Explain why each launch needs tracking and which runtime conditions enable the faster path. Update [GPU documentation](GPU.md) and [known limits](OPEN_ISSUES.md) to distinguish bounds checks, compiler proofs and runtime race detection.
+
+## Compiler and language work
+
+### Phase 1. Make allocation decisions visible
+
+- [ ] COMP-01. Move ownership, escape and lifetime decisions out of [C generation](../internal/codegen/c/c.go) into a pass over typed IR. Test the allocation destination and rewind decision without inspecting generated C.
+- [ ] COMP-02. Separate C expression and collection emission from CUDA kernel and launch emission. Split arena, string, collection and GPU runtime code as those areas change.
+- [ ] COMP-03. Add allocation diagnostics, for example `trux build --explain-memory`. Show the source line, selected arena, reason for a copy and reason a loop cannot rewind.
+- [ ] COMP-04. Expose GPU-02 through a command such as `trux build --explain-gpu`.
+- [ ] COMP-05. Add runtime statistics, for example `trux run --memory-stats`. Report allocated bytes, peak usage, retained pool bytes and copies by arena.
+
+### Phase 2. Numeric types and everyday programs
+
+- [ ] LANG-01. Add explicit numeric conversions. Specify rounding, truncation, range errors and CPU/GPU behavior for boundary values.
+- [ ] LANG-02. Add `float32` and `int32` on the host and GPU. Preserve existing `float` and `int` semantics. Test arithmetic, literals, buffer transfers and precision.
+- [ ] LANG-03. Add `uint8` for bytes, `uint32` for binary operations and explicit `int64` and `float64` spellings. Evaluate `float16` after measuring `float32` workloads.
+- [ ] LANG-04. Add constants and local type inference while keeping conversions explicit.
+- [ ] LANG-05. Add compound assignments and range loops. Test evaluation order and collection mutation during iteration.
+- [ ] LANG-06. Add list removal, capacity inspection and reservation. Define how existing aliases observe growth and removal.
+- [ ] LANG-07. Add enums and switch statements. Specify how the compiler handles missing cases.
+- [ ] LANG-08. Add deferred cleanup and define ordering on early returns and errors.
+
+### Standard library
+
+- [ ] LIB-01. Add string splitting, joining, trimming, replacement and the builder from MEM-04.
+- [ ] LIB-02. Add numeric parsing, conversion to strings and formatted output. Replace handwritten parsing and timing code in the examples.
+- [ ] LIB-03. Add command-line arguments, process exit codes and a consistent interface for environment access.
+- [ ] LIB-04. Add byte buffers, binary encoding, hexadecimal and Base64 conversion.
+- [ ] LIB-05. Add sorting, searching and reproducible random generation.
+- [ ] LIB-06. Extend the test runner with benchmarks and richer assertions.
+- [ ] LIB-07. Add TCP, UDP and HTTP client support.
+
+## GPU programming and inference
+
+### Phase 3. Make more workloads practical
+
+Keep explicit device buffers, transfers, synchronization and automatic local cleanup. Preserve bounds checks, invalidated alias checks, read-only mounted weights and the HTTP worker's pinned workspaces and streams.
+
+- [ ] GPU-03. Benchmark the CNN and transformer with LANG-02. [GPU buffers](../internal/runtime/c/rt.go#L1758) currently use `double` and `int64_t`. One million floats take 8 MB today and would take 4 MB with `float32`. Measure accuracy and throughput separately.
+- [ ] GPU-04. Add device functions for reusable kernel logic and reject host-only operations in those functions.
+- [ ] GPU-05. Add reductions for sum, maximum and argmax. Test partial blocks and define how argmax resolves ties.
+- [ ] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
+- [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
+- [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1676) to recognize overlapping ranges before relying on different addresses.
+- [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
+- [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
+- [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.
+- [ ] GPU-12. Revisit multiple GPUs when a workload needs them.
+
+### Transformer generation
+
+The [generation loop](../examples/projects/tiny_transformer/main.tx#L650) downloads sequence logits, selects the next token on the CPU and uploads the updated context. The [forward pass](../examples/projects/tiny_transformer/main.tx#L485) also recomputes earlier positions.
+
+- [ ] MODEL-01. Keep full logits for reference validation. For inference, run argmax and token updates on the device, then download generated tokens. Count transfers and check token equality.
+- [ ] MODEL-02. Add a key/value cache for attention. Compare cached and uncached logits, including when the context window fills. Measure prefill and time per generated token separately.
+
+## Larger applications
+
+### Phase 4. Libraries and tooling
+
+- [ ] APP-01. Design C interoperability with explicit rules for ownership, borrowed buffers, resource cleanup and error handling. Demonstrate a small native library binding.
+- [ ] APP-02. Add generics for reusable collections and algorithms.
+- [ ] APP-03. Add struct methods and evaluate interfaces against concrete library examples.
+- [ ] APP-04. Add function values for callbacks and reusable algorithms.
+- [ ] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.
+- [ ] APP-06. Define package manifests, dependency resolution and recursive directory packages.
+- [ ] APP-07. Add separate compilation and test incremental rebuilds across packages.
+
+We can defer garbage collection, reference counting, a user-facing borrow checker, an LLVM migration, custom CPU or GPU compilers, a general concurrency scheduler and additional GPU backends. Revisit these choices when a measured workload or a language requirement justifies the added complexity.
+
+## Verification baseline
+
+The full Go suite and the 13 generated C examples in the sanitizer script passed at the reviewed commit. The additional pointer and memory examples above were outside that suite.
+
+```sh
+go test -count=1 ./...
+make build
+./benchmarks/runtime/sanitize.sh
+make bench
+(cd examples/projects/tiny_transformer && ../../../bin/trux run main.tx)
+```
+
+The GPU numbers below come from individual runs on an NVIDIA GeForce GTX 1660. They describe this machine and these workloads. Repeat comparisons on the same hardware and record warm and cold timings separately.
+
+| Workload | CPU | GPU | CPU time / GPU time |
+| --- | ---: | ---: | ---: |
+| Matrix multiplication | 146 ms | 145 ms | 1.01x |
+| Jacobi stencil | 1,643 ms | 197 ms | 8.34x |
+| Four-layer CNN | 8,005 ms | 393 ms | 20.37x |
+| Transformer generation | 2,700 ms | 512 ms | 5.27x |
+| Transformer prefill | 48.3 ms | 5.9 ms | 8.19x |
+
+Matrix, stencil and CNN reported zero mismatches. With buffers already resident, ten matrix launches averaged 6.3 ms each. The first matrix timing included setup and transfers. The transformer matched the reference tokens and text. All 7,540 GPU values were within `1e-9` of the reference.
+
+### GPU comparison program
+
+Save this as `compare.tx` and run `./bin/trux run compare.tx`. Even rounds use direct indexing and odd rounds use the offset. Each round times 100 launches followed by one synchronization. The program checks all 1,048,576 outputs after timing. Compare the median per-launch time for each group of four rounds.
+
+```go
+package main
+import "gpu"
+import "time"
+kernel func direct(i int, dst gpu.Buffer[int]) {
+  dst[i] = i
+}
+kernel func offset(i int, dst gpu.Buffer[int], base int) {
+  dst[i + base] = i
+}
+func main() int {
+  let n int = 1048576
+  let dst gpu.Buffer[int] = gpu.alloc(n)
+  let host []int = make([]int, n)
+  for let j int = 0; j < 8; j = j + 1 {
+    let start int = time.monotonicNanos()
+    for let k int = 0; k < 100; k = k + 1 {
+      if j % 2 == 0 {
+        gpu.launch1d(direct, n, dst)
+      } else {
+        gpu.launch1d(offset, n, dst, 0)
+      }
+    }
+    gpu.sync()
+    print(j, " ns ", (time.monotonicNanos() - start) / 100)
+    gpu.to(dst, host)
+    for let i int = 0; i < n; i = i + 1 {
+      assert(host[i] == i, "mismatch")
+    }
+  }
+  return 0
+}
+```
+
+---
+
+## Original engineering review
+
+The following is the full review of commit `3cdfc96` from December 18, 2026. Its references to current behavior apply to that revision. Only the relative link paths have been adjusted for this file. Record updates in the [active tracker](#how-to-use-this-tracker).
+
+---
+
+I've reviewed the compiler, the generated C, the memory runtime, the CUDA backend, and the language specification. I also ran the test suite, sanitizers, GPU benchmarks, and some additional programs to test memory behavior.
+
+**My opinion is that Trux has a good foundation, but I would prioritize memory correctness and predictable performance before expanding the language significantly.**
+
+The GPU implementation is already more capable than I expected.
+
+| Area | Assessment |
+|---|---|
+| Compiler architecture | Very good |
+| Language fundamentals | Good |
+| Memory model design | Good |
+| Memory correctness | Needs work |
+| Memory efficiency | Needs work |
+| GPU programming experience | Very good |
+| GPU performance potential | Significant room for improvement |
+| Standard library | Still limited |
+| Production readiness | Early |
+
+## 1. Is the way we manage memory in C correct?
+
+**The architectural decision is correct. The implementation still has correctness problems.**
+
+I would keep the arena-based memory model. I wouldn't introduce a garbage collector or reference counting at this point.
+
+Today, Trux effectively has three allocation destinations.
+
+| Arena | Lifetime | Purpose |
+|---|---|---|
+| Durable | Program or context lifetime | Long-lived allocations |
+| Frame | Function lifetime | Temporary allocations |
+| Result | Controlled by the caller | Values escaping a function |
+
+Combined with borrowing, `mut`, `clone`, and automatic loop rewinding, this is a good design for a language targeting native performance, HTTP servers, and numerical computing.
+
+I particularly like that the compiler handles these decisions without requiring developers to explicitly manage allocations.
+
+However, I found three concrete problems.
+
+### 🔴 Problem 1 — Pointers can outlive local variables
+
+I compiled this program with the current Trux compiler.
+
+```go
+package main
+
+func main() int {
+  let p *int = nil
+
+  if true {
+    let x int = 42
+    p = &x
+  }
+
+  print(*p)
+  return 0
+}
+```
+
+| Expected | Actual |
+|---|---|
+| `42` or a compilation error | `0` |
+
+The compiler accepts the program and generates a C pointer to a variable whose lifetime ends when the `if` block finishes.
+
+Dereferencing it afterward produces undefined behavior.
+
+The relevant implementation is in [c.go, line 2518](../internal/codegen/c/c.go#L2518).
+
+This is particularly important because Trux already handles returning the address of a local variable by copying its value into the result arena. The same lifetime reasoning needs to cover nested scopes.
+
+**What I would implement**
+
+- Escape analysis for addressable local variables.
+- Promotion of escaping variables into an appropriate arena.
+- Compile-time rejection when the compiler cannot guarantee a valid lifetime.
+- Regression tests covering nested blocks, loops, structs, and pointers.
+
+This is my highest-priority finding.
+
+### 🟠 Problem 2 — Small changes to a program can dramatically increase memory usage
+
+Consider this program.
+
+```go
+type State struct {
+  total int
+}
+
+func main() int {
+  let s State = State{total: 0}
+
+  for let i int = 0; i < 128; i = i + 1 {
+    let x []int = make([]int, 131072)
+    x[i] = i
+    s.total = s.total + x[i]
+  }
+
+  print(s.total)
+  return 0
+}
+```
+
+Each iteration allocates approximately 1 MiB of temporary memory.
+
+I tested two versions of the same program.
+
+| Implementation | Peak resident memory |
+|---|---:|
+| `total = total + x[i]` | 2.2 MiB |
+| `s.total = s.total + x[i]` | 128.9 MiB |
+
+Both produced the correct result.
+
+The difference is approximately **60 times more memory** for updating a struct field.
+
+The reason is in [c.go, line 334](../internal/codegen/c/c.go#L334).
+
+```go
+case *ir.FieldAssignStmt, *ir.DerefAssignStmt:
+    return true
+```
+
+The compiler conservatively assumes that any field assignment could cause temporary memory to escape. Consequently, it disables arena rewinding for that loop.
+
+In this case, the assigned value is an integer. No allocation escapes.
+
+The memory is eventually reclaimed when the function returns, but this behavior becomes problematic in long-running functions.
+
+**What I would implement**
+
+A more precise escape analysis that distinguishes scalar assignments from assignments containing references to dynamic memory.
+
+### 🟠 Problem 3 — String concatenation has quadratic memory consumption
+
+I tested the following pattern.
+
+```go
+let result string = ""
+
+for let i int = 0; i < n; i = i + 1 {
+  result = result + "x"
+}
+```
+
+These are the actual measurements.
+
+| Final string length | Peak resident memory |
+|---:|---:|
+| 4,000 | 8.8 MiB |
+| 8,000 | 31.5 MiB |
+| 16,000 | 123.1 MiB |
+
+A 16 KB string consumed approximately **123 MB of process memory**.
+
+Every concatenation allocates a new string, copies the previous contents, and retains the previous allocation until the arena is released.
+
+See [rt.go, line 927](../internal/runtime/c/rt.go#L927).
+
+This pattern already exists in [the tiny transformer example](../examples/projects/tiny_transformer/main.tx#L709).
+
+I would introduce a standard string builder.
+
+```go
+import "strings"
+
+let builder strings.Builder = strings.builder()
+
+for let i int = 0; i < n; i = i + 1 {
+  strings.append(&builder, "x")
+}
+
+let result string = strings.build(&builder)
+```
+
+This proposed API could use geometric capacity growth and produce the final immutable string once.
+
+### Other memory improvements
+
+I would also address these areas.
+
+| Improvement | Reason |
+|---|---|
+| Bound the arena chunk pool | Prevent occasional large allocations from permanently increasing retained memory for a context |
+| Improve result allocation | Avoid unnecessary deep copies when returning collections |
+| Track allocation statistics | Make memory behavior observable |
+| Define deep-copy semantics for cyclic structures | Recursive pointer graphs need explicit handling |
+| Improve durable allocation lifetimes | Repeated mutations can retain obsolete allocations |
+| Add memory regression tests | Detect unexpected growth automatically |
+| Reconcile memory documentation | The guide and arena specification currently disagree about returning `&localVar` |
+
+One architectural improvement would be to move lifetime decisions into a dedicated compiler analysis phase.
+
+Today, a significant amount of memory reasoning happens inside the C code generator.
+
+I would prefer this pipeline.
+
+```text
+Source
+  ↓
+Parser
+  ↓
+Type checker
+  ↓
+Typed IR
+  ↓
+Ownership and lifetime analysis
+  ↓
+Allocation planning
+  ↓
+Optimization
+  ↓
+C / CUDA generation
+```
+
+The backend would receive explicit information about where each allocation belongs and when it can be reclaimed.
+
+That would make the memory model easier to verify and maintain.
+
+---
+
+## 2. Is the way we use the GPU good enough?
+
+**Yes, for the current scope of Trux.** It is already useful for real numerical workloads and small machine learning models.
+
+I ran the existing benchmarks on the available NVIDIA GeForce GTX 1660.
+
+### Actual benchmark results
+
+| Workload | CPU | GPU | Speedup |
+|---|---:|---:|---:|
+| Matrix multiplication | 146 ms | 145 ms | 1.01× |
+| Jacobi stencil | 1,643 ms | 197 ms | 8.34× |
+| Four-layer CNN | 8,005 ms | 393 ms | 20.37× |
+| Transformer generation | 2,700 ms | 512 ms | 5.27× |
+| Transformer prefill | 48.3 ms | 5.9 ms | 8.19× |
+
+All correctness checks passed. The transformer matched the reference tokens and all 7,540 checked GPU values were within the expected tolerance.
+
+These are individual local runs, so treat them as directional measurements.
+
+The matrix multiplication result is interesting. With the data already allocated on the GPU, its average warm execution time was **6.3 ms per launch**, compared with 146 ms on the CPU. Initialization and transfers dominated the first measurement.
+
+### What Trux gets right
+
+I really like the current programming model.
+
+```go
+kernel func add(
+  i int,
+  a gpu.Buffer[float],
+  b gpu.Buffer[float],
+  out gpu.Buffer[float]
+) {
+  out[i] = a[i] + b[i]
+}
+```
+
+```go
+let da gpu.Buffer[float] = gpu.from(a)
+let db gpu.Buffer[float] = gpu.from(b)
+let dc gpu.Buffer[float] = gpu.alloc(n)
+
+gpu.launch1d(add, n, da, db, dc)
+
+gpu.to(dc, result)
+```
+
+The language makes several useful properties explicit.
+
+- Where memory lives.
+- When data moves between the CPU and GPU.
+- Which code executes on the GPU.
+- Which buffers can be reused.
+- When synchronization occurs.
+
+The implementation also already includes:
+
+- Automatic GPU buffer cleanup.
+- Detection of invalidated buffer aliases.
+- Bounds checking.
+- GPU race detection and compiler optimizations for independent accesses.
+- Resident model weights.
+- Pinned host memory for HTTP worker workspaces.
+- CUDA streams for HTTP workers.
+- Asynchronous HTTP request completion.
+
+That is a substantial foundation.
+
+### 🔴 GPU limitation 1 — Missing numeric types
+
+This is probably the biggest limitation for numerical computing.
+
+Currently, the runtime represents GPU buffers using these types.
+
+```cpp
+typedef rt_gpu_buffer<int64_t> rt_gpu_buffer_int;
+typedef rt_gpu_buffer<double> rt_gpu_buffer_float;
+```
+
+See [rt.go, line 1703](../internal/runtime/c/rt.go#L1703).
+
+Every floating-point value uses 64 bits. Every integer uses 64 bits.
+
+I would prioritize adding these types.
+
+| Type | Use |
+|---|---|
+| `int32` | GPU indices and compact integer data |
+| `int64` | Large integers |
+| `uint8` | Images, bytes, binary files |
+| `uint32` | Bitwise operations and binary protocols |
+| `float32` | General GPU computing and machine learning |
+| `float64` | High-precision numerical computing |
+| `float16` | Future machine learning workloads |
+
+Preserve the existing `int` and `float` semantics for backward compatibility.
+
+A future GPU kernel could look like this.
+
+```go
+kernel func add(
+  i int,
+  a gpu.Buffer[float32],
+  b gpu.Buffer[float32],
+  out gpu.Buffer[float32]
+) {
+  out[i] = a[i] + b[i]
+}
+```
+
+For one million elements, a `float32` buffer would require 4 MB instead of 8 MB.
+
+This would also make it possible to evaluate lower-precision GPU arithmetic on the existing CNN and transformer examples.
+
+### 🟠 GPU limitation 2 — Race detection can be expensive
+
+Trux has an interesting optimization that identifies independent GPU accesses and avoids runtime race tracking.
+
+See [kernel.go](../internal/ir/kernel.go).
+
+I benchmarked two kernels performing equivalent work.
+
+```go
+dst[i] = i
+```
+
+And:
+
+```go
+dst[i + base] = i
+```
+
+With `base` equal to zero.
+
+The first kernel qualifies for the compiler's optimized path. The second requires runtime access tracking.
+
+| Kernel | Approximate median time per launch |
+|---|---:|
+| Direct indexing | 55 µs |
+| Offset indexing | 309 µs |
+
+The benchmark used 1,048,576 elements and 100 launches per measurement, with output validation.
+
+The second version was approximately **5.6× slower**. The measurement includes both the indexing difference and the runtime tracking overhead.
+
+The runtime allocates an additional 64-bit tracking word per writable element when tracking is required, initializes it, and uses atomic operations to identify conflicting accesses.
+
+I would keep the safety feature and improve the compiler's ability to prove independence.
+
+Examples worth recognizing:
+
+```go
+out[i + offset]
+out[i * stride]
+out[row * width + col]
+out[batch * size + i]
+```
+
+Each optimization needs the corresponding constraints on dimensions, strides, overflow, and aliases.
+
+I would also add a compiler diagnostic explaining why a kernel requires runtime race tracking.
+
+### 🟠 GPU limitation 3 — Missing GPU programming primitives
+
+The current model works well when every GPU thread independently computes an output.
+
+More sophisticated kernels need additional capabilities.
+
+| Feature | Priority | Enables |
+|---|---|---|
+| `float32` | Critical | Efficient numerical workloads |
+| Device functions | High | Reusable kernel logic |
+| Shared memory | High | Tiled matrix multiplication and convolution |
+| Block synchronization | High | Cooperative algorithms |
+| Reductions | High | Sum, maximum, normalization, softmax |
+| Atomic operations | High | Histograms and aggregation |
+| Buffer views | High | Processing portions of resident buffers |
+| General-purpose streams | Medium | Overlapping execution and transfers |
+| GPU events | Medium | Accurate kernel timing |
+| GPU memory pooling | Medium | Reducing repeated allocation overhead |
+| Multiple GPU support | Low for now | Larger workloads |
+
+I would start with device functions, reductions, and shared memory after introducing `float32`.
+
+### GPU limitation 4 — Too much data movement in some examples
+
+The transformer is a particularly good example of where to improve.
+
+In [main.tx, lines 650–697](../examples/projects/tiny_transformer/main.tx#L650), generation repeatedly:
+
+1. Executes the forward pass.
+2. Synchronizes the GPU.
+3. Downloads logits for the current sequence.
+4. Computes `argmax` on the CPU.
+5. Updates the token sequence.
+6. Uploads tokens for the next forward pass.
+
+For inference, I would aim for this instead.
+
+```text
+Upload model and prompt once
+           ↓
+      GPU forward
+           ↓
+       GPU argmax
+           ↓
+    GPU token update
+           ↓
+    Repeat generation
+           ↓
+ Download generated tokens
+```
+
+Adding a KV cache would also avoid recomputing the entire sequence for each generated token.
+
+The existing full-logit downloads are useful for reference validation. I would retain that as a separate verification mode.
+
+---
+
+## 3. What is missing from the language?
+
+I would divide the missing features into three groups.
+
+### A. Features that would improve almost every Trux program
+
+These would be my immediate language priorities.
+
+| Feature | Example |
+|---|---|
+| Explicit numeric conversions | `float32(x)` |
+| Constants | `const width int = 1024` |
+| Type inference | `let count = 10` |
+| Compound assignments | `total += value` |
+| Range loops | `for value in values` |
+| Enumerations | `type Status enum` |
+| Switch statements | `switch status` |
+| Deferred cleanup | `defer file.close()` |
+| List removal | `remove(items, index)` |
+| Collection capacity | `cap(items)` |
+| Capacity reservation | `reserve(items, 1000)` |
+| Command-line arguments | `os.args()` |
+| String formatting | `fmt.format(...)` |
+| String builder | `strings.Builder` |
+| Byte arrays | `[]uint8` |
+
+All syntax above is illustrative and proposed.
+
+**Explicit conversions should come first.** Even the existing examples contain workarounds for their absence, including custom number parsing and timing formatting.
+
+### B. Features that would improve larger applications
+
+| Feature | Benefit |
+|---|---|
+| Methods on structs | More organized APIs |
+| Generics | Reusable data structures and algorithms |
+| Function values | Callbacks and reusable behavior |
+| Interfaces | Library abstraction |
+| Package manifest | Dependency management |
+| Separate compilation | Faster builds |
+| C interoperability | Access to existing native libraries |
+| Error propagation syntax | Less repetitive error handling |
+| Structured resource cleanup | Reliable file, database, and device lifetimes |
+
+I would prioritize C interoperability particularly highly. Since Trux already compiles to C, a carefully designed foreign function interface could unlock a large ecosystem without requiring you to implement every library yourself.
+
+It would need explicit ownership and lifetime rules at the boundary.
+
+### C. Missing standard library capabilities
+
+| Package | Capabilities |
+|---|---|
+| `strings` | Split, join, trim, replace, builder |
+| `strconv` | Numeric parsing and formatting |
+| `fmt` | Formatted strings |
+| `os` | Arguments, environment, exit codes |
+| `bytes` | Binary buffers and manipulation |
+| `encoding` | Base64, hexadecimal, binary encoding |
+| `sort` | Sorting and searching |
+| `random` | Reproducible random generation |
+| `testing` | Benchmarks and richer assertions |
+| `net` | TCP, UDP, HTTP client |
+| `tensor` | Shapes, views, matrix operations |
+| `runtime` | Memory statistics and diagnostics |
+
+For Trux specifically, I think a good tensor library would be more valuable in the near term than implementing every general-purpose language feature.
+
+---
+
+## 4. What I would improve in the compiler itself
+
+The compiler has grown considerably. Some responsibilities should be separated before adding more language features.
+
+For example, [internal/codegen/c/c.go](../internal/codegen/c/c.go) contains more than 4,500 lines and handles allocation decisions, loop analysis, expression ordering, cloning, CPU generation, CUDA generation, and GPU launch optimization.
+
+I would gradually move toward this structure.
+
+```text
+internal/
+  analysis/
+    ownership.go
+    escape.go
+    lifetime.go
+    alias.go
+    kernel.go
+
+  optimization/
+    constantfold.go
+    bounds.go
+    allocation.go
+
+  ir/
+    ir.go
+    lower.go
+
+  codegen/
+    c/
+      functions.go
+      expressions.go
+      collections.go
+      memory.go
+
+    cuda/
+      kernels.go
+      launch.go
+      safety.go
+
+  runtime/
+    c/
+      arena.go
+      strings.go
+      collections.go
+      maps.go
+
+    cuda/
+      buffers.go
+      streams.go
+      workspace.go
+```
+
+The important change is giving ownership, lifetime, and optimization decisions a dedicated representation that can be tested independently of the emitted C.
+
+I would also introduce compiler diagnostics such as:
+
+```bash
+trux build --explain-memory main.tx
+trux build --explain-gpu main.tx
+trux run --memory-stats main.tx
+```
+
+For example, a proposed memory diagnostic could produce:
+
+```text
+main.tx:12
+  Allocation: []int
+  Destination: function frame
+  Loop rewind: disabled
+  Reason: possible escape through struct assignment
+
+main.tx:28
+  Allocation: string
+  Destination: result arena
+  Copy required: no
+```
+
+This would be especially valuable given Trux's educational goals.
+
+---
+
+## 5. My recommended roadmap
+
+### Phase 1 — Make memory predictable
+
+- [ ] Fix block-local pointer lifetime handling.
+- [ ] Improve loop escape analysis.
+- [ ] Implement a string builder.
+- [ ] Bound arena chunk retention.
+- [ ] Add memory allocation diagnostics.
+- [ ] Expand sanitizer and peak-memory regression tests.
+- [ ] Define pointer identity and deep-copy semantics.
+
+### Phase 2 — Improve everyday programming
+
+- [ ] Explicit numeric conversions.
+- [ ] `int32`, `uint8`, `float32`, and related numeric types.
+- [ ] Constants.
+- [ ] Compound assignment.
+- [ ] String manipulation and formatting.
+- [ ] List removal and capacity management.
+- [ ] Command-line arguments.
+- [ ] Range loops.
+
+### Phase 3 — Strengthen GPU computing
+
+- [ ] Native `float32` buffers and kernels.
+- [ ] GPU device functions.
+- [ ] Buffer views.
+- [ ] GPU reductions.
+- [ ] Shared memory and block synchronization.
+- [ ] Better race-analysis optimizations.
+- [ ] GPU allocation pooling and profiling.
+- [ ] Tensor library.
+
+### Phase 4 — Support larger applications
+
+- [ ] C interoperability.
+- [ ] Generics.
+- [ ] Methods.
+- [ ] Enums.
+- [ ] Function values.
+- [ ] Package management.
+- [ ] Separate compilation.
+
+---
+
+## 6. What I would avoid implementing right now
+
+- Garbage collection.
+- A custom CPU machine-code backend.
+- LLVM migration.
+- A custom GPU compiler replacing CUDA.
+- A complex borrow checker exposed through lifetime annotations.
+- A general-purpose concurrency scheduler.
+- Multiple GPU backends before the CUDA model stabilizes.
+
+The current architecture gives you a good amount of functionality with relatively little infrastructure. I would preserve that advantage.
+
+---
+
+## 7. Verification performed
+
+| Check | Result |
+|---|---|
+| Full Go test suite | Passed |
+| 13 generated C programs with ASan and UBSan | Passed |
+| GPU matrix multiplication | Passed |
+| GPU stencil | Passed |
+| GPU CNN | Passed |
+| Transformer reference validation | Passed |
+| Additional block-local pointer test | **Failed** |
+| Additional loop memory test | **Excessive retention** |
+| Additional string memory test | **Quadratic growth** |
+| GPU indexing performance comparison | **Significant overhead measured** |
+
+I didn't modify the repository. The additional test programs and benchmarks were compiled in a temporary directory. This was a targeted engineering review, and it does not establish correctness for every language feature or workload.
+
+## My overall recommendation
+
+I think Trux has an opportunity to develop a distinctive identity as **a small, statically typed language for native applications, numerical computing, and GPU-backed services, with predictable memory management.**
+
+The existing HTTP, CUDA, model-loading, and arena infrastructure already support that direction.
+
+If I were choosing the next five investments, in order, they would be:
+
+1. **Memory lifetime correctness.**
+2. **Predictable allocation and reclamation.**
+3. **Numeric types and explicit conversions.**
+4. **GPU performance primitives.**
+5. **A more complete standard library.**
+
+I would keep the C backend, keep CUDA, and keep arenas. Those are sound architectural choices. The biggest opportunity now is making their behavior consistently correct, efficient, and understandable to the programmer.

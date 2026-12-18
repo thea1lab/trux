@@ -35,6 +35,35 @@ const Source = `#ifndef TRUX_RUNTIME_H
 #define RT_UNUSED
 #endif
 
+#define RT_ASAN_ENABLED 0
+#if !defined(__CUDA_ARCH__)
+#if defined(__SANITIZE_ADDRESS__)
+#undef RT_ASAN_ENABLED
+#define RT_ASAN_ENABLED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#undef RT_ASAN_ENABLED
+#define RT_ASAN_ENABLED 1
+#endif
+#endif
+#endif
+
+#if RT_ASAN_ENABLED
+#if defined(__cplusplus)
+extern "C" {
+#endif
+void __asan_poison_memory_region(void const volatile* addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile* addr, size_t size);
+#if defined(__cplusplus)
+}
+#endif
+#define RT_ASAN_POISON(ADDR, SIZE) __asan_poison_memory_region((ADDR), (SIZE))
+#define RT_ASAN_UNPOISON(ADDR, SIZE) __asan_unpoison_memory_region((ADDR), (SIZE))
+#else
+#define RT_ASAN_POISON(ADDR, SIZE) ((void)(ADDR), (void)(SIZE))
+#define RT_ASAN_UNPOISON(ADDR, SIZE) ((void)(ADDR), (void)(SIZE))
+#endif
+
 #if defined(__cplusplus)
 #define RT_ALIGNOF(T) alignof(T)
 #define RT_LIT(TYPE, ...) TYPE{__VA_ARGS__}
@@ -321,7 +350,16 @@ static RT_UNUSED rt_arena_chunk* rt_arena_new_chunk(rt_arena* arena, size_t min_
     chunk->next = NULL;
     chunk->cap = cap;
     chunk->used = 0;
+    RT_ASAN_POISON(chunk->data, cap);
     return chunk;
+}
+
+static RT_UNUSED void rt_arena_free_chunk(rt_arena_chunk* chunk) {
+    if (chunk == NULL) {
+        return;
+    }
+    RT_ASAN_UNPOISON(chunk->data, chunk->cap);
+    free(chunk);
 }
 
 static RT_UNUSED void rt_arena_init(rt_arena* arena) {
@@ -342,7 +380,7 @@ static RT_UNUSED void rt_context_free_chunks(rt_context* ctx) {
     rt_arena_chunk* chunk = ctx->chunk_pool;
     while (chunk != NULL) {
         rt_arena_chunk* next = chunk->next;
-        free(chunk);
+        rt_arena_free_chunk(chunk);
         chunk = next;
     }
     ctx->chunk_pool = NULL;
@@ -357,6 +395,7 @@ static RT_UNUSED rt_arena_chunk* rt_arena_take_chunk(rt_arena* arena, size_t min
                 *link = chunk->next;
                 chunk->next = NULL;
                 chunk->used = 0;
+                RT_ASAN_POISON(chunk->data, chunk->cap);
                 return chunk;
             }
             link = &chunk->next;
@@ -372,6 +411,7 @@ static RT_UNUSED void rt_arena_reset(rt_arena* arena) {
     rt_arena_chunk* chunk = arena->chunks;
     while (chunk != NULL) {
         chunk->used = 0;
+        RT_ASAN_POISON(chunk->data, chunk->cap);
         chunk = chunk->next;
     }
 }
@@ -384,10 +424,11 @@ static RT_UNUSED void rt_arena_deinit(rt_arena* arena) {
         rt_arena_chunk* next = chunk->next;
         chunk->used = 0;
         if (arena->owner != NULL) {
+            RT_ASAN_POISON(chunk->data, chunk->cap);
             chunk->next = arena->owner->chunk_pool;
             arena->owner->chunk_pool = chunk;
         } else {
-            free(chunk);
+            rt_arena_free_chunk(chunk);
         }
         chunk = next;
     }
@@ -447,12 +488,26 @@ static RT_UNUSED void rt_arena_rewind(rt_arena* arena, rt_arena_mark mark) {
     rt_arena_free_lists_until(arena, mark.lists);
 
     rt_arena_chunk* chunk = arena->chunks;
-    while (chunk != NULL && chunk != mark.chunk) {
-        chunk->used = 0;
-        chunk = chunk->next;
+    if (arena->owner != NULL) {
+        while (chunk != NULL && chunk != mark.chunk) {
+            rt_arena_chunk* next = chunk->next;
+            chunk->used = 0;
+            RT_ASAN_POISON(chunk->data, chunk->cap);
+            chunk->next = arena->owner->chunk_pool;
+            arena->owner->chunk_pool = chunk;
+            chunk = next;
+        }
+        arena->chunks = mark.chunk;
+    } else {
+        while (chunk != NULL && chunk != mark.chunk) {
+            chunk->used = 0;
+            RT_ASAN_POISON(chunk->data, chunk->cap);
+            chunk = chunk->next;
+        }
     }
     if (mark.chunk != NULL) {
         mark.chunk->used = mark.used;
+        RT_ASAN_POISON((uint8_t*)mark.chunk->data + mark.used, mark.chunk->cap - mark.used);
     }
 }
 
@@ -478,6 +533,7 @@ static RT_UNUSED void* rt_arena_alloc(rt_arena* arena, size_t size) {
 
     void* data = (uint8_t*)chunk->data + chunk->used;
     chunk->used += aligned_size;
+    RT_ASAN_UNPOISON(data, size);
     return data;
 }
 

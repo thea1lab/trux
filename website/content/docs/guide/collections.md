@@ -222,7 +222,7 @@ Host and device indexes are always checked. See [GPU errors](/docs/guide/gpu/#ke
 | `values(map)` | `map[K]V` | `list[V]` in insertion order |
 | `make([]T, n)` | slice types | a new zero-filled `[]T` |
 | `make(map[K]V)` / `make(map[K]V, cap)` | map types | a new empty `map[K]V` |
-| `new(T)` | any host type `T` | a durable zero-initialized `*T` |
+| `new(T)` | any host type `T` | a zero-initialized `*T` |
 | `clone(x)` | string, array, slice, list, map, struct | an independent deep copy, see [Memory and ownership](/docs/guide/memory/#clone) |
 
 ## Full example

@@ -91,11 +91,11 @@ func main() int {
 ## Pointers {#pointers}
 
 **What it is.** `*T` is a typed pointer to a value of type `T`. `&x` takes the address of an assignable variable, field,
-index, or struct literal; `*p` dereferences `p`; `new(T)` allocates a zero-initialized `T` in the durable arena and
-returns `*T`; and `nil` is the null pointer literal.
+index, or struct literal; `*p` dereferences `p`; `new(T)` allocates a zero-initialized `T` and returns `*T`; and `nil`
+is the null pointer literal.
 
 **Why.** Pointers let functions mutate caller state in place (`func advance(c *Counter)`), build linked data structures
-(`*Node`), and allocate heap values (`new(T)`) that outlive the current function frame.
+(`*Node`), and allocate values (`new(T)`) that can be returned from a function.
 
 **How to use it.**
 
@@ -123,8 +123,8 @@ func main() int {
 - Accessing a field on a struct pointer (`c.value`) automatically dereferences one pointer level, just like `(*c).value`.
 - Dereferencing or accessing a field through a `nil` pointer stops the program immediately with
   `trux runtime error: nil pointer dereference`.
-- Returning the address of a stack local (`let x int = 1; return &x`) is rejected at compile time; use `new(T)` or
-  `&StructLiteral{...}` when returning a pointer from a function.
+- A [pointer to a local](/docs/guide/memory/#pointers-to-locals) stays valid after the block ends.
+  If you return `&x` for a local variable, the caller gets a pointer to a copy of `x`.
 - There is no pointer arithmetic.
 
 **Related:** [Memory and ownership](/docs/guide/memory/), [`mut` parameters](/docs/guide/functions/#mut-parameters).

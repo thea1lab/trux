@@ -3,6 +3,7 @@ package c
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -75,9 +76,19 @@ func stmtsNeedFrame(stmts []ir.Stmt) bool {
 func stmtNeedsFrame(stmt ir.Stmt) bool {
 	switch stmt := stmt.(type) {
 	case *ir.LetStmt:
+		for _, binding := range stmt.Bindings {
+			if binding.Local != nil && binding.Local.AddressTaken {
+				return true
+			}
+		}
 		return exprNeedsFrame(stmt.Value)
 	case *ir.ReturnStmt:
-		return exprNeedsFrame(stmt.Value)
+		for _, val := range returnExprs(stmt) {
+			if exprNeedsFrame(val) {
+				return true
+			}
+		}
+		return false
 	case *ir.AssignStmt:
 		return exprNeedsFrame(stmt.Value)
 	case *ir.IndexAssignStmt, *ir.AppendStmt:
@@ -237,22 +248,17 @@ func loopHasContinue(stmts []ir.Stmt) bool {
 // forLoopCanRewind reports whether memory allocated by this loop dies at the
 // end of the iteration. A return copies its value out and jumps to the
 // epilogue, so it does not by itself keep the loop from rewinding.
-func forLoopCanRewind(stmt *ir.ForStmt) bool {
-	if !forLoopAllocates(stmt) {
-		return false
-	}
-	declared := map[string]bool{}
-	tainted := map[string]bool{}
-	if stmtsPublishFrame(stmt.Body, declared, tainted) {
-		return false
-	}
-	if exprPublishesFrame(stmt.Condition, declared, tainted) {
-		return false
-	}
-	if stmt.Post != nil && stmtPublishesFrame(stmt.Post, declared, tainted) {
-		return false
-	}
-	return true
+func forLoopCanRewind(program *ir.Program, stmt *ir.ForStmt) bool {
+	return forLoopAllocates(stmt) && !iterationPublishesFrame(program, stmt, map[*ir.BlockLocal]bool{})
+}
+
+func iterationPublishesFrame(program *ir.Program, stmt *ir.ForStmt, tainted map[*ir.BlockLocal]bool) bool {
+	// Only declarations in the body die at the end of this iteration.
+	// A nested loop can publish a pointer saved in a previous iteration.
+	declared := map[*ir.BlockLocal]bool{}
+	return exprPublishesFrame(program, stmt.Condition, declared, tainted) ||
+		stmtsPublishFrame(program, stmt.Body, declared, tainted) ||
+		(stmt.Post != nil && stmtPublishesFrame(program, stmt.Post, declared, tainted))
 }
 
 func forLoopAllocates(stmt *ir.ForStmt) bool {
@@ -278,131 +284,165 @@ func stmtAllocatesInLoop(stmt ir.Stmt) bool {
 	case *ir.IndexAssignStmt:
 		return exprNeedsFrame(stmt.Value) || exprNeedsFrame(stmt.Target.Collection) || exprNeedsFrame(stmt.Target.Index)
 	case *ir.ForStmt:
-		return forLoopAllocates(stmt)
+		return stmtAllocatesInLoop(stmt.Init) || forLoopAllocates(stmt)
 	default:
 		return stmtNeedsFrame(stmt)
 	}
 }
 
-func stmtsPublishFrame(stmts []ir.Stmt, declared map[string]bool, tainted map[string]bool) bool {
+func stmtsPublishFrame(program *ir.Program, stmts []ir.Stmt, declared map[*ir.BlockLocal]bool, tainted map[*ir.BlockLocal]bool) bool {
 	for _, stmt := range stmts {
-		if stmt != nil && stmtPublishesFrame(stmt, declared, tainted) {
+		if stmt != nil && stmtPublishesFrame(program, stmt, declared, tainted) {
 			return true
 		}
 	}
 	return false
 }
 
-func stmtPublishesFrame(stmt ir.Stmt, declared map[string]bool, tainted map[string]bool) bool {
+func localStructFieldRoot(expr ir.Expr) (*ir.BlockLocal, bool) {
+	for {
+		switch target := expr.(type) {
+		case *ir.FieldExpr:
+			if _, isPtr := target.Object.Type().(*ast.PointerType); isPtr {
+				return nil, false
+			}
+			expr = target.Object
+		case *ir.IdentExpr:
+			return target.Local, target.Local != nil && !target.Local.AddressTaken
+		default:
+			return nil, false
+		}
+	}
+}
+
+func stmtPublishesFrame(program *ir.Program, stmt ir.Stmt, declared map[*ir.BlockLocal]bool, tainted map[*ir.BlockLocal]bool) bool {
 	switch stmt := stmt.(type) {
 	case *ir.LetStmt:
-		if exprPublishesFrame(stmt.Value, declared, tainted) {
+		if exprPublishesFrame(program, stmt.Value, declared, tainted) {
 			return true
 		}
-		declared[stmt.Name] = true
-		if valueReferencesFrame(stmt.Value, tainted) {
-			tainted[stmt.Name] = true
+		refs := valueReferencesFrame(program, stmt.Value, tainted)
+		for _, binding := range stmt.Bindings {
+			if binding.Local != nil {
+				declared[binding.Local] = true
+				if refs && (binding.Type == nil || isDynamicType(binding.Type)) {
+					tainted[binding.Local] = true
+				}
+			}
 		}
 		return false
 	case *ir.AssignStmt:
-		if exprPublishesFrame(stmt.Value, declared, tainted) {
+		if exprPublishesFrame(program, stmt.Value, declared, tainted) {
 			return true
 		}
-		refs := valueReferencesFrame(stmt.Value, tainted)
-		if !declared[stmt.Name] {
-			return refs
-		}
-		if refs {
-			tainted[stmt.Name] = true
-		} else {
-			delete(tainted, stmt.Name)
+		refs := valueReferencesFrame(program, stmt.Value, tainted)
+		tuple, isTuple := stmt.Value.Type().(*ast.TupleType)
+		for i, target := range stmt.Targets {
+			if target.Name == "_" {
+				continue
+			}
+			targetRefs := refs
+			if isTuple && i < len(tuple.Types) && !isDynamicType(tuple.Types[i]) {
+				targetRefs = false
+			}
+			if !declared[target.Local] {
+				if targetRefs {
+					return true
+				}
+				continue
+			}
+			if targetRefs {
+				tainted[target.Local] = true
+			} else {
+				delete(tainted, target.Local)
+			}
 		}
 		return false
 	case *ir.AppendStmt:
-		if exprPublishesFrame(stmt.List, declared, tainted) || exprPublishesFrame(stmt.Value, declared, tainted) {
+		if exprPublishesFrame(program, stmt.List, declared, tainted) || exprPublishesFrame(program, stmt.Value, declared, tainted) {
 			return true
 		}
-		return valueReferencesFrame(stmt.Value, tainted)
+		return valueReferencesFrame(program, stmt.Value, tainted)
 	case *ir.IndexAssignStmt:
-		if exprPublishesFrame(stmt.Target.Collection, declared, tainted) || exprPublishesFrame(stmt.Target.Index, declared, tainted) || exprPublishesFrame(stmt.Value, declared, tainted) {
+		if exprPublishesFrame(program, stmt.Target.Collection, declared, tainted) || exprPublishesFrame(program, stmt.Target.Index, declared, tainted) || exprPublishesFrame(program, stmt.Value, declared, tainted) {
 			return true
 		}
-		if _, isMap := stmt.Target.Collection.Type().(*ast.MapType); isMap && valueReferencesFrame(stmt.Target.Index, tainted) {
+		if _, isMap := stmt.Target.Collection.Type().(*ast.MapType); isMap && valueReferencesFrame(program, stmt.Target.Index, tainted) {
 			return true
 		}
-		return valueReferencesFrame(stmt.Value, tainted)
-	case *ir.FieldAssignStmt, *ir.DerefAssignStmt:
+		return valueReferencesFrame(program, stmt.Value, tainted)
+	case *ir.FieldAssignStmt:
+		if exprPublishesFrame(program, stmt.Target, declared, tainted) || exprPublishesFrame(program, stmt.Value, declared, tainted) {
+			return true
+		}
+		if !valueReferencesFrame(program, stmt.Value, tainted) {
+			return false
+		}
+		if local, ok := localStructFieldRoot(stmt.Target); ok && declared[local] {
+			tainted[local] = true
+			return false
+		}
 		return true
+	case *ir.DerefAssignStmt:
+		if exprPublishesFrame(program, stmt.Target, declared, tainted) || exprPublishesFrame(program, stmt.Value, declared, tainted) {
+			return true
+		}
+		return valueReferencesFrame(program, stmt.Value, tainted)
 	case *ir.DeleteStmt:
-		return exprPublishesFrame(stmt.Map, declared, tainted) || exprPublishesFrame(stmt.Key, declared, tainted)
+		return exprPublishesFrame(program, stmt.Map, declared, tainted) || exprPublishesFrame(program, stmt.Key, declared, tainted)
 	case *ir.IfStmt:
-		if exprPublishesFrame(stmt.Condition, declared, tainted) {
+		if exprPublishesFrame(program, stmt.Condition, declared, tainted) {
 			return true
 		}
-		thenDeclared := copyStringSet(declared)
-		thenTainted := copyStringSet(tainted)
-		if stmtsPublishFrame(stmt.Then, thenDeclared, thenTainted) {
+		thenDeclared := maps.Clone(declared)
+		thenTainted := maps.Clone(tainted)
+		if stmtsPublishFrame(program, stmt.Then, thenDeclared, thenTainted) {
 			return true
 		}
-		elseDeclared := copyStringSet(declared)
-		elseTainted := copyStringSet(tainted)
-		if stmtsPublishFrame(stmt.Else, elseDeclared, elseTainted) {
+		elseDeclared := maps.Clone(declared)
+		elseTainted := maps.Clone(tainted)
+		if stmtsPublishFrame(program, stmt.Else, elseDeclared, elseTainted) {
 			return true
 		}
-		for name := range declared {
-			if thenTainted[name] || elseTainted[name] {
-				tainted[name] = true
+		for local := range declared {
+			if thenTainted[local] || elseTainted[local] {
+				tainted[local] = true
 			} else {
-				delete(tainted, name)
+				delete(tainted, local)
 			}
 		}
 		return false
 	case *ir.ForStmt:
-		childDeclared := copyStringSet(declared)
-		childTainted := copyStringSet(tainted)
-		if init, ok := stmt.Init.(*ir.LetStmt); ok {
-			if exprPublishesFrame(init.Value, childDeclared, childTainted) {
+		if stmt.Init != nil && stmtPublishesFrame(program, stmt.Init, declared, tainted) {
+			return true
+		}
+		return iterationPublishesFrame(program, stmt, maps.Clone(tainted))
+	case *ir.ReturnStmt:
+		for _, val := range returnExprs(stmt) {
+			if exprPublishesFrame(program, val, declared, tainted) {
 				return true
-			}
-			childDeclared[init.Name] = true
-			if valueReferencesFrame(init.Value, childTainted) {
-				childTainted[init.Name] = true
-			}
-		} else if stmt.Init != nil && stmtPublishesFrame(stmt.Init, childDeclared, childTainted) {
-			return true
-		}
-		if stmtsPublishFrame(stmt.Body, childDeclared, childTainted) ||
-			exprPublishesFrame(stmt.Condition, childDeclared, childTainted) ||
-			(stmt.Post != nil && stmtPublishesFrame(stmt.Post, childDeclared, childTainted)) {
-			return true
-		}
-		for name := range declared {
-			if childTainted[name] {
-				tainted[name] = true
 			}
 		}
 		return false
-	case *ir.ReturnStmt:
-		return exprPublishesFrame(stmt.Value, declared, tainted)
 	case *ir.PrintStmt:
 		for _, arg := range stmt.Args {
-			if exprPublishesFrame(arg, declared, tainted) {
+			if exprPublishesFrame(program, arg, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.AssertStmt:
-		return exprPublishesFrame(stmt.Condition, declared, tainted) || exprPublishesFrame(stmt.Message, declared, tainted)
+		return exprPublishesFrame(program, stmt.Condition, declared, tainted) || exprPublishesFrame(program, stmt.Message, declared, tainted)
 	case *ir.ExprStmt:
-		return exprPublishesFrame(stmt.Expr, declared, tainted)
+		return exprPublishesFrame(program, stmt.Expr, declared, tainted)
 	case *ir.WriteFileStmt:
-		return exprPublishesFrame(stmt.Path, declared, tainted) || exprPublishesFrame(stmt.Contents, declared, tainted)
+		return exprPublishesFrame(program, stmt.Path, declared, tainted) || exprPublishesFrame(program, stmt.Contents, declared, tainted)
 	case *ir.WriteCSVStmt:
-		return exprPublishesFrame(stmt.Path, declared, tainted) || exprPublishesFrame(stmt.Cells, declared, tainted) || exprPublishesFrame(stmt.Columns, declared, tainted)
+		return exprPublishesFrame(program, stmt.Path, declared, tainted) || exprPublishesFrame(program, stmt.Cells, declared, tainted) || exprPublishesFrame(program, stmt.Columns, declared, tainted)
 	case *ir.WritePPMStmt:
-		return exprPublishesFrame(stmt.Path, declared, tainted) || exprPublishesFrame(stmt.Pixels, declared, tainted) || exprPublishesFrame(stmt.Width, declared, tainted) || exprPublishesFrame(stmt.Height, declared, tainted)
+		return exprPublishesFrame(program, stmt.Path, declared, tainted) || exprPublishesFrame(program, stmt.Pixels, declared, tainted) || exprPublishesFrame(program, stmt.Width, declared, tainted) || exprPublishesFrame(program, stmt.Height, declared, tainted)
 	case *ir.TimeSleepStmt:
-		return exprPublishesFrame(stmt.Millis, declared, tainted)
+		return exprPublishesFrame(program, stmt.Millis, declared, tainted)
 	case *ir.BreakStmt, *ir.ContinueStmt, *ir.GPUSyncStmt:
 		return false
 	case *ir.GPUCopyStmt, *ir.GPUFreeStmt, *ir.GPULaunchStmt, *ir.HTTPServeStmt, *ir.HTTPListenStmt, *ir.HTTPRouteStmt, *ir.HTTPUseStmt, *ir.HTTPNotFoundStmt, *ir.HTTPSetStmt, *ir.HTTPSetHeaderStmt, *ir.HTTPTextStmt, *ir.HTTPJSONStmt, *ir.HTTPStatusStmt, *ir.HTTPRespondStmt:
@@ -412,7 +452,7 @@ func stmtPublishesFrame(stmt ir.Stmt, declared map[string]bool, tainted map[stri
 	}
 }
 
-func exprPublishesFrame(expr ir.Expr, declared map[string]bool, tainted map[string]bool) bool {
+func exprPublishesFrame(program *ir.Program, expr ir.Expr, declared map[*ir.BlockLocal]bool, tainted map[*ir.BlockLocal]bool) bool {
 	if expr == nil {
 		return false
 	}
@@ -420,97 +460,97 @@ func exprPublishesFrame(expr ir.Expr, declared map[string]bool, tainted map[stri
 	case *ir.IdentExpr, *ir.IntLiteral, *ir.FloatLiteral, *ir.StringLiteral, *ir.BoolLiteral, *ir.NilLiteral, *ir.NewExpr, *ir.GPUCoordExpr, *ir.TimeNowExpr, *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr, *ir.EnvExpr:
 		return false
 	case *ir.FieldExpr:
-		return exprPublishesFrame(expr.Object, declared, tainted)
+		return exprPublishesFrame(program, expr.Object, declared, tainted)
 	case *ir.MapLookupExpr:
-		return exprPublishesFrame(expr.Map, declared, tainted) || exprPublishesFrame(expr.Key, declared, tainted)
+		return exprPublishesFrame(program, expr.Map, declared, tainted) || exprPublishesFrame(program, expr.Key, declared, tainted)
 	case *ir.KeysExpr:
-		return exprPublishesFrame(expr.Map, declared, tainted)
+		return exprPublishesFrame(program, expr.Map, declared, tainted)
 	case *ir.ValuesExpr:
-		return exprPublishesFrame(expr.Map, declared, tainted)
+		return exprPublishesFrame(program, expr.Map, declared, tainted)
 	case *ir.StructLiteral:
 		for _, f := range expr.Fields {
-			if exprPublishesFrame(f.Value, declared, tainted) {
+			if exprPublishesFrame(program, f.Value, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.MapLiteral:
 		for _, entry := range expr.Entries {
-			if exprPublishesFrame(entry.Key, declared, tainted) || exprPublishesFrame(entry.Value, declared, tainted) {
+			if exprPublishesFrame(program, entry.Key, declared, tainted) || exprPublishesFrame(program, entry.Value, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.CallExpr:
 		for _, arg := range expr.Args {
-			if valueReferencesFrame(arg, tainted) || exprPublishesFrame(arg, declared, tainted) {
+			if valueReferencesFrame(program, arg, tainted) || exprPublishesFrame(program, arg, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.MathCallExpr:
-		return exprPublishesFrame(expr.Arg, declared, tainted)
+		return exprPublishesFrame(program, expr.Arg, declared, tainted)
 	case *ir.SQLiteCallExpr:
 		for _, arg := range expr.Args {
-			if valueReferencesFrame(arg, tainted) || exprPublishesFrame(arg, declared, tainted) {
+			if valueReferencesFrame(program, arg, tainted) || exprPublishesFrame(program, arg, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.JSONCallExpr:
 		for _, arg := range expr.Args {
-			if valueReferencesFrame(arg, tainted) || exprPublishesFrame(arg, declared, tainted) {
+			if valueReferencesFrame(program, arg, tainted) || exprPublishesFrame(program, arg, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.JWTCallExpr:
 		for _, arg := range expr.Args {
-			if valueReferencesFrame(arg, tainted) || exprPublishesFrame(arg, declared, tainted) {
+			if valueReferencesFrame(program, arg, tainted) || exprPublishesFrame(program, arg, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.BinaryExpr:
-		return exprPublishesFrame(expr.Left, declared, tainted) || exprPublishesFrame(expr.Right, declared, tainted)
+		return exprPublishesFrame(program, expr.Left, declared, tainted) || exprPublishesFrame(program, expr.Right, declared, tainted)
 	case *ir.UnaryExpr:
-		return exprPublishesFrame(expr.Operand, declared, tainted)
+		return exprPublishesFrame(program, expr.Operand, declared, tainted)
 	case *ir.LenExpr:
-		return exprPublishesFrame(expr.Value, declared, tainted)
+		return exprPublishesFrame(program, expr.Value, declared, tainted)
 	case *ir.IndexExpr:
-		return exprPublishesFrame(expr.Collection, declared, tainted) || exprPublishesFrame(expr.Index, declared, tainted)
+		return exprPublishesFrame(program, expr.Collection, declared, tainted) || exprPublishesFrame(program, expr.Index, declared, tainted)
 	case *ir.SliceExpr:
-		return exprPublishesFrame(expr.Collection, declared, tainted) || exprPublishesFrame(expr.Start, declared, tainted) || exprPublishesFrame(expr.End, declared, tainted)
+		return exprPublishesFrame(program, expr.Collection, declared, tainted) || exprPublishesFrame(program, expr.Start, declared, tainted) || exprPublishesFrame(program, expr.End, declared, tainted)
 	case *ir.CloneExpr:
-		return exprPublishesFrame(expr.Value, declared, tainted)
+		return exprPublishesFrame(program, expr.Value, declared, tainted)
 	case *ir.MakeExpr:
-		return exprPublishesFrame(expr.Len, declared, tainted)
+		return exprPublishesFrame(program, expr.Len, declared, tainted)
 	case *ir.ArrayLiteral:
 		for _, elem := range expr.Elements {
-			if exprPublishesFrame(elem, declared, tainted) {
+			if exprPublishesFrame(program, elem, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.ListLiteral:
 		for _, elem := range expr.Elements {
-			if exprPublishesFrame(elem, declared, tainted) {
+			if exprPublishesFrame(program, elem, declared, tainted) {
 				return true
 			}
 		}
 		return false
 	case *ir.ReadFileExpr, *ir.ImageDimensionExpr, *ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr:
-		return exprPublishesFrame(exprPath(expr), declared, tainted)
+		return exprPublishesFrame(program, exprPath(expr), declared, tainted)
 	case *ir.ReadCSVExpr:
-		return exprPublishesFrame(expr.Path, declared, tainted) || exprPublishesFrame(expr.Columns, declared, tainted)
+		return exprPublishesFrame(program, expr.Path, declared, tainted) || exprPublishesFrame(program, expr.Columns, declared, tainted)
 	case *ir.ReadPPMExpr:
-		return exprPublishesFrame(expr.Path, declared, tainted)
+		return exprPublishesFrame(program, expr.Path, declared, tainted)
 	case *ir.HTTPRequestStringExpr:
-		return exprPublishesFrame(expr.Request, declared, tainted) || exprPublishesFrame(expr.Name, declared, tainted)
+		return exprPublishesFrame(program, expr.Request, declared, tainted) || exprPublishesFrame(program, expr.Name, declared, tainted)
 	case *ir.GPUAllocExpr:
-		return exprPublishesFrame(expr.Len, declared, tainted)
+		return exprPublishesFrame(program, expr.Len, declared, tainted)
 	case *ir.GPUFromExpr:
-		return exprPublishesFrame(expr.Host, declared, tainted)
+		return exprPublishesFrame(program, expr.Host, declared, tainted)
 	default:
 		return true
 	}
@@ -535,13 +575,34 @@ func exprPath(expr ir.Expr) ir.Expr {
 	}
 }
 
-func valueReferencesFrame(expr ir.Expr, tainted map[string]bool) bool {
-	if expr == nil {
+func defaultValueAllocatesInFrame(program *ir.Program, typ ast.Type) bool {
+	switch t := typ.(type) {
+	case *ast.ArrayType, *ast.ListType, *ast.MapType:
+		return true
+	case *ast.StructType:
+		if program == nil {
+			return false
+		}
+		sig, ok := program.Structs[t.TargetName()]
+		if !ok {
+			return false
+		}
+		for _, f := range sig.Fields {
+			if defaultValueAllocatesInFrame(program, f.Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func valueReferencesFrame(program *ir.Program, expr ir.Expr, tainted map[*ir.BlockLocal]bool) bool {
+	if expr == nil || !isDynamicType(expr.Type()) {
 		return false
 	}
 	switch expr := expr.(type) {
 	case *ir.IdentExpr:
-		return tainted[expr.Name]
+		return tainted[expr.Local]
 	case *ir.IntLiteral, *ir.FloatLiteral, *ir.StringLiteral, *ir.BoolLiteral, *ir.NilLiteral, *ir.GPUCoordExpr, *ir.TimeNowExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr, *ir.ImageDimensionExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr:
 		return false
 	case *ir.BinaryExpr:
@@ -553,48 +614,63 @@ func valueReferencesFrame(expr ir.Expr, tainted map[string]bool) bool {
 		return expr.Operator == "&" || isDynamicType(expr.Type())
 	case *ir.LenExpr, *ir.PathQueryExpr:
 		return false
-	case *ir.ArrayLiteral, *ir.ListLiteral, *ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.KeysExpr, *ir.ValuesExpr, *ir.MakeExpr, *ir.CloneExpr, *ir.ReadLineExpr, *ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ReadPPMExpr, *ir.HTTPRequestStringExpr, *ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.EnvExpr:
+	case *ir.StructLiteral:
+		provided := make(map[string]ir.Expr, len(expr.Fields))
+		for _, f := range expr.Fields {
+			if valueReferencesFrame(program, f.Value, tainted) {
+				return true
+			}
+			provided[f.Name] = f.Value
+		}
+		if program == nil {
+			return true
+		}
+		st, ok := expr.Type().(*ast.StructType)
+		if !ok {
+			return true
+		}
+		sig, ok := program.Structs[st.TargetName()]
+		if !ok {
+			return true
+		}
+		for _, f := range sig.Fields {
+			if _, ok := provided[f.Name]; !ok && defaultValueAllocatesInFrame(program, f.Type) {
+				return true
+			}
+		}
+		return false
+	case *ir.ArrayLiteral, *ir.ListLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.KeysExpr, *ir.ValuesExpr, *ir.MakeExpr, *ir.CloneExpr, *ir.ReadLineExpr, *ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ReadPPMExpr, *ir.HTTPRequestStringExpr, *ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.EnvExpr:
 		return true
 	case *ir.FieldExpr:
 		if !isDynamicType(expr.Type()) && !ast.TypeEqual(expr.Type(), ast.StringType) {
 			return false
 		}
-		return valueReferencesFrame(expr.Object, tainted)
+		return valueReferencesFrame(program, expr.Object, tainted)
 	case *ir.MapLookupExpr:
-		return valueReferencesFrame(expr.Map, tainted)
+		return valueReferencesFrame(program, expr.Map, tainted)
 	case *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr:
 		return isDynamicType(expr.Type())
 	case *ir.MathCallExpr:
 		return false
 	case *ir.IndexExpr, *ir.SliceExpr:
-		return dynamicValueReferencesCollection(expr, tainted)
+		return dynamicValueReferencesCollection(program, expr, tainted)
 	default:
 		return true
 	}
 }
 
-func dynamicValueReferencesCollection(expr ir.Expr, tainted map[string]bool) bool {
+func dynamicValueReferencesCollection(program *ir.Program, expr ir.Expr, tainted map[*ir.BlockLocal]bool) bool {
 	switch expr := expr.(type) {
 	case *ir.IndexExpr:
 		if !isDynamicType(expr.Type()) && !ast.TypeEqual(expr.Type(), ast.StringType) {
 			return false
 		}
-		return valueReferencesFrame(expr.Collection, tainted)
+		return valueReferencesFrame(program, expr.Collection, tainted)
 	case *ir.SliceExpr:
-		return valueReferencesFrame(expr.Collection, tainted)
+		return valueReferencesFrame(program, expr.Collection, tainted)
 	default:
 		return true
 	}
-}
-
-func copyStringSet(in map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(in))
-	for key, value := range in {
-		if value {
-			out[key] = true
-		}
-	}
-	return out
 }
 
 type emittedExpr struct {
@@ -914,6 +990,26 @@ func emitSignature(out *bytes.Buffer, fn *ir.Func, prototype bool) error {
 	return nil
 }
 
+func localValue(name string, local *ir.BlockLocal) string {
+	if local != nil && local.AddressTaken {
+		return fmt.Sprintf("(*trux_slot_%d)", local.Offset)
+	}
+	return mangleIdent(name)
+}
+
+func (e *funcEmitter) emitLocal(out *bytes.Buffer, indent, typ, name, value string, local *ir.BlockLocal) {
+	if local == nil || !local.AddressTaken {
+		fmt.Fprintf(out, "%s%s %s = %s;\n", indent, typ, mangleIdent(name), value)
+		return
+	}
+	// Allocate at the declaration so successive iterations get distinct
+	// pointees and every alias, including the local itself, sees writes.
+	slot := fmt.Sprintf("trux_slot_%d", local.Offset)
+	fmt.Fprintf(out, "%s%s* %s;\n", indent, typ, slot)
+	fmt.Fprintf(out, "%s%s = (%s*)rt_arena_alloc(%s, sizeof(%s));\n", indent, slot, typ, e.scratch, typ)
+	fmt.Fprintf(out, "%s*%s = %s;\n", indent, slot, value)
+}
+
 func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options) error {
 	indent := strings.Repeat("    ", level)
 	emitLine(out, indent, stmtPos(stmt), opts.SourceRoot)
@@ -951,7 +1047,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(out, "%s%s %s = %s.f%d;\n", indent, typ, mangleIdent(binding.Name), tmpName, i)
+				e.emitLocal(out, indent, typ, binding.Name, fmt.Sprintf("%s.f%d", tmpName, i), binding.Local)
 			}
 			return nil
 		}
@@ -973,7 +1069,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		e.writePrelude(out, indent, value.prelude)
-		fmt.Fprintf(out, "%s%s %s = %s;\n", indent, typ, mangleIdent(stmt.Name), value.value)
+		e.emitLocal(out, indent, typ, stmt.Name, value.value, stmt.Local)
 	case *ir.ReturnStmt:
 		// Transfer before goto destroys any nested iteration scopes.
 		keep := func() {
@@ -1038,7 +1134,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			_, directClone := valExpr.(*ir.CloneExpr)
 			if directClone {
 				targetArena = resultArena
-			} else if ast.TypeEqual(valExpr.Type(), ast.StringType) && !needsReturnCopyOut(valExpr) {
+			} else if (ast.TypeEqual(valExpr.Type(), ast.StringType) || isDynamicType(valExpr.Type())) && !needsReturnCopyOut(valExpr) {
 				targetArena = resultArena
 			}
 			val, err := e.emitOrderedExpr(valExpr, targetArena)
@@ -1064,9 +1160,9 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		fmt.Fprintf(out, "%sgoto trux_return;\n", indent)
 	case *ir.AssignStmt:
 		// A loop can assign to a buffer declared outside the iteration.
-		retain := func(name string, typ ast.Type) {
+		retain := func(value string, typ ast.Type) {
 			if _, ok := typ.(*ast.GPUBufferType); ok && len(e.loops) > 0 {
-				fmt.Fprintf(out, "%strux_gpu_function.retain(%s);\n", indent, mangleIdent(name))
+				fmt.Fprintf(out, "%strux_gpu_function.retain(%s);\n", indent, value)
 			}
 		}
 		if len(stmt.Targets) > 1 {
@@ -1097,8 +1193,9 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				if target.Name == "_" {
 					continue
 				}
-				fmt.Fprintf(out, "%s%s = %s.f%d;\n", indent, mangleIdent(target.Name), tmpName, i)
-				retain(target.Name, stmt.Value.Type().(*ast.TupleType).Types[i])
+				dest := localValue(target.Name, target.Local)
+				fmt.Fprintf(out, "%s%s = %s.f%d;\n", indent, dest, tmpName, i)
+				retain(dest, stmt.Value.Type().(*ast.TupleType).Types[i])
 			}
 			return nil
 		}
@@ -1116,14 +1213,15 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		e.writePrelude(out, indent, value.prelude)
-		fmt.Fprintf(out, "%s%s = %s;\n", indent, mangleIdent(stmt.Name), value.value)
-		retain(stmt.Name, stmt.Value.Type())
+		dest := localValue(stmt.Name, stmt.Local)
+		fmt.Fprintf(out, "%s%s = %s;\n", indent, dest, value.value)
+		retain(dest, stmt.Value.Type())
 	case *ir.IndexAssignStmt:
 		collection, err := e.emitOrderedOperand(stmt.Target.Collection, e.scratch)
 		if err != nil {
 			return err
 		}
-		valueArena := collectionValueArena(stmt.Target.Collection)
+		valueArena := e.collectionValueArena(stmt.Target.Collection)
 		indexArena := e.scratch
 		if _, isMap := stmt.Target.Collection.Type().(*ast.MapType); isMap {
 			indexArena = valueArena
@@ -1149,7 +1247,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if err != nil {
 			return err
 		}
-		valueArena := lvalueValueArena(stmt.Target)
+		valueArena := e.lvalueValueArena(stmt.Target)
 		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
 			return err
@@ -1162,7 +1260,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if err != nil {
 			return err
 		}
-		valueArena := collectionValueArena(stmt.Target)
+		valueArena := e.collectionValueArena(stmt.Target)
 		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
 			return err
@@ -1249,7 +1347,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			}
 		}
 		// Only the function frame can be rewound. trux_result_arena belongs to the caller.
-		if e.scratch == frameArena && forLoopCanRewind(stmt) {
+		if e.scratch == frameArena && forLoopCanRewind(e.program, stmt) {
 			mark := fmt.Sprintf("trux_loop_mark_%d", e.marks)
 			e.marks++
 			beginIteration()
@@ -1376,7 +1474,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if err != nil {
 			return err
 		}
-		valueArena := collectionValueArena(stmt.List)
+		valueArena := e.collectionValueArena(stmt.List)
 		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
 			return err
@@ -1803,6 +1901,29 @@ func (e *funcEmitter) writePrelude(out *bytes.Buffer, indent string, lines []str
 	}
 }
 
+func returnExprs(stmt *ir.ReturnStmt) []ir.Expr {
+	if len(stmt.Values) > 0 {
+		return stmt.Values
+	}
+	if stmt.Value != nil {
+		return []ir.Expr{stmt.Value}
+	}
+	return nil
+}
+
+func isOpaqueRuntimeStructName(name string) bool {
+	return name == "trux_sqlite_db" || name == "trux_sqlite_stmt" || isOpaqueRuntimeStruct(name)
+}
+
+func isOpaqueRuntimePointer(typ ast.Type) bool {
+	ptr, ok := typ.(*ast.PointerType)
+	if !ok {
+		return false
+	}
+	st, ok := ptr.Elem.(*ast.StructType)
+	return ok && isOpaqueRuntimeStructName(st.TargetName())
+}
+
 func needsReturnCopyOut(expr ir.Expr) bool {
 	if !isDynamicType(expr.Type()) {
 		return false
@@ -1815,30 +1936,46 @@ func needsReturnCopyOut(expr ir.Expr) bool {
 	}
 }
 
-func collectionValueArena(collection ir.Expr) string {
+func needsDurableCopy(expr ir.Expr) bool {
+	if !isDynamicType(expr.Type()) || isOpaqueRuntimePointer(expr.Type()) {
+		return false
+	}
+	switch expr.(type) {
+	case *ir.StringLiteral, *ir.NilLiteral:
+		return false
+	default:
+		return true
+	}
+}
+
+func (e *funcEmitter) collectionValueArena(collection ir.Expr) string {
 	if collection.Ownership() == semtypes.OriginOwned || collection.Ownership() == semtypes.OriginShared {
 		return durableArena
 	}
-	return frameArena
+	return e.scratch
 }
 
-func lvalueValueArena(expr ir.Expr) string {
+func (e *funcEmitter) lvalueValueArena(expr ir.Expr) string {
 	for {
-		switch e := expr.(type) {
+		switch target := expr.(type) {
 		case *ir.FieldExpr:
-			if _, ok := e.Object.Type().(*ast.PointerType); ok {
-				return collectionValueArena(e.Object)
+			if _, ok := target.Object.Type().(*ast.PointerType); ok {
+				return e.collectionValueArena(target.Object)
 			}
-			expr = e.Object
+			expr = target.Object
 		case *ir.IndexExpr:
-			return collectionValueArena(e.Collection)
+			return e.collectionValueArena(target.Collection)
 		case *ir.UnaryExpr:
-			if e.Operator == "*" {
-				return collectionValueArena(e.Operand)
+			if target.Operator == "*" {
+				return e.collectionValueArena(target.Operand)
 			}
-			return collectionValueArena(e)
+			return e.collectionValueArena(target)
+		case *ir.IdentExpr:
+			// A by-value local or parameter struct lives in this call frame;
+			// any return or durable store of it copies out at that boundary.
+			return e.scratch
 		default:
-			return collectionValueArena(expr)
+			return e.collectionValueArena(expr)
 		}
 	}
 }
@@ -1846,7 +1983,7 @@ func lvalueValueArena(expr ir.Expr) string {
 func (e *funcEmitter) emitLValue(expr ir.Expr, targetArena string) (emittedExpr, error) {
 	switch expr := expr.(type) {
 	case *ir.IdentExpr:
-		return emittedExpr{value: mangleIdent(expr.Name)}, nil
+		return emittedExpr{value: localValue(expr.Name, expr.Local)}, nil
 	case *ir.UnaryExpr:
 		if expr.Operator == "*" {
 			op, err := e.emitOrderedOperand(expr.Operand, targetArena)
@@ -2021,7 +2158,7 @@ func (e *funcEmitter) emitStoredOperand(expr ir.Expr, arena string) (emittedExpr
 	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
 		return e.emitAggregateOperand(expr, arena)
 	}
-	if arena != durableArena || !needsReturnCopyOut(expr) {
+	if arena != durableArena || !needsDurableCopy(expr) {
 		return e.emitOrderedOperand(expr, arena)
 	}
 	switch expr.(type) {
@@ -2838,7 +2975,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	switch expr := expr.(type) {
 	case *ir.IdentExpr:
-		return mangleIdent(expr.Name), nil
+		return localValue(expr.Name, expr.Local), nil
 	case *ir.IntLiteral:
 		return intLiteral(expr.Value), nil
 	case *ir.FloatLiteral:
@@ -3965,8 +4102,12 @@ func emitCloneValueExpr(typ ast.Type, arenaExpr string, valueExpr string) (strin
 		}
 	case *ast.GPUBufferType:
 		return valueExpr, nil
+	case *ast.PointerType:
+		if isOpaqueRuntimePointer(t) {
+			return valueExpr, nil
+		}
 	case *ast.StructType:
-		if t.TargetName() == "trux_sqlite_db" || t.TargetName() == "trux_sqlite_stmt" || isOpaqueRuntimeStruct(t.TargetName()) {
+		if isOpaqueRuntimeStructName(t.TargetName()) {
 			return valueExpr, nil
 		}
 	}
@@ -4393,6 +4534,13 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 		rtName, err := elemRuntimeName(p)
 		if err != nil {
 			return err
+		}
+		if isOpaqueRuntimePointer(p) {
+			fmt.Fprintf(out, "static RT_UNUSED %s rt_%s_clone(rt_arena* arena, %s value) {\n", cType, rtName, cType)
+			fmt.Fprintln(out, "    (void)arena;")
+			fmt.Fprintln(out, "    return value;")
+			fmt.Fprintln(out, "}")
+			continue
 		}
 		clonedElem, err := emitCloneValueExpr(p.Elem, "arena", "*value")
 		if err != nil {

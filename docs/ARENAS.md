@@ -38,8 +38,24 @@ Mutable parameters are an ownership escape hatch:
 - `func push(mut xs list[int], value int) int` can append to the caller's list
 - `func setFirst(mut xs []int, value int) int` can write through a caller-backed slice
 - assigning a new collection to the parameter name itself is still local rebinding, not caller replacement
-- a local dynamic value stored through a caller's pointer or a `mut` collection is copied into durable storage
-- returning the address of a local copies the pointee into the result arena
+- a dynamic value stored through a caller's pointer or a `mut` collection is copied into durable storage so values from intermediate frames cannot dangle
+
+## Pointers to locals
+
+A pointer to a local or one of its fields stays valid after the declaring block ends.
+When code takes such an address in a nested scope, Trux stores the local in the function frame arena.
+All pointers to that local share the same storage, so a write through one is visible through the others.
+
+Each execution of a declaration in a loop body creates a separate local. If a pointer can survive
+the iteration, Trux keeps the storage instead of rewinding the frame at the end of that iteration.
+A variable declared in the loop initializer exists once for the whole loop. Loops whose iterations
+only write scalar locals, scalar fields, scalar pointers, or non-escaping local structs still rewind
+their frame arena at the end of each pass.
+
+On `return &x`, Trux copies the local value into `trux_result_arena` before it releases the function frame.
+The caller receives a pointer to that copy.
+
+## Cloning
 
 `clone(x)` creates an owned dynamic value in the selected ownership target for the expression context:
 

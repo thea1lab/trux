@@ -1095,7 +1095,7 @@ static RT_UNUSED void rt_http_trim_worker_pool(rt_context* ctx) {
             link = &c->next;
         } else {
             *link = c->next;
-            free(c);
+            rt_arena_free_chunk(c);
         }
     }
 }

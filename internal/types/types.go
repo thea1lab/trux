@@ -912,6 +912,24 @@ func (c *checker) isAddressable(expr ast.Expression) bool {
 	}
 }
 
+func (c *checker) addressTargetOrigin(expr ast.Expression) Origin {
+	for {
+		switch target := expr.(type) {
+		case *ast.FieldExpr:
+			if _, pointer := c.info.ExprTypes[target.Object].(*ast.PointerType); pointer {
+				return c.exprOrigin(target.Object)
+			}
+			expr = target.Object
+		case *ast.UnaryExpr:
+			return c.exprOrigin(target.Operand)
+		case *ast.IndexExpr:
+			return c.exprOrigin(target.Collection)
+		default:
+			return OriginScratch
+		}
+	}
+}
+
 // A field write or a writable pointer can modify the underlying element
 // even if the field itself is a scalar with no ownership metadata.
 func (c *checker) checkWritableStorage(expr ast.Expression) error {
@@ -1868,17 +1886,7 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			resType := &ast.PointerType{Elem: operandType}
 			// Addresses of locals and their fields die with this frame.
 			// Copy the pointee when the address crosses a return boundary.
-			origin := OriginScratch
-			switch target := expr.Operand.(type) {
-			case *ast.UnaryExpr:
-				origin = c.exprOrigin(target.Operand)
-			case *ast.FieldExpr:
-				if _, pointer := c.info.ExprTypes[target.Object].(*ast.PointerType); pointer {
-					origin = c.exprOrigin(target.Object)
-				}
-			case *ast.IndexExpr:
-				origin = c.exprOrigin(target.Collection)
-			}
+			origin := c.addressTargetOrigin(expr.Operand)
 			if !isStructLit && c.isDynamicType(operandType) && origin == OriginScratch {
 				origin = OriginShared
 			}

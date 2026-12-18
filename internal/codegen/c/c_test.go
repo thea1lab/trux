@@ -1891,6 +1891,338 @@ func main() int {
 	}
 }
 
+func TestBlockPointerLifetimes(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type Point struct { x int }
+type Box struct { point Point }
+
+func number() *int {
+    let n int = 42
+    return &n
+}
+
+func pair(n int) (int, int) {
+    return n, n + 1
+}
+
+func main() int {
+    let p *int = nil
+    let q *int = nil
+    let x int = 40
+    if true {
+        let x int = x + 1
+        if true {
+            p = &x
+        }
+        q = &x
+        x = x + 1
+    }
+    print(*p)
+    *p = 43
+    print(*q, " ", x)
+
+    let b *Box = nil
+    if true {
+        let box Box = Box{point: Point{x: 7}}
+        p = &box.point.x
+        b = &box
+    }
+    *p = 8
+    print(b.point.x)
+
+    let first *int = nil
+    let second *int = nil
+    let counter *int = nil
+    for let i int = 0; i < 2; i = i + 1 {
+        counter = &i
+        let a int, other int = pair(i)
+        let alias *int = &a
+        a, other = pair(other)
+        if i == 0 {
+            first = alias
+            continue
+        }
+        second = alias
+    }
+    print(*first, " ", *second, " ", *counter)
+    print(*number())
+    return 0
+}`)
+	body := generatedFunctionBody(t, cSource, "main")
+	if !strings.Contains(body, "rt_arena_alloc(&trux_frame, sizeof(int64_t))") || strings.Contains(body, "rt_arena_rewind") {
+		t.Fatalf("escaped locals need live frame storage:\n%s", body)
+	}
+	if !strings.Contains(generatedFunctionBody(t, cSource, "number"), "(trux_result_arena,") {
+		t.Fatal("returned pointee must be copied into the result arena")
+	}
+	if got, _ := compileAndRunGeneratedC(t, cSource); got != "42\n43 40\n8\n1 2 2\n42\n" {
+		t.Fatalf("unexpected pointer values: %q", got)
+	}
+}
+
+func TestShadowedAliasDoesNotRewindLivePointer(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+func main() int {
+    let saved *int = nil
+    for let i int = 0; i < 2; i = i + 1 {
+        let x int = 42 + i
+        let alias *int = &x
+        if i == 0 {
+            let alias *int = nil
+            alias = nil
+        } else {
+            alias = nil
+        }
+        if i == 0 {
+            saved = alias
+        }
+    }
+    print(*saved)
+    return 0
+}`)
+	if strings.Contains(generatedFunctionBody(t, cSource, "main"), "rt_arena_rewind") {
+		t.Fatal("the first iteration's pointee is still live")
+	}
+	if got, _ := compileAndRunGeneratedC(t, cSource); got != "42\n" {
+		t.Fatalf("saved pointer read %q", got)
+	}
+}
+
+func TestNestedLoopCarriesFieldAddress(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+type Point struct { x int }
+func main() int {
+    let saved *int = nil
+    for let i int = 0; i < 2; i = i + 1 {
+        let point Point = Point{x: 42 + i}
+        let alias *int = nil
+        for let j int = 0; j < 2; j = j + 1 {
+            if i == 0 && j == 1 {
+                saved = alias
+            }
+            alias = &point.x
+        }
+    }
+    print(*saved)
+    return 0
+}`)
+	body := generatedFunctionBody(t, cSource, "main")
+	if strings.Contains(body, "rt_arena_rewind") || !strings.Contains(body, "rt_arena_alloc(&trux_frame, sizeof(trux_s_5_Point))") {
+		t.Fatalf("the first point must survive both loops:\n%s", body)
+	}
+	if got, _ := compileAndRunGeneratedC(t, cSource); got != "42\n" {
+		t.Fatalf("saved field read %q", got)
+	}
+}
+
+func TestPointerAndBorrowedParameterStoresCopyToDurableArena(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type Point struct { x int }
+type Box struct { point Point }
+type Holder struct { p *int }
+
+func savePtr(out **int, v *int) int {
+    *out = v
+    return 0
+}
+
+func helperPtr(out **int) int {
+    let x int = 42
+    savePtr(out, &x)
+    return 0
+}
+
+func addWord(mut out list[string], s string) int {
+    append(out, s)
+    return 0
+}
+
+func helperWord(mut out list[string], suffix string) int {
+    let built string = "hello " + suffix
+    addWord(out, built)
+    return 0
+}
+
+func overwriteFrame(tag string) (int, int) {
+    return 0, len("OVERWRITTEN_" + tag)
+}
+
+func nestedX(b *Box) *int {
+    return &b.point.x
+}
+
+func nestedXFromLocal() (int, *int) {
+    let box Box = Box{point: Point{x: 77}}
+    return 1, nestedX(&box)
+}
+
+func main() int {
+    let p *int = nil
+    helperPtr(&p)
+    let words list[string] = list[string]{}
+    helperWord(words, "world")
+    let a int, n int = overwriteFrame("1234567890")
+    print(*p, " ", words[0], " ", a, " ", n)
+
+    let h Holder = Holder{p: nil}
+    let hp *Holder = &h
+    if true {
+        let x int = 41
+        h.p = &x
+        x = 42
+    }
+    print(*hp.p)
+
+    let box Box = Box{point: Point{x: 10}}
+    let px *int = nestedX(&box)
+    box.point.x = 19
+    let tag int, escaped *int = nestedXFromLocal()
+    let _, _ = overwriteFrame("abcdefghij")
+    print(*px, " ", tag, " ", *escaped)
+    return 0
+}`)
+	if !strings.Contains(generatedFunctionBody(t, cSource, "overwriteFrame"), "rt_arena trux_frame") {
+		t.Fatal("second multi-return expression needs a function frame")
+	}
+	if got, _ := compileAndRunGeneratedC(t, cSource); got != "42 hello world 0 22\n42\n19 1 77\n" {
+		t.Fatalf("unexpected stdout: %q", got)
+	}
+}
+
+func TestScalarFieldAndPointerLoopsReuseOneChunk(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type State struct { total int }
+type Scratch struct { temp []int }
+
+func main() int {
+    let s State = State{total: 0}
+    for let i int = 0; i < 128; i = i + 1 {
+        let x []int = make([]int, 131072)
+        x[i] = i
+        s.total = s.total + x[i]
+    }
+    let acc int = 0
+    let accPtr *int = &acc
+    let rebuilt State = State{total: 0}
+    for let i int = 0; i < 16; i = i + 1 {
+        let x []int = make([]int, 1024)
+        x[0] = i + 1
+        let local Scratch = Scratch{temp: make([]int, 0)}
+        local.temp = x
+        *accPtr = *accPtr + local.temp[0]
+        rebuilt = State{total: rebuilt.total + x[0]}
+    }
+    print(s.total, " ", acc, " ", rebuilt.total)
+    return 0
+}`)
+	body := generatedFunctionBody(t, cSource, "main")
+	if strings.Count(body, "rt_arena_mark_current") != 2 {
+		t.Fatalf("expected both loops to rewind per iteration:\n%s", body)
+	}
+	stdout, mallocs := compileAndRunGeneratedC(t, cSource)
+	if stdout != "8128 136 136\n" {
+		t.Fatalf("stdout = %q, want \"8128 136 136\\n\"", stdout)
+	}
+	if mallocs != 1 {
+		t.Fatalf("mallocs = %d, want 1 reused 1 MiB frame chunk", mallocs)
+	}
+}
+
+func TestLoopDoesNotRewindWhenSliceEscapesThroughFieldOrPointer(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type Holder struct {
+    saved []int
+    total int
+}
+
+func viaDirectField() int {
+    let h Holder = Holder{saved: make([]int, 0), total: 0}
+    for let i int = 0; i < 8; i = i + 1 {
+        let x []int = make([]int, 256)
+        x[0] = 100 + i
+        if i == 2 {
+            h.saved = x
+        }
+    }
+    return h.saved[0]
+}
+
+func viaPointerField() int {
+    let h Holder = Holder{saved: make([]int, 0), total: 0}
+    let hp *Holder = &h
+    for let i int = 0; i < 8; i = i + 1 {
+        let x []int = make([]int, 256)
+        x[0] = 200 + i
+        if i == 3 {
+            hp.saved = x
+        }
+    }
+    return h.saved[0]
+}
+
+func viaPointerDeref() int {
+    let saved []int = make([]int, 0)
+    let sp *[]int = &saved
+    for let i int = 0; i < 8; i = i + 1 {
+        let x []int = make([]int, 256)
+        x[0] = 300 + i
+        if i == 4 {
+            *sp = x
+        }
+    }
+    return saved[0]
+}
+
+func viaLocalStructCopiedOut() int {
+    let outer Holder = Holder{saved: make([]int, 0), total: 0}
+    for let i int = 0; i < 8; i = i + 1 {
+        let local Holder = Holder{saved: make([]int, 0), total: i}
+        let x []int = make([]int, 256)
+        x[0] = 400 + i
+        local.saved = x
+        if i == 5 {
+            outer = local
+        }
+    }
+    return outer.saved[0]
+}
+
+func captureTarget(h *Holder, mut x []int, save bool) *Holder {
+    if save {
+        h.saved = x
+    }
+    return h
+}
+
+func viaTargetSideEffect() int {
+    let h Holder = Holder{saved: make([]int, 0), total: 0}
+    for let i int = 0; i < 8; i = i + 1 {
+        let x []int = make([]int, 256)
+        x[0] = 500 + i
+        captureTarget(&h, x, i == 1).total = i
+    }
+    return h.saved[0]
+}
+
+func main() int {
+    print(viaDirectField(), " ", viaPointerField(), " ", viaPointerDeref(), " ", viaLocalStructCopiedOut(), " ", viaTargetSideEffect())
+    return 0
+}`)
+	for _, fn := range []string{"viaDirectField", "viaPointerField", "viaPointerDeref", "viaLocalStructCopiedOut", "viaTargetSideEffect"} {
+		if strings.Contains(generatedFunctionBody(t, cSource, fn), "rt_arena_rewind") {
+			t.Fatalf("%s rewinds an iteration whose slice escaped", fn)
+		}
+	}
+	stdout, _ := compileAndRunGeneratedC(t, cSource)
+	if stdout != "102 203 304 405 501\n" {
+		t.Fatalf("stdout = %q, want \"102 203 304 405 501\\n\"", stdout)
+	}
+}
+
 func TestGenerateNilPointerDereferenceFailsAtRuntime(t *testing.T) {
 	cSource := mustGenerateC(t, `package main
 

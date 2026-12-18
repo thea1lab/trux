@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+export ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:halt_on_error=1
 export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 for source in examples/{arithmetic,collections,control_flow,jagged_lists,loops,nested_slices,mut_parameters,ownership_clone,return_paths,strings}.tx benchmarks/runtime/{map_churn,ownership,read_csv}.tx; do
     name=$(basename "$source" .tx)

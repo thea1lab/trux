@@ -663,7 +663,9 @@ func good(mut xs list[int]) int {
 }
 ```
 
-Values appended through a `mut` list parameter allocate dynamic element data in the durable arena when needed, so caller-visible list elements remain valid after the callee returns.
+Values stored through a caller's pointer or a `mut` collection copy dynamic data into the durable arena when needed, so caller-visible elements and pointees remain valid even when a value came from an intermediate call frame.
+
+A pointer to a local variable or one of its fields remains valid after the declaring block exits because addressed block locals live in the function-frame arena. Each pass through a loop body creates a fresh local for declarations in the body, while a loop-initializer variable lives for the whole loop. Returning `&x` copies the value into `trux_result_arena` before the callee frame is released.
 
 See [ARENAS.md](ARENAS.md) for the full memory model rationale. See [examples/ownership_clone.tx](https://github.com/thea1lab/trux/blob/main/examples/ownership_clone.tx) and [examples/mut_parameters.tx](https://github.com/thea1lab/trux/blob/main/examples/mut_parameters.tx) for executable walkthroughs.
 

@@ -15,8 +15,8 @@ released all at once. The compiler decides which arena each value goes into. The
 The price is a few ownership rules, below, that the compiler enforces.
 
 **How to use it.** Nothing to write. A function's temporary values are released when it returns, and a loop whose
-temporaries don't escape an iteration reuses the same memory on every pass, so building strings in a loop doesn't keep
-growing memory.
+temporaries don't escape an iteration reuses the same memory on every pass, including when it updates scalar struct
+fields or scalar pointers.
 
 **Device memory.** GPU buffers live outside host arenas. Trux releases local buffers on return or at the
 end of a loop iteration. See [buffer lifetimes and early release](/docs/guide/gpu/#device-buffers).
@@ -63,6 +63,25 @@ can leave a field borrowed, Trux rejects a later mutation. Once a writable point
 rejects assignments that would let the pointer change a borrowed collection. A pointer to `b.mine` still lets you
 assign a borrowed list to `b.borrowed` because the two fields have separate storage.
 
+## Pointers to locals {#pointers-to-locals}
+
+A pointer to a local variable or one of its fields stays valid after the block ends.
+If two pointers refer to the same variable, a change through either pointer is visible through both.
+
+```trux
+let p *int = nil
+if true {
+  let x int = 41
+  p = &x
+  x = 42
+}
+print(*p)  // 42
+```
+
+Each pass through a loop body creates a fresh local for each `let` in the body.
+If you save pointers from two iterations, they refer to separate variables.
+A variable declared in the loop initializer is shared across iterations.
+
 ## Returned values {#returned-values}
 
 **What it is.** A function's return value always stays valid after the function returns.
@@ -75,8 +94,8 @@ assign a borrowed list to `b.borrowed` because the two fields have separate stor
   sees later changes to that data.
 - Something built **locally** (a local array, a list or map literal, a struct containing dynamic fields, a joined string)
   is copied into the caller's memory during `return`.
-- A pointer allocated with **`new(T)`** or **`&StructLiteral{...}`** is allocated in the durable arena and can be safely
-  returned from a function (`return snap`), whereas returning `&localVar` is rejected at compile time.
+- You can return **`&x`** for a local variable. Trux copies the value of `x` into the caller's result arena before
+  the function returns. The caller gets a pointer to that copy. You can also return `new(T)` or `&StructLiteral{...}`.
 
 **Related:** [Returning structs and collections](/docs/guide/functions/#returning-collections).
 
@@ -133,8 +152,9 @@ per function that allocates, released on return, and a **result arena** (`trux_r
 where returned values are copied. Lists and maps are heap-backed handles freed when their owning arena is reset or
 released.
 
-When you store a frame-backed value through a caller's pointer or `mut` collection, Trux copies it to durable
-storage. For example, if you build a local list and assign it to the caller's struct, the caller keeps the copy
-after the function returns. To keep editing that copy, use the field on the caller's struct.
+When you store a dynamic value through a caller's pointer or `mut` collection, Trux copies it to durable storage so
+values from intermediate call frames cannot dangle. For example, if you build a local list and assign it to the
+caller's struct, the caller keeps the copy after the function returns. To keep editing that copy, use the field on the
+caller's struct.
 
 See [Compiling to C and CUDA](/docs/internals/compilation/#memory-in-generated-code).
