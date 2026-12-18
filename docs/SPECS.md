@@ -58,6 +58,8 @@ bool
 error
 ```
 
+An `int` is a signed 64-bit integer. Integer literals are decimal, including those with leading zeros.
+
 Supported multiple return types:
 
 ```text
@@ -77,7 +79,7 @@ list[T]
 map[K]V
 ```
 
-Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a comparable key type `K` (`int`, `float`, `string`, `bool`, `error`, `*T`, or arrays/structs of comparable types) and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
+Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a key of type `int`, `string`, `bool`, or `*T` and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
 
 Collection element types may be scalars, structs, pointers, or further collections. Nested lists, slices, and arrays are supported. `examples/jagged_lists.tx` and `examples/nested_slices.tx` cover that shape. `gpu.Buffer` elements stay `int` or `float`.
 
@@ -129,7 +131,13 @@ func push(mut xs list[int], value int) int {
 }
 ```
 
-`mut` is valid only on array, slice, and list parameters in ordinary functions. Calls do not repeat `mut`; the type checker enforces that the argument has mutable ownership.
+`mut` is valid only on array, slice, list, and map parameters in ordinary functions. Calls do not repeat `mut`; the type checker enforces that the argument has mutable ownership.
+
+Collection fields of a struct passed by value are borrowed. Pass a pointer to the struct for in-place updates.
+The checker tracks nested collection fields of local structs separately across assignments, branches and loops.
+A writable pointer must not gain access to borrowed storage through a later assignment.
+To append a borrowed collection to a list or store it by index, use `clone` to make an independent copy.
+The checker also requires a copy for these stores when it cannot establish mutable ownership.
 
 Variables use `let` and require explicit types:
 
@@ -217,10 +225,10 @@ let product int = math.mul(3, 4)
 Arithmetic operators:
 
 ```text
-+ - * /
++ - * / %
 ```
 
-Arithmetic requires matching numeric operands. The compiler does not implicitly promote `int` to `float`.
+Arithmetic requires matching numeric operands. Remainder (`%`) requires two integers and traps on a zero divisor. The compiler does not implicitly promote `int` to `float`.
 
 Integer `+`, `-`, `*`, and `/` trap on signed overflow. Integer `/` also traps on division by zero. Both failures are Trux runtime errors on the host. Float arithmetic follows IEEE 754. Float division by zero produces an infinity rather than a Trux runtime error.
 
@@ -507,7 +515,7 @@ let elapsed int = time.monotonicNanos() - start
 
 ## GPU
 
-GPU operations require `import "gpu"` and a CUDA toolchain. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
+GPU operations require `import "gpu"`, a CUDA toolchain, and at least one `kernel func` in the program. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
 
 ```trux
 import "gpu"
@@ -529,9 +537,14 @@ kernel func fill(i int, out gpu.Buffer[int]) {
 }
 ```
 
+Every kernel buffer access requires an index in `[0, length)`. A failed check traps in optimized builds.
+Debug builds synchronize each launch and report the failing source location, index and length.
+A buffer assignment shares the allocation. Freeing it invalidates all aliases. The runtime rejects freeing
+a borrowed workspace or mounted tensor and writing to a mounted tensor.
+
 Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or normal function calls.
 
-`gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the device.
+`gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
 ## Collections
 

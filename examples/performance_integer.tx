@@ -52,5 +52,6 @@ func main() int {
   print("workload checksum ", checksum)
   print("elapsed nanos ", end - start)
 
+  assert(checksum == 496477, "integer checksum changed")
   return 0
 }

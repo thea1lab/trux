@@ -3,6 +3,7 @@ package main
 import "gpu"
 
 func main() int {
+  // Only a kernel has thread coordinates.
   let i int = gpu.globalX()
   print(i)
   return 0

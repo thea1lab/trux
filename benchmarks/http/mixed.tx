@@ -1,0 +1,53 @@
+package main
+
+import "gpu"
+import "http"
+
+kernel func doubleValue(i int, data gpu.Buffer[float]) {
+  data[i] = data[i] * 2.0
+}
+
+func complete(request int) int {
+  let data []float = gpu.ready("data")
+  if data[0] == 42.0 {
+    http.text(request, 200, "42")
+  } else if data[0] == 14.0 {
+    http.text(request, 200, "14")
+  } else {
+    http.text(request, 500, "incorrect CUDA output")
+  }
+  return 0
+}
+
+func compute(request int) int {
+  let data []float = make([]float, 1)
+  if http.body(request) == "21" {
+    data[0] = 21.0
+  } else {
+    data[0] = 7.0
+  }
+  let work gpu.Buffer[float] = gpu.borrowFloat("data")
+  gpu.copyToDevice(data, work)
+  gpu.launch1d(doubleValue, 1, work)
+  gpu.finish(request, complete)
+  return 0
+}
+
+func health(request int) int {
+  http.text(request, 200, "ok\n")
+  return 0
+}
+
+func echo(request int) int {
+  http.text(request, 200, http.body(request))
+  return 0
+}
+
+func main() int {
+  gpu.workspaceFloat("data", 1)
+  http.post("/double", compute)
+  http.get("/health", health)
+  http.post("/echo", echo)
+  http.listen(8080)
+  return 0
+}

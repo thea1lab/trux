@@ -419,7 +419,7 @@ func argmax(values []float, base int, count int) int {
   return bestIndex
 }
 
-func forwardCpu(m HostModel, s CpuScratch, n int) int {
+func forwardCpu(m HostModel, s *CpuScratch, n int) int {
   let width int = m.width
   let heads int = m.heads
   let headDim int = width / heads
@@ -480,7 +480,7 @@ func forwardCpu(m HostModel, s CpuScratch, n int) int {
   return 0
 }
 
-func forwardGpu(m DeviceModel, s DeviceScratch, h HostModel, n int) int {
+func forwardGpu(m DeviceModel, s *DeviceScratch, h HostModel, n int) int {
   let hostTokens []int = s.hostTokens[0:n]
   gpu.copyToDevice(hostTokens, s.tokens)
   gpu.launch1d(embedK, n *m.width, s.tokens, m.tokEmb, m.posEmb, s.x, m.width)
@@ -530,7 +530,7 @@ func compareValues(actual []float, expected []float, actualBase int, expectedBas
   return Diff{outside: outside, maxDiff: maxDiff, firstIndex: firstIndex, firstDiff: firstDiff}
 }
 
-func generateCpu(m HostModel, s CpuScratch, check int) Stats {
+func generateCpu(m HostModel, s *CpuScratch, check int) Stats {
   let outside int = 0
   let tokenMismatch int = 0
   let promptMismatch int = 0
@@ -619,7 +619,7 @@ func generateCpu(m HostModel, s CpuScratch, check int) Stats {
   return Stats{outside: outside, tokenMismatch: tokenMismatch, promptMismatch: promptMismatch, maxDiff: maxDiff, values: values, failures: failures, firstStep: firstStep, firstIndex: firstIndex, firstDiff: firstDiff}
 }
 
-func generateGpu(m DeviceModel, s DeviceScratch, h HostModel, check int) Stats {
+func generateGpu(m DeviceModel, s *DeviceScratch, h HostModel, check int) Stats {
   let outside int = 0
   let tokenMismatch int = 0
   let promptMismatch int = 0
@@ -976,9 +976,9 @@ func main() int {
 
   // Warm both paths before timing. The CPU loop and the GPU launches execute
   // the same arithmetic in the same order inside each layer.
-  generateCpu(hm, cpuScratch, 0)
+  generateCpu(hm, &cpuScratch, 0)
   let cpuStarted int = time.monotonicNanos()
-  let cpuStats Stats = generateCpu(hm, cpuScratch, matchesFixture)
+  let cpuStats Stats = generateCpu(hm, &cpuScratch, matchesFixture)
   let cpuFinished int = time.monotonicNanos()
 
   let gpuRefModel HostModel = hm
@@ -1026,9 +1026,9 @@ func main() int {
     }
   }
 
-  generateGpu(dm, gpuScratch, gpuRefModel, 0)
+  generateGpu(dm, &gpuScratch, gpuRefModel, 0)
   let gpuStarted int = time.monotonicNanos()
-  let gpuStats Stats = generateGpu(dm, gpuScratch, gpuRefModel, 1)
+  let gpuStats Stats = generateGpu(dm, &gpuScratch, gpuRefModel, 1)
   let gpuFinished int = time.monotonicNanos()
 
   let cpuText string = prompt + decodeTokens(vocab, cpuScratch.genTokens, 0, genLen)
@@ -1054,11 +1054,11 @@ func main() int {
     totalLen = blockSize
   }
   let cpuPrefillStarted int = time.monotonicNanos()
-  forwardCpu(hm, cpuScratch, totalLen)
+  forwardCpu(hm, &cpuScratch, totalLen)
   let cpuPrefillFinished int = time.monotonicNanos()
 
   let gpuPrefillStarted int = time.monotonicNanos()
-  forwardGpu(dm, gpuScratch, hm, totalLen)
+  forwardGpu(dm, &gpuScratch, hm, totalLen)
   gpu.sync()
   let gpuPrefillFinished int = time.monotonicNanos()
 

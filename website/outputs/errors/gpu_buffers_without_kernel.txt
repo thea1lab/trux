@@ -1,3 +1,7 @@
-cc failed: exit status 1
-gpu_buffers_without_kernel.tx:7:5: error: unknown type name 'rt_gpu_buffer_int'
-gpu_buffers_without_kernel.tx:9:5: error: unknown type name 'rt_gpu_buffer_int'
+examples/errors/gpu_buffers_without_kernel.tx:7:3: GPU operations require a kernel func in the program
+5 | func main() int {
+6 |   let host []int = make([]int, 4)
+7 |   let device gpu.Buffer[int] = gpu.from(host)
+  |   ^
+8 |   gpu.to(device, host)
+9 |   gpu.free(device)

@@ -5,14 +5,10 @@ description: "Trux is a small, explicitly typed language that compiles to C, and
 icon: "home"
 ---
 
-**Trux is a small, explicitly typed language that compiles to readable C**, and to CUDA when a program has GPU kernels.
-The `trux` compiler, written in Go, checks your `.tx` files, generates C, and builds a native executable with `cc` (or
-`nvcc`).
+Trux compiles a `.tx` program to a native executable. You need Go to build the compiler and a C compiler to run your first program.
+You can try the [GPU examples](/docs/guide/gpu/) later if you have an NVIDIA GPU and CUDA.
 
-**Who it's for:** people who want to see how a compiler works end to end, and to write small CPU and GPU programs
-whose generated code they can read. It is a learning project, not a production language.
-
-**Fastest path to a running program** (needs [Go](https://go.dev/dl/) and a C compiler such as `cc`):
+## Run your first program
 
 ```bash
 git clone https://github.com/thea1lab/trux.git && cd trux
@@ -24,23 +20,23 @@ go build -o bin/trux ./cmd/trux
 
 {{< include "website/outputs/hello.txt" "text" >}}
 
-Then follow [Your first program](/docs/getting-started/first-program/) and the [language guide](/docs/guide/).
+The program prints `3` because `add(1, 2)` returns an integer and `print` writes it to the terminal.
+If the command fails, check the [installation requirements](/docs/getting-started/install/).
 
-## What you get
+## Choose a task
 
-- **Explicit types**: `int`, `float`, `string`, `bool`, `error`, structs `type Name struct`, pointers `*T`, arrays `[N]T`,
-  slices `[]T`, lists `list[T]`, and maps `map[K]V`. Nothing converts implicitly.
-- **Checked at run time**: integer overflow, division by zero, out-of-bounds indexes, nil pointer dereferences, and
-  failed `assert`s stop the program with a `trux runtime error`.
-- **Arena memory**: no garbage collector and no manual `free` for host values; `mut` parameters, pointers, `new(T)`, and
-  `clone` make every change to shared data visible.
-- **Multi-file programs** with relative imports, `pub func`, and `pub type ... struct`.
-- **Built-in tests**: `.test.tx` files and `trux test`.
-- **GPU kernels** written in Trux and compiled to CUDA.
-- A small standard library: `io`, `csv`, `image`, `time`, `http`, `gpu`, and `errors`.
+| I want to | Start here |
+| --- | --- |
+| Write a program from scratch | [Create a file, run it, and build an executable](/docs/getting-started/first-program/) |
+| Learn the language | [Types, functions, loops, and collections](/docs/guide/) |
+| Read a file or process CSV data | [Projects with IO](/docs/examples/projects-io/) |
+| Work with structured data | [JSON](/docs/stdlib/json/) and [SQLite](/docs/stdlib/sqlite/) |
+| Test a package | [Run the scorebook tests](/docs/examples/testing/) |
+| Start a Linux web server | [HTTP server](/docs/examples/http-server/) |
+| Decide whether a GPU helps | [Compare CPU and GPU results and timings](/docs/examples/performance-gpu/) |
+| Understand an error | [Troubleshooting](/docs/faq/) and [runtime checks](/docs/guide/errors/) |
 
-**Not there yet:** generics, interfaces, type inference, `int`/`float` conversions, closures, and concurrency outside the
-HTTP server. See the [FAQ](/docs/faq/#whats-missing).
+Trux is an experimental language. Review the [current limitations](/docs/faq/#whats-missing) before relying on it for a service.
 
 ## How it works
 

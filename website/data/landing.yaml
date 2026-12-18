@@ -8,61 +8,58 @@ hero:
   template: hero
   badge:
     text: v0.1.0
-    color: primary
-    pill: false
-    soft: true
   title: "Trux"
-  subtitle: "A small, explicitly typed language that compiles to readable **C**, and to **CUDA** for GPU kernels. Overflow, bad indexes, and failed asserts stop the program with a clear error. Built to learn how a compiler works, end to end."
+  subtitle: "Write a small, typed program and build a native executable. Trux compiles CPU code to **C** and GPU kernels to **CUDA**."
   ctaButton:
     icon: rocket_launch
-    btnText: "Get started"
-    url: "docs/getting-started/"
+    btnText: "Run your first program"
+    url: "docs/getting-started/install/"
   cta2Button:
     icon: menu_book
     btnText: "Tour the language"
     url: "docs/guide/"
-  info: "**Open source**, MIT licensed. The compiler is written in Go."
+  info: "Start with Go and a C compiler. You only need CUDA for GPU kernels."
 
 featureGrid:
   enable: true
   weight: 20
   template: feature grid
-  title: "Where to go next"
-  subtitle: "Build the compiler, run hello.tx, then learn one feature at a time. Every feature page shows real output and the real errors."
+  title: "What do you want to build?"
+  subtitle: "Start with a working example, then follow the code from Trux to C or CUDA."
   items:
     - title: Getting started
       icon: rocket_launch
-      description: Clone, go build, and trux run examples/hello.tx. Needs Go and a C compiler.
+      description: Build Trux from source and check your setup with a program that adds two numbers.
       ctaLink:
         text: Install and build
         url: docs/getting-started/install/
     - title: Language guide
       icon: menu_book
-      description: Every language feature, what it is, how to use it, and the errors you get when it goes wrong.
+      description: Learn how to declare variables, write loops, and pass collections to functions.
       ctaLink:
         text: Read the guide
         url: docs/guide/
     - title: GPU programming
       icon: developer_board
-      description: Write kernel func in Trux, move data with gpu.from and gpu.to, launch over 1D or 2D grids, and know when gpu.sync matters.
+      description: Write a kernel that doubles eight numbers, then copy the results back to the CPU.
       ctaLink:
         text: GPU guide
         url: docs/guide/gpu/
     - title: Standard library
       icon: inventory_2
-      description: Small built-in packages for stdin and files (io), CSV (csv), PPM images (image), clocks (time), and HTTP servers (http).
+      description: Read files, parse JSON, store records in SQLite, or serve HTTP on Linux.
       ctaLink:
         text: Packages
         url: docs/stdlib/
     - title: Examples
       icon: code
-      description: Every program in examples/, with its source and the output it really prints.
+      description: Try a scorebook, an HTTP server, or a neural network. Each example includes the source.
       ctaLink:
         text: See examples
         url: docs/examples/
     - title: CLI reference
       icon: terminal
-      description: trux run, build, emit-c, fmt, and test, with every flag and environment variable.
+      description: Run a file, build an executable, format code, or test a package.
       ctaLink:
         text: Commands
         url: docs/cli/
@@ -72,12 +69,12 @@ featureGrid:
       ctaLink:
         text: Internals
         url: docs/internals/
-    - title: Safety checks
-      icon: verified_user
-      description: Integer overflow, division by zero, and out-of-bounds indexing stop the program with a clear trux runtime error.
+    - title: CPU and GPU timings
+      icon: speed
+      description: Compare the same calculation on both processors and check every result before you compare times.
       ctaLink:
-        text: Errors and failures
-        url: docs/guide/errors/
+        text: Run the benchmarks
+        url: docs/examples/performance-gpu/
     - title: FAQ
       icon: help
       description: What Trux does not have yet, and what common error messages mean.

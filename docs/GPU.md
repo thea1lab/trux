@@ -28,6 +28,13 @@ gpu.free(device)
 
 `gpu.from` allocates a device buffer and copies the host slice in. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain for a buffer that should start empty, or for a copy that is separate from allocation. Device buffers are not host slices. Host code cannot index a `gpu.Buffer`.
 
+Assigning a buffer shares its allocation. Free it once. The runtime rejects subsequent launches, copies or frees
+through any alias. Mounted tensors are read-only and the runtime owns them and worker workspaces.
+
+Every kernel access checks the index against the buffer length. Optimized kernels trap on a bad index.
+Use `trux run --debug file.tx` to synchronize each launch and see the source line, index and length.
+Bounds checks cannot detect races between threads accessing the same element.
+
 Multi-step kernels should keep the device buffers and launch again, instead of copying on every step.
 
 ## Kernels
@@ -44,7 +51,7 @@ kernel func paint(row int, col int, out gpu.Buffer[int], width int) {
 }
 ```
 
-Kernel code is restricted. It supports scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. It does not support strings, lists, host slices, allocation, `print`, IO, time calls, or normal function calls. The one exception is `exp(x)`, which takes a `float` and returns a `float`, and only inside a kernel.
+Kernel code is restricted. It supports scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. It does not support strings, lists, host slices, allocation, `print`, IO, time calls, or normal function calls. The kernel builtins `exp(x)` and `sqrt(x)` each take a `float` and return a `float`.
 
 ## Launching
 
@@ -99,9 +106,9 @@ Integer arithmetic inside a kernel uses the same overflow and division checks as
 
 `gpu.workspaceFloat(name, n)` and `gpu.workspaceInt(name, n)` allocate a device buffer and a pinned host mirror for each worker. Call them before `http.listen`. `gpu.borrowFloat` and `gpu.borrowInt` return the buffer for the worker that is running the handler. `gpu.free` fails if the pointer is a mounted tensor or a workspace.
 
-`gpu.copyToDevice` into a workspace on an HTTP worker copies into the pinned mirror and then queues the device copy on that worker's stream. It returns without waiting. `gpu.to` outside that path still waits.
+`gpu.copyToDevice` into a workspace on an HTTP worker copies into the pinned mirror and then queues the device copy on that worker's stream. A second upload to the same workspace waits before reusing its pinned mirror. `gpu.to` outside that path still waits.
 
-`gpu.finish(request, continuation)` is for an HTTP handler. The continuation is `func(request int) int`. The runtime queues a copy of the workspaces back to the pinned mirrors, then returns the worker to its `io_uring` loop. Other sockets on that worker still accept and receive. The continuation runs after the kernel finishes. `gpu.ready(name)` is the pinned `[]float` to read there. The continuation sends the HTTP response. One GPU request is in flight on each worker. Request batching is not done.
+`gpu.finish(request, continuation)` is for an HTTP handler. The continuation is `func(request int) int`. The runtime queues copies of borrowed float workspaces back to their pinned mirrors. It skips a copy when a full upload supplied the mirror and the kernels only read that input. Any possible write through an alias keeps the copy. The worker returns to its `io_uring` loop. Other sockets on that worker still accept and receive. The continuation runs after the kernel finishes. `gpu.ready(name)` is the pinned `[]float` to read there. Only read a workspace that this request borrowed. After calling `gpu.finish`, return from the handler. The worker keeps the workspaces for the continuation until it sends the HTTP response and returns. One GPU request is in flight on each worker. Request batching is not done.
 
 If the kernel fails, the ring does not wait forever. A timeout queries the stream and the request gets a 500.
 
@@ -109,4 +116,4 @@ If the kernel fails, the ring does not wait forever. A timeout queries the strea
 
 ## Example
 
-`examples/gpu_matrix_multiply.tx` runs square matrix multiplication twice in the same Trux program: once on the CPU and once with `gpu.launch2d`. `examples/performance_stencil.tx` repeats a Jacobi step on two device buffers. Both print CPU and GPU checksums, a mismatch count, and elapsed time from the `time` package.
+`examples/gpu_matrix_multiply.tx` compares CPU matrix multiplication with `gpu.launch2d` and times ten more launches on the same buffers. `examples/performance_stencil.tx` repeats a Jacobi step on two device buffers. Both print CPU and GPU checksums, a mismatch count, and elapsed time from the `time` package.

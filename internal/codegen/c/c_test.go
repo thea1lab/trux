@@ -295,8 +295,9 @@ func main() int {
 	wantParts := []string{
 		"#define TRUX_RUNTIME_CUDA 1",
 		"#include \"trux_runtime.h\"",
-		"__global__ void trux_k_4_fill(int64_t* __restrict__ trux_v_3_out, int64_t trux_v_1_n)",
-		"trux_v_3_out[trux_v_1_i] = rt_mul_i64(rt_add_i64(trux_v_1_i, 1), 2);",
+		"__global__ void trux_k_4_fill(rt_gpu_view<int64_t> trux_v_3_out, int64_t trux_v_1_n)",
+		"int64_t trux_v_1_i = ((int64_t)blockIdx.x * blockDim.x + threadIdx.x);",
+		"rt_gpu_at<trux_track>(trux_v_3_out, trux_v_1_i, __FILE__, 7, true) = rt_mul_i64(rt_add_i64(trux_v_1_i, 1), 2);",
 	}
 	for _, part := range wantParts {
 		if !strings.Contains(cSource, part) {
@@ -359,15 +360,15 @@ func main() int {
 }`)
 
 	wantParts := []string{
-		"__global__ void trux_k_4_fill(int64_t trux_dim_x, int64_t* __restrict__ trux_v_3_out)",
-		"int64_t trux_v_1_i = ((int64_t)(blockIdx.x * blockDim.x + threadIdx.x));",
+		"__global__ void trux_k_4_fill(int64_t trux_dim_x, rt_gpu_view<int64_t> trux_v_3_out)",
+		"int64_t trux_v_1_i = ((int64_t)blockIdx.x * blockDim.x + threadIdx.x);",
 		"if (trux_v_1_i < trux_dim_x)",
-		"trux_k_4_fill<<<dim3((unsigned int)(((4) + 255) / 256), 1u, 1u), dim3(256u, 1u, 1u), 0, rt_gpu_launch_stream()>>>(4, trux_v_6_device.data)",
-		"__global__ void trux_k_5_paint(int64_t trux_dim_x, int64_t trux_dim_y, int64_t* __restrict__ trux_v_3_out, int64_t trux_v_5_width)",
-		"int64_t trux_v_3_row = ((int64_t)(blockIdx.y * blockDim.y + threadIdx.y));",
-		"int64_t trux_v_3_col = ((int64_t)(blockIdx.x * blockDim.x + threadIdx.x));",
+		"trux_k_4_fill<false><<<dim3(rt_gpu_launch_dim(4, 256), 1u, 1u), dim3(256u, 1u, 1u), 0, rt_gpu_launch_stream()>>>(4, rt_gpu_arg(trux_v_6_device, true))",
+		"__global__ void trux_k_5_paint(int64_t trux_dim_x, int64_t trux_dim_y, rt_gpu_view<int64_t> trux_v_3_out, int64_t trux_v_5_width)",
+		"int64_t trux_v_3_row = ((int64_t)blockIdx.y * blockDim.y + threadIdx.y);",
+		"int64_t trux_v_3_col = ((int64_t)blockIdx.x * blockDim.x + threadIdx.x);",
 		"if (trux_v_3_row < trux_dim_y && trux_v_3_col < trux_dim_x)",
-		"trux_k_5_paint<<<dim3((unsigned int)(((2) + 15) / 16), (unsigned int)(((2) + 15) / 16), 1u), dim3(16u, 16u, 1u), 0, rt_gpu_launch_stream()>>>(2, 2, trux_v_6_device.data, 2)",
+		"trux_k_5_paint<<<dim3(rt_gpu_launch_dim(2, 16), rt_gpu_launch_dim(2, 16), 1u), dim3(16u, 16u, 1u), 0, rt_gpu_launch_stream()>>>(2, 2, rt_gpu_arg(trux_v_6_device, true), 2)",
 		"rt_gpu_copy_to_device_int(",
 		"rt_gpu_copy_to_host_int(",
 	}
@@ -486,7 +487,7 @@ func main() int {
 
 	wantParts := []string{
 		"int64_t trux_f_12_kernel_scale(rt_context* trux_ctx, rt_arena* trux_result_arena);",
-		"__global__ void trux_k_5_scale(int64_t* __restrict__ trux_v_3_out, int64_t trux_v_1_n);",
+		"__global__ void trux_k_5_scale(rt_gpu_view<int64_t> trux_v_3_out, int64_t trux_v_1_n);",
 		"trux_return_value = trux_f_12_kernel_scale(trux_ctx, trux_result_arena);",
 	}
 	for _, part := range wantParts {
@@ -1236,8 +1237,8 @@ func main() int {
     return 0
 }`)
 
-	proto := "__global__ void trux_k_4_fill(int64_t* __restrict__ trux_v_3_out, int64_t trux_v_1_n);"
-	def := "__global__ void trux_k_4_fill(int64_t* __restrict__ trux_v_3_out, int64_t trux_v_1_n) {"
+	proto := "__global__ void trux_k_4_fill(rt_gpu_view<int64_t> trux_v_3_out, int64_t trux_v_1_n);"
+	def := "__global__ void trux_k_4_fill(rt_gpu_view<int64_t> trux_v_3_out, int64_t trux_v_1_n) {"
 	if !strings.Contains(cSource, proto) || !strings.Contains(cSource, def) {
 		t.Fatalf("kernel prototype and definition diverged:\n%s", cSource)
 	}
@@ -1987,5 +1988,16 @@ pub func makeVec(x int, y int) Vec2 {
 	stdout, _ := compileAndRunGeneratedC(t, cSource)
 	if stdout != "10 3 4\n" {
 		t.Fatalf("stdout = %q, want \"10 3 4\\n\"", stdout)
+	}
+}
+
+func TestGeneratePreservesCTrigraphsInStrings(t *testing.T) {
+	src := mustGenerateC(t, `package main
+func main() int {
+    print("??= ??/ ??! ??-")
+    return 0
+}`)
+	if got, status := compileAndRunGeneratedC(t, src); status != 0 || got != "??= ??/ ??! ??-\n" {
+		t.Fatalf("program printed %q with status %d", got, status)
 	}
 }

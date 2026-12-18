@@ -9,11 +9,8 @@ weight: 400
 import "http"
 ```
 
-**What it is.** A native plaintext HTTP/1.1 server built directly on Linux **`io_uring`**. It provides declarative routing, path parameter extraction, middleware chains, request context, custom response headers, and zero-allocation networking.
-
-**Why.** Web services written in Trux achieve exceptional throughput and sub-millisecond latencies through an asynchronous, shared-nothing thread-per-core runtime. See [HTTP benchmarks](/docs/benchmarks/http/) for detailed performance metrics.
-
-**When you don't need it.** This package does not speak HTTPS. See [HTTPS](#https). There is no HTTP client.
+Use `http` to serve plaintext HTTP/1.1 on Linux. Install the liburing development files and make sure the process can use `io_uring`.
+For HTTPS, place a [reverse proxy](#https) in front of the server. Trux has no HTTP client.
 
 ## A complete server
 
@@ -138,7 +135,7 @@ func handle(request int) int
 ## Limits
 
 - Linux is required. The HTTP runtime uses `io_uring`. Other systems stop with `http is supported on Linux only`.
-- In Docker containers, specify `--security-opt seccomp=unconfined --ulimit memlock=-1:-1` so the kernel can allocate buffer rings.
+- In containers, check whether the runtime permits `io_uring` and whether the locked memory limit accommodates the buffer rings.
 - No HTTPS in the server. Terminate TLS at a reverse proxy and forward plaintext HTTP to this process. See [HTTPS](#https).
 - Request bodies are read using `Content-Length` and are capped at 1 MiB. Chunked request bodies are rejected.
 - A handler may call `gpu.finish` after launching a kernel. The worker keeps accepting and reading other sockets while that kernel runs. The continuation sends the response. See [GPU programming](/docs/guide/gpu/#models).

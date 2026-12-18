@@ -61,6 +61,7 @@ Requirements:
 
 - [Go](https://go.dev/dl/) to build the compiler (`go.mod` declares Go 1.26.3)
 - a C11 compiler, invoked as `cc` or `$CC`
+- optional: Linux with liburing development files and access to io_uring for HTTP servers
 - optional: the NVIDIA CUDA toolkit (`nvcc` or `$NVCC`) and an NVIDIA GPU for programs with kernels
 - optional: [libjwt](https://github.com/benmcollins/libjwt) 3 with jansson and OpenSSL for programs that `import "jwt"`. Set `TRUX_LIBJWT_PREFIX` when those libraries are not on the compiler's default search path. An HS256 secret shorter than 32 bytes is zero-padded so it matches the HMAC-SHA256 key OpenSSL uses.
 - optional: `make` for the convenience targets
@@ -79,7 +80,7 @@ make build              # or: go build -o bin/trux ./cmd/trux
 ./bin/trux build -o hello examples/hello.tx       # build an executable
 ./bin/trux emit-c examples/hello.tx               # write the generated C to out/hello/
 ./bin/trux run --debug examples/hello.tx          # dump every compiler phase to tmp/trux-debug/hello/
-./bin/trux test                                   # run all .test.tx unit tests
+./bin/trux test examples/projects                 # skip intentional failures in examples/errors/
 ./bin/trux fmt -r                                 # format all .tx files
 ```
 
@@ -97,7 +98,7 @@ The website covers everything from installation to compiler internals:
 | --- | --- |
 | [Getting started](https://thea1lab.github.io/trux/docs/getting-started/) | install, first program, editor setup |
 | [Language guide](https://thea1lab.github.io/trux/docs/guide/) | every feature: what it is, how to use it, and the real errors it produces |
-| [Standard library](https://thea1lab.github.io/trux/docs/stdlib/) | `io`, `csv`, `image`, `time`, `http`, `gpu`, `jwt` |
+| [Standard library](https://thea1lab.github.io/trux/docs/stdlib/) | `io`, `csv`, `image`, `time`, `math`, `json`, `sqlite`, `http`, `gpu`, `jwt`, `errors` |
 | [Examples](https://thea1lab.github.io/trux/docs/examples/) | every program in `examples/`, with its output |
 | [CLI reference](https://thea1lab.github.io/trux/docs/cli/) | `run`, `build`, `emit-c`, `fmt`, `test` |
 | [How it works](https://thea1lab.github.io/trux/docs/internals/) | the compilation pipeline, generated C and CUDA, codebase tour |
@@ -121,8 +122,16 @@ website/             documentation site (Hugo + Lotus Docs): config, pages, reco
 ## Contributing
 
 ```bash
-make test    # go test ./... (also compiles and runs generated C)
+make test          # Go suite, including generated programs
+make verify        # Linux checks, fuzzing, the race detector and C sanitizers
+make bench         # CPU and CUDA examples with result checks
+make bench-runtime # CPU time and peak memory on Linux
+make soak-http     # Two 60-second runs with a 256 MiB server limit
+make soak-http SOAK_FLAGS=--gpu  # Serve CPU and CUDA requests together
 ```
+
+See [verification and known limits](docs/OPEN_ISSUES.md) for dependencies and benchmark comparisons.
+Use `./bin/trux run --debug file.tx` to locate an out-of-bounds kernel access.
 
 See the [contributing guide](https://thea1lab.github.io/trux/docs/internals/contributing/) for how a language change flows
 through the compiler, the project conventions, and how to preview the documentation site locally

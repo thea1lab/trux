@@ -131,10 +131,25 @@ func main() int {
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)
 
-  // Device buffers are explicit resources in this first GPU model.
+  // Use the same buffers for a second measurement. Synchronize once at
+  // the end to include all ten kernels without timing allocation or copies.
+  let warmStart int = time.monotonicNanos()
+  for let repeat int = 0; repeat < 10; repeat = repeat + 1 {
+    gpu.launch2d(matmulKernel, n, n, dA, dB, dOut, n)
+  }
+  gpu.sync()
+  let warmEnd int = time.monotonicNanos()
+  print("warm nanos per launch ", (warmEnd - warmStart) / 10)
+  gpu.to(dOut, gpuOut)
+  for let i int = 0; i < total; i = i + 1 {
+    assert(cpuOut[i] == gpuOut[i], "warm matrix mismatch")
+  }
+
+  // Release the device buffers.
   gpu.free(dA)
   gpu.free(dB)
   gpu.free(dOut)
 
+  assert(mismatches == 0, "CPU and GPU results differ")
   return 0
 }

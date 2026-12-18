@@ -711,3 +711,46 @@ func mustLoadProgram(t *testing.T, src string) *ast.Program {
 	}
 	return result.Program
 }
+
+func TestKernelIndependentIndices(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		fast bool
+	}{
+		{"buf[r * w + c] = 0", true},
+		{"let i int = r * w + c\n buf[i] = buf[i] + 1", true},
+		{"buf[r * c + c] = 0", false},
+		{"buf[r * r + c] = 0", false},
+		{"w = 0\n buf[r * w + c] = 0", false},
+		{"if c > 0 { let r int = 0\n buf[r * w + c] = 0 }", false},
+		{"let i int = r * w + c\n i = 0\n buf[i] = 0", false},
+		{"buf[r * w + c] = buf[c]", false},
+		{"if buf[0] > 0 { buf[r * w + c] = 1 }", false},
+		{"for let j int = 0; j < 2; j = j + 1 { buf[j] = 1 }", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			src := mustParse(t, `package main
+import "gpu"
+kernel func f(r int, c int, buf gpu.Buffer[int], w int) {
+`+tc.body+`
+}
+func main() int {
+  let buf gpu.Buffer[int] = gpu.alloc(4)
+  gpu.launch2d(f, 2, 2, buf, 2)
+  return 0
+}`)
+			info, err := semtypes.Check(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			program, err := Build(src, info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := program.Kernels[0]
+			if k.Independent != tc.fast || tc.fast && k.RowStride != "w" {
+				t.Fatalf("independent=%v stride=%q", k.Independent, k.RowStride)
+			}
+		})
+	}
+}

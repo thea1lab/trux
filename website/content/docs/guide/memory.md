@@ -39,6 +39,30 @@ makes every exception visible in the function's signature.
 `cannot mutate parameter-owned collection`; the full example is under
 [`mut` parameters](/docs/guide/functions/#mut-parameters).
 
+### Borrowing limits {#borrowing-limits}
+
+A struct passed by value still shares its collection fields with the caller. Pass `*Queue` to modify a queue in place,
+as in `examples/mut_parameters.tx`. To give a nested list its own copy of a borrowed row, write `append(rows, clone(row))`.
+The same rule applies to indexed assignment, such as `rows[0] = clone(row)`.
+
+Trux checks collection fields of a local struct separately, even inside another struct. This function can append to
+`mine` while `borrowed` still points to the caller's list.
+
+```trux
+type Pair struct { borrowed list[int], mine list[int] }
+
+func use(xs list[int]) int {
+  let b Pair = Pair{borrowed: xs, mine: list[int]{}}
+  append(b.mine, 1)
+  return len(b.mine)
+}
+```
+
+Copying `b` still shares the lists. Use `clone(b.borrowed)` for an independent list. If any branch or loop iteration
+can leave a field borrowed, Trux rejects a later mutation. Once a writable pointer can reach a local, Trux also
+rejects assignments that would let the pointer change a borrowed collection. A pointer to `b.mine` still lets you
+assign a borrowed list to `b.borrowed` because the two fields have separate storage.
+
 ## Returned values {#returned-values}
 
 **What it is.** A function's return value always stays valid after the function returns.
@@ -106,4 +130,10 @@ included, so avoid it in hot loops.
 The generated C uses a **durable arena** (`trux_ctx->arena`) for the whole program, a **frame arena** (`trux_frame`)
 per function that allocates, released on return, and a **result arena** (`trux_result_arena`) passed in by each caller,
 where returned values are copied. Lists and maps are heap-backed handles freed when their owning arena is reset or
-released. See [Compiling to C and CUDA](/docs/internals/compilation/#memory-in-generated-code).
+released.
+
+When you store a frame-backed value through a caller's pointer or `mut` collection, Trux copies it to durable
+storage. For example, if you build a local list and assign it to the caller's struct, the caller keeps the copy
+after the function returns. To keep editing that copy, use the field on the caller's struct.
+
+See [Compiling to C and CUDA](/docs/internals/compilation/#memory-in-generated-code).

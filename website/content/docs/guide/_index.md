@@ -12,8 +12,8 @@ that matter most:
 - **Types are always written.** `let count int = 0`, never `count := 0`.
 - **No implicit conversions.** `1 + 2.0` is a compile error, and there is no cast between `int` and `float`.
 - **Newlines end statements.** Semicolons appear only in the three-part `for` header.
-- **Functions cannot change the collections you pass them** unless the parameter is marked `mut` (or you pass a pointer `*T`).
-- **Mistakes stop the program.** Overflow, division by zero, a bad index, a nil pointer dereference, or a failed `assert`
+- Use `mut` for a collection that the function changes. See [ownership limits](/docs/guide/memory/#borrowing-limits).
+- On the CPU, integer overflow, integer division by zero, a bad index, a nil pointer dereference, or a failed `assert`
   ends the run with a `trux runtime error`.
 
 ## How each feature is described

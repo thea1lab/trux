@@ -1,0 +1,79 @@
+package main
+
+type Box struct {
+  xs list[int]
+  label string
+}
+
+func number() *int {
+  let n int = 42
+  return &n
+}
+
+func label(b Box) Box {
+  let text string = "local " + b.label
+  b.label = text
+  return b
+}
+
+func store(b *Box, dst *list[int], mut words list[string], mut names map[string]string, mut rows []list[int], name string) int {
+  let xs list[int] = list[int]{42}
+  let msg string = "hello " + name
+  let key string = "key " + name
+  b.xs = xs
+  *dst = xs
+  append(words, msg)
+  names[key] = msg
+  rows[0] = xs
+  return 0
+}
+
+func pair(xs list[int], ys list[int]) (list[int], list[int]) {
+  return xs, ys
+}
+
+func forward(xs list[int]) (list[int], list[int]) {
+  let local list[int] = list[int]{11}
+  return pair(xs, local)
+}
+
+func publish(mut words list[string], flag bool) int {
+  let destination list[string] = list[string]{}
+  if flag {
+    destination = words
+  }
+  let text string = "branch " + words[0]
+  append(destination, text)
+  let alias *list[string] = &words
+  let extra string = "pointer " + words[0]
+  append(*alias, extra)
+  return 0
+}
+
+func main() int {
+  let b Box = Box{label: "box"}
+  let dst list[int] = list[int]{}
+  let words list[string] = list[string]{}
+  let names map[string]string = make(map[string]string)
+  let rows []list[int] = make([]list[int], 1)
+  let n *int = number()
+  let result Box = label(b)
+  store(&b, &dst, words, names, rows, "world")
+  let original list[int] = list[int]{8}
+  let view list[int], fresh list[int] = forward(original)
+  append(view, 9)
+  append(fresh, 12)
+  publish(words, true)
+  assert(original[1] == 9, "forwarded alias")
+  assert(fresh[0] == 11 && fresh[1] == 12, "forwarded local")
+  assert(words[1] == "branch hello world", "merged caller alias")
+  assert(words[2] == "pointer hello world", "addressed caller alias")
+  assert(*n == 42, "returned address")
+  assert(result.label == "local box", "returned field")
+  assert(b.xs[0] == 42, "pointer field")
+  assert(dst[0] == 42, "pointer assignment")
+  assert(words[0] == "hello world", "list element")
+  assert(names["key world"] == "hello world", "map entry")
+  assert(rows[0][0] == 42, "slice element")
+  return 0
+}

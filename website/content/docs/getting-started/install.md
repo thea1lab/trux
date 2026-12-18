@@ -13,10 +13,11 @@ produce executables.
 | Tool | Needed for | Notes |
 | --- | --- | --- |
 | [Go](https://go.dev/dl/) | Building the compiler | `go.mod` declares `go 1.26.3`. Recent Go releases download a matching toolchain automatically when needed. |
-| A C11 compiler | Running any Trux program | `trux` runs `cc` by default. Set `CC` to use another compiler, for example `CC=clang`. |
+| A C11 compiler | Building CPU programs | `trux` runs `cc` by default. Set `CC` to use another compiler, for example `CC=clang`. |
 | `make` (optional) | Convenience targets | Every `make` target is a thin wrapper around `go` or `trux` commands, listed below. |
 | NVIDIA CUDA toolkit (optional) | Programs that declare a `kernel func` | `trux` runs `nvcc` (or `$NVCC`) for these, and they need an NVIDIA GPU and driver to run. |
-| POSIX sockets and pthreads (optional) | Programs that use the `http` package | Linux. The HTTP runtime needs `io_uring`. |
+| Linux and liburing development files | [HTTP servers](/docs/stdlib/http/) | The runtime needs access to `io_uring`. Install the headers and library before compiling. |
+| libjwt 3 with Jansson and OpenSSL | [JWT signing and verification](/docs/stdlib/jwt/) | Set `TRUX_LIBJWT_PREFIX` if the libraries are outside the default search paths. |
 
 ## Build the compiler
 
@@ -69,7 +70,7 @@ The `Makefile` has small convenience wrappers:
 `trux` never hardcodes `gcc` or `clang`:
 
 - Normal programs are compiled with `$CC` if it is set, otherwise `cc`, using `-std=c11 -O2` (or `-O0` with `trux run --debug`).
-- Programs that use the `http` package also get `-pthread`.
+- Programs that use the `http` package also get `-D_GNU_SOURCE -pthread -luring`.
 - Programs that declare at least one `kernel func` are compiled as CUDA with `$NVCC` if set, otherwise `nvcc`. The generated file ends in `.cu`.
 
 ```bash
@@ -80,8 +81,10 @@ NVCC=/usr/local/cuda/bin/nvcc trux run examples/gpu_matrix_multiply.tx
 ## Verify your setup
 
 ```bash
-make test                 # the compiler's Go tests (they also compile and run C)
-./bin/trux test           # the Trux unit tests in examples/
+./bin/trux test examples/projects    # expect 5 passed, 0 failed
 ```
 
-Next: [write your first program](/docs/getting-started/first-program/).
+Running `trux test` at the repository root also runs the deliberately failing cases in `examples/errors/`.
+Use `make test` to check the compiler itself. The HTTP integration tests need Linux and liburing.
+
+Next, [write your first program](/docs/getting-started/first-program/) or [compare CPU and GPU timings](/docs/examples/performance-gpu/).

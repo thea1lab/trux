@@ -84,5 +84,20 @@ lsp:
 	$(GO) build -o bin/trux-lsp ./tooling/lsp
 
 clean:
-	rm -rf bin/ tmp/ *.tx.c *.tx
+	rm -rf bin/ tmp/ *.tx.c
 	go clean -cache
+
+.PHONY: verify bench-runtime soak-http
+verify: build
+	go vet ./...
+	go test -count=1 ./...
+	go test -race ./internal/...
+	go test ./internal/formatter -fuzz=FuzzRoundTrip -fuzztime=30s -parallel=2
+	$(RUN_BIN) test examples/projects
+	./benchmarks/runtime/sanitize.sh
+
+bench-runtime: build
+	python3 benchmarks/runtime/measure.py $(BENCH_FLAGS)
+
+soak-http: build
+	python3 benchmarks/http/soak.py $(SOAK_FLAGS)

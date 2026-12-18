@@ -2,7 +2,6 @@ package formatter
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/lexer"
@@ -220,7 +219,7 @@ func needsSpace(tokens []token.Token, index int, prevprev token.Token, prev toke
 		case token.List, token.Map, token.RBracket:
 			return false
 		case token.Ident:
-			return prevprev.Type == token.Let || isFunctionParamType(tokens, index)
+			return prevprev.Type == token.Let || (prevprev.Type != token.Dot && isFunctionParamType(tokens, index))
 		case token.String:
 			return false
 		case token.RParen:
@@ -395,9 +394,18 @@ func isTypeCloseBracket(tokens []token.Token, rbracket int) bool {
 		return true
 	}
 	switch tokens[lbracket-1].Type {
-	case token.Map, token.List, token.RBracket, token.Asterisk:
+	case token.RBracket:
+		return isTypeCloseBracket(tokens, lbracket-1)
+	case token.Map, token.List, token.Asterisk:
 		return true
 	case token.Ident:
+		// A fixed array type has one integer literal between its brackets.
+		if rbracket != lbracket+2 || tokens[lbracket+1].Type != token.Int {
+			return false
+		}
+		if paren := innermostOpenParen(tokens, lbracket); paren >= 0 {
+			return isFunctionParamsOpenParen(tokens, paren)
+		}
 		if lbracket >= 2 {
 			switch tokens[lbracket-2].Type {
 			case token.Let, token.Comma, token.LParen, token.Mut:
@@ -519,7 +527,9 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 		return false
 	}
 	switch prevprev.Type {
-	case "", token.Assign, token.LParen, token.LBrace, token.LBracket, token.RBracket, token.Comma, token.Colon, token.Semicolon,
+	case token.RBracket:
+		return isTypeCloseBracket(tokens, asteriskIdx-1)
+	case "", token.Assign, token.LParen, token.LBrace, token.LBracket, token.Comma, token.Colon, token.Semicolon,
 		token.Return, token.If, token.For, token.Else,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not, token.Ampersand, token.In:
@@ -587,8 +597,9 @@ func formatLexeme(tok token.Token) string {
 func quoteString(value string) string {
 	var builder strings.Builder
 	builder.WriteByte('"')
-	for _, r := range value {
-		switch r {
+	// Preserve raw bytes. Only emit escapes that the Trux lexer accepts.
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
 		case '"':
 			builder.WriteString(`\"`)
 		case '\\':
@@ -598,11 +609,7 @@ func quoteString(value string) string {
 		case '\t':
 			builder.WriteString(`\t`)
 		default:
-			if strconv.IsPrint(r) {
-				builder.WriteRune(r)
-			} else {
-				builder.WriteString(strconv.QuoteRune(r)[1 : len(strconv.QuoteRune(r))-1])
-			}
+			builder.WriteByte(value[i])
 		}
 	}
 	builder.WriteByte('"')

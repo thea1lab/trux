@@ -597,6 +597,9 @@ int main(void) {
         return 1;
     }
 
+    trux_tuple_list_string_error missing = rt_read_dir(&arena, dir_path);
+    if (missing.f1 == NULL || !rt_string_equal(missing.f1->message, ` + cString("failed to open directory") + `)) return 1;
+
     rt_error err = rt_create_dir(&arena, dir_path);
     if (err != NULL) {
         fprintf(stderr, "rt_create_dir failed\n");
@@ -1607,27 +1610,6 @@ int main(void) {
 `)
 }
 
-func TestGPUFreeRefusesProtectedPointer(t *testing.T) {
-	compileAndRunRuntimeC(t, Source+`
-int main(void) {
-    int dummy = 0;
-    int other = 0;
-    rt_gpu_mark_owned(&dummy);
-    if (!rt_gpu_is_owned(&dummy)) return 1;
-    if (rt_gpu_is_owned(&other)) return 2;
-    return 0;
-}
-`)
-	compileAndRunRuntimeCExpectFailure(t, Source+`
-int main(void) {
-    int dummy = 0;
-    rt_gpu_mark_owned(&dummy);
-    rt_gpu_refuse_owned(&dummy);
-    return 0;
-}
-`, "gpu.free cannot free a mounted tensor or workspace")
-}
-
 func TestParkedRequestArenaIsFreedOnce(t *testing.T) {
 	compileAndRunRuntimeC(t, Source+`
 int main(void) {
@@ -1778,3 +1760,147 @@ int main(int argc, char** argv) {
     return 0;
 }
 `
+
+func TestMapChurnCompactsDeletedEntries(t *testing.T) {
+	compileAndRunRuntimeC(t, Source+`
+RT_DEFINE_MAP(int_int, int, int64_t, int, int64_t, rt_eq_int, rt_hash_int, 0)
+
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+    rt_map_int_int* m = rt_map_int_int_new(&arena, 0);
+    rt_map_int_int_set(m, -1, 1);
+    for (int i = 0; i < 10000; i++) {
+        rt_map_int_int_set(m, i, i);
+        rt_map_int_int_delete(m, i);
+    }
+    if (m->bucket_cap != 8 || m->entries_cap != 4) return 1;
+    for (int i = 0; i < 100; i++) rt_map_int_int_set(m, i, i);
+    if (rt_map_int_int_get(m, -1) != 1 || m->len != 101) return 2;
+    for (int i = 0; i < 100; i++) {
+        if (rt_map_int_int_get(m, i) != i || m->entries[i+1].key != i) return 3;
+    }
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+}
+
+func TestCSVReadEscapesAndInvalidInput(t *testing.T) {
+	dir := t.TempDir()
+	csv := filepath.Join(dir, "test.csv")
+	if err := os.WriteFile(csv, []byte("a,b,c\r\n\"he\"\"llo\",\"two\nlines\","), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	source := Source + `
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+    trux_tuple_list_string_error res = rt_read_csv(&arena, ` + cString(csv) + `, 3);
+    if (res.f1 != NULL || res.f0->len != 6) return 1;
+    rt_string* fields = res.f0->data;
+    if (fields[1].data != fields[0].data + 2) return 2;
+    if (!rt_string_equal(fields[3], ` + cString("he\"llo") + `)) return 3;
+    if (!rt_string_equal(fields[4], ` + cString("two\nlines") + `)) return 4;
+    if (fields[5].len != 0) return 5;
+`
+	for i, bad := range []string{"\"unterminated", "\"abc\"x", "abc\""} {
+		path := filepath.Join(dir, strconv.Itoa(i))
+		if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		source += "    if (rt_read_csv(&arena, " + cString(path) + ", 1).f1 == NULL) return 6;\n"
+	}
+	compileAndRunRuntimeC(t, source+`
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+}
+
+func TestPPMRejectsExcessiveDimensions(t *testing.T) {
+	dir := t.TempDir()
+	source := Source + `
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+`
+	for i, header := range []string{"9223372036854775807 3", "1000000000 1000000000", "100 100"} {
+		path := filepath.Join(dir, strconv.Itoa(i))
+		if err := os.WriteFile(path, []byte("P3\n"+header+"\n255\n0"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		source += "    { trux_tuple_slice_int_error res = rt_read_ppm(&arena, " + cString(path) + "); if (res.f1 == NULL || res.f0.len != 0) return 1; }\n"
+	}
+	compileAndRunRuntimeC(t, source+`
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+}
+
+func TestCSVAndPPMWriteReturnErrors(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("requires /dev/full")
+	}
+	compileAndRunRuntimeC(t, Source+`
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+    rt_string path = `+cString("/dev/full")+`;
+    rt_list_string* cells = rt_list_string_new(&arena, 1);
+    static uint8_t large[65536];
+    rt_list_string_append(cells, (rt_string){large, sizeof(large)});
+    if (rt_write_csv(&arena, path, cells, 1) == NULL) return 1;
+    rt_slice_int pixels = rt_make_slice_int(&arena, 3 * 8192);
+    if (rt_write_ppm(&arena, path, pixels, 8192, 1) == NULL) return 2;
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+}
+
+func TestReadDirReportsIterationErrors(t *testing.T) {
+	source := strings.Replace(Source, "#include <dirent.h>", `#include <dirent.h>
+static struct dirent* fail_read(DIR* dir) {
+    (void)dir;
+    errno = EIO;
+    return NULL;
+}
+#define readdir fail_read`, 1)
+	compileAndRunRuntimeC(t, source+`
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+    trux_tuple_list_string_error res = rt_read_dir(&arena, `+cString(t.TempDir())+`);
+    if (res.f1 == NULL || !rt_string_equal(res.f1->message, `+cString("failed to read directory")+`)) return 1;
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+}
+
+func TestPPMInvalidChannelPreservesDestination(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "image.ppm")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compileAndRunRuntimeC(t, Source+`
+int main(void) {
+    rt_arena arena;
+    rt_arena_init(&arena);
+    rt_slice_int pixels = rt_make_slice_int(&arena, 3);
+    pixels.data[2] = 256;
+    if (rt_write_ppm(&arena, `+cString(path)+`, pixels, 1, 1) == NULL) return 1;
+    rt_arena_deinit(&arena);
+    return 0;
+}
+`)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Fatalf("invalid pixels overwrote file with %q", data)
+	}
+}

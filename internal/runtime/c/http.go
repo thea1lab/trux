@@ -214,10 +214,7 @@ static __thread uint8_t* rt_http_pool_ptr[RT_HTTP_BUF_POOL];
 static __thread size_t rt_http_pool_cap[RT_HTTP_BUF_POOL];
 static __thread int rt_http_pool_n;
 static int g_rt_http_tcp_nodelay = 1;
-static int g_rt_http_sockbuf = 4096;
 static __thread int g_rt_http_in_continuation;
-static __thread uint32_t g_rt_http_gpu_gen;
-static __thread uint32_t g_rt_http_gpu_timer_gen;
 static __thread bool g_rt_http_gpu_timer_armed;
 static __thread struct __kernel_timespec g_rt_http_gpu_ts;
 
@@ -689,18 +686,6 @@ static RT_UNUSED void rt_http_queue_nodelay(rt_http_ring* r, rt_http_conn* c, bo
     rt_http_queue_setsockopt(r, c, IPPROTO_TCP, TCP_NODELAY, &g_rt_http_tcp_nodelay, sizeof(g_rt_http_tcp_nodelay), need_submit);
 }
 
-/* Autotuned socket buffers grow when the core falls behind and can exhaust a
-   2 GB limit. 16 KB is enough for these requests and responses. */
-static RT_UNUSED void rt_http_cap_sockbuf(rt_http_ring* r, rt_http_conn* c, bool* need_submit) {
-    if (r->fixed) {
-        rt_http_queue_setsockopt(r, c, SOL_SOCKET, SO_RCVBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf), need_submit);
-        rt_http_queue_setsockopt(r, c, SOL_SOCKET, SO_SNDBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf), need_submit);
-        return;
-    }
-    (void)setsockopt(c->fd, SOL_SOCKET, SO_RCVBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf));
-    (void)setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, &g_rt_http_sockbuf, sizeof(g_rt_http_sockbuf));
-}
-
 static RT_UNUSED void rt_http_arm_accept(rt_http_ring* r, int multi, bool* need_submit) {
     if (!rt_http_ring_has_room(r)) return;
     struct io_uring_sqe* sqe = rt_http_get_sqe(r);
@@ -734,9 +719,9 @@ static RT_UNUSED int rt_http_read_ll(const char* path, long long* out) {
 }
 
 static RT_UNUSED int rt_http_cgroup_mem(long long* current, long long* limit) {
-    static char path_cur[640];
-    static char path_max[640];
-    static int ready = 0;
+    static __thread char path_cur[640];
+    static __thread char path_max[640];
+    static __thread int ready = 0;
     if (ready == 0) {
         ready = -1;
         FILE* f = fopen("/proc/self/cgroup", "r");
@@ -784,7 +769,7 @@ static RT_UNUSED int rt_http_mem_ok(void) {
     }
     long long cg_cur = 0;
     long long cg_max = 0;
-    if (rt_http_cgroup_mem(&cg_cur, &cg_max) && cg_max > cg_cur) {
+    if (rt_http_cgroup_mem(&cg_cur, &cg_max)) {
         long free_mb = (long)((cg_max - cg_cur) / (1024LL * 1024LL));
         cached_ok = (free_mb >= floor_mb);
         return cached_ok;
@@ -1094,10 +1079,9 @@ static RT_UNUSED void rt_http_arm_gpu_timeout(struct io_uring* ring, bool* need_
         sqe = io_uring_get_sqe(ring);
     }
     if (sqe == NULL) return;
-    g_rt_http_gpu_timer_gen = g_rt_http_gpu_gen;
     g_rt_http_gpu_timer_armed = true;
     io_uring_prep_timeout(sqe, &g_rt_http_gpu_ts, 0, 0);
-    sqe->user_data = rt_http_ud(RT_HTTP_OP_GPU_TIMEOUT, 0, g_rt_http_gpu_timer_gen);
+    sqe->user_data = rt_http_ud(RT_HTTP_OP_GPU_TIMEOUT, 0, 0);
     if (need_submit != NULL) *need_submit = true;
 }
 
@@ -1381,16 +1365,10 @@ static RT_UNUSED void rt_http_drain_ready(bool* need_submit) {
     }
 }
 
-static RT_UNUSED void rt_http_gpu_release(struct io_uring* ring, bool* need_submit, int failed) {
+static RT_UNUSED void rt_http_gpu_release(bool* need_submit, int failed) {
     rt_http_gpu_park* park = g_rt_http_parked;
-    if (park == NULL) {
-        rt_http_arm_gpu_poll(ring, need_submit);
-        return;
-    }
+    if (park == NULL) return;
     g_rt_http_parked = NULL;
-    g_rt_http_gpu_gen++;
-    g_rt_http_gpu_timer_armed = false;
-    rt_gpu_clear_busy();
     rt_http_request* req = park->req;
     rt_http_worker* w = g_rt_http_worker;
     rt_http_ring* hr = NULL;
@@ -1435,8 +1413,8 @@ static RT_UNUSED void rt_http_gpu_release(struct io_uring* ring, bool* need_subm
         park->slot.ctx->chunk_pool = NULL;
         rt_http_trim_worker_pool(&g_rt_http_worker_ctx);
     }
+    rt_gpu_clear_busy();
     rt_http_park_complete(&park->slot, 1);
-    rt_http_arm_gpu_poll(ring, need_submit);
     rt_http_drain_ready(need_submit);
 }
 
@@ -1596,7 +1574,6 @@ static RT_UNUSED void rt_http_on_accept(rt_http_ring* r, unsigned kind, int res,
         int one = 1;
         (void)setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     }
-    rt_http_cap_sockbuf(r, c, need_submit);
     rt_http_arm_recv(r, c, need_submit);
     rt_http_maybe_grow(r->worker);
     rt_http_arm_accepts(r, need_submit);
@@ -1673,35 +1650,23 @@ static RT_UNUSED void rt_http_on_recv(rt_http_ring* r, rt_http_conn* c, int res,
     rt_http_close_conn(r, c, need_submit);
 }
 
-static RT_UNUSED void rt_http_handle_gpu(rt_http_ring* r, unsigned op, unsigned slot, bool* need_submit) {
-    struct io_uring* ring = &r->ring;
+static RT_UNUSED void rt_http_handle_gpu(rt_http_ring* r, unsigned op, bool* need_submit) {
+    // Keep one eventfd poll and at most one watchdog timer per worker.
+    // A timer may span many short jobs. Always query the current event.
     if (op == RT_HTTP_OP_GPU) {
         rt_gpu_drain_eventfd();
-        int query = rt_gpu_query_job();
-        if (g_rt_http_parked == NULL) {
-            if (query == 1) rt_gpu_reset_stream();
-            rt_http_arm_gpu_poll(ring, need_submit);
-        } else if (query == 0) {
-            rt_http_arm_gpu_poll(ring, need_submit);
-        } else if (query == 1) {
-            rt_gpu_reset_stream();
-            rt_http_gpu_release(ring, need_submit, 1);
-        } else {
-            rt_http_gpu_release(ring, need_submit, 0);
-        }
+        rt_http_arm_gpu_poll(&r->ring, need_submit);
+    } else {
+        g_rt_http_gpu_timer_armed = false;
+    }
+    if (g_rt_http_parked == NULL) return;
+    int query = rt_gpu_query_job();
+    if (query == 0) {
+        rt_http_arm_gpu_timeout(&r->ring, need_submit);
         return;
     }
-    g_rt_http_gpu_timer_armed = false;
-    if (g_rt_http_parked != NULL && slot == g_rt_http_gpu_gen) {
-        int query = rt_gpu_query_job();
-        if (query == 0) rt_http_arm_gpu_timeout(ring, need_submit);
-        else if (query == 1) {
-            rt_gpu_reset_stream();
-            rt_http_gpu_release(ring, need_submit, 1);
-        } else {
-            rt_http_gpu_release(ring, need_submit, 0);
-        }
-    }
+    if (query == 1) rt_gpu_reset_stream();
+    rt_http_gpu_release(need_submit, query == 1);
 }
 
 static RT_UNUSED void rt_http_drain_cq(rt_http_ring* r) {
@@ -1716,7 +1681,7 @@ static RT_UNUSED void rt_http_drain_cq(rt_http_ring* r) {
         unsigned flags = cqe->flags;
         io_uring_cq_advance(&r->ring, 1);
         if (op == RT_HTTP_OP_GPU || op == RT_HTTP_OP_GPU_TIMEOUT) {
-            rt_http_handle_gpu(r, op, slot, &need_submit);
+            rt_http_handle_gpu(r, op, &need_submit);
         } else if (op == RT_HTTP_OP_ACCEPT) {
             rt_http_on_accept(r, slot, res, flags, &need_submit);
         } else if (op == RT_HTTP_OP_CANCEL) {
@@ -1784,6 +1749,14 @@ static RT_UNUSED void* rt_http_worker_thread(void* arg) {
     int one = 1;
     (void)setsockopt(listen_fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
     (void)setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    /* Accepted sockets inherit these limits. Set them before the handshake:
+       shrinking an already advertised receive window stalls large uploads. */
+    const int recvbuf = 4096;
+    // Leave room for multiple TCP segments while echoing large bodies.
+    // A smaller send queue stalls between delayed acknowledgements.
+    const int sendbuf = 64 * 1024;
+    (void)setsockopt(listen_fd, SOL_SOCKET, SO_RCVBUF, &recvbuf, sizeof(recvbuf));
+    (void)setsockopt(listen_fd, SOL_SOCKET, SO_SNDBUF, &sendbuf, sizeof(sendbuf));
     (void)setsockopt(listen_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 
     struct sockaddr_in addr;
@@ -1846,7 +1819,7 @@ static RT_UNUSED void* rt_http_worker_thread(void* arg) {
             if (query == 2 || query == 1) {
                 bool need_sub = false;
                 if (query == 1) rt_gpu_reset_stream();
-                rt_http_gpu_release(&worker.rings[0].ring, &need_sub, query == 1);
+                rt_http_gpu_release(&need_sub, query == 1);
                 if (need_sub) worker.rings[0].pending_submit = 1;
             }
         }

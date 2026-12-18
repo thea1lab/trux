@@ -248,7 +248,7 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 		// nvcc leaves host code at -O0 unless asked. Match the C path so host
 		// loops (argmax, comparisons, CPU reference kernels) are optimized too.
 		if opts.Debug {
-			args = append(args, "-O0")
+			args = append(args, "-O0", "-DTRUX_GPU_DEBUG")
 		} else {
 			args = append(args, "-O2", "-arch=native", "-use_fast_math", "--extra-device-vectorization", "-Xcompiler", "-O2,-march=native")
 		}

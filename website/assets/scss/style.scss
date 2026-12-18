@@ -62,3 +62,22 @@ $bg-gradient-primary:       linear-gradient(to left, darken($purple, 10%) 0%, da
 .logo svg {
     height: 20px;
 }
+
+.trux-example {
+    background: #191d32;
+    color: #f4f6ff;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 14px 32px rgba(26, 44, 90, .12);
+
+    figcaption, pre {
+        padding: .85rem 1.25rem;
+        margin: 0;
+    }
+    figcaption, > pre span { color: #a9cbff; }
+    figcaption { font: .9rem monospace; }
+    pre {
+        font-size: clamp(.8rem, 1.4vw, .96rem);
+        line-height: 1.45;
+    }
+}

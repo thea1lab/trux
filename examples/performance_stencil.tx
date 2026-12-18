@@ -149,5 +149,6 @@ func main() int {
   gpu.free(dCurrent)
   gpu.free(dNext)
 
+  assert(mismatches == 0, "CPU and GPU results differ")
   return 0
 }

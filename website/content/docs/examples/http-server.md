@@ -5,8 +5,8 @@ icon: "dns"
 weight: 70
 ---
 
-`examples/projects/http_server/main.tx` is a complete server in 27 lines: three routes on `127.0.0.1:8080`, plaintext
-HTTP, Linux and macOS. It runs until you stop it.
+This example uses Linux and liburing. It calls `http.listen(8080)`, which accepts connections on all IPv4 interfaces.
+For local testing only, replace that call with `http.serve("127.0.0.1", 8080, 1)`.
 
 {{< details summary="`examples/projects/http_server/main.tx`" >}}
 
@@ -20,10 +20,12 @@ HTTP, Linux and macOS. It runs until you stop it.
 | `GET /health` | `ok` |
 | `POST /echo` | the request body, unchanged |
 
-Run it from the repository root, then use `curl`:
+Start the server from the repository root. Run the two `curl` commands in a second terminal.
 
 ```bash
 trux run examples/projects/http_server/main.tx
+
+# Second terminal
 curl http://127.0.0.1:8080/health
 curl -X POST --data 'hello' http://127.0.0.1:8080/echo
 ```

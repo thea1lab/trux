@@ -800,3 +800,29 @@ func main() int {
 		t.Fatalf("stmt 6 value = %T, want *ast.MapLiteral", stmts[6].(*ast.LetStmt).Value)
 	}
 }
+
+func TestDecimalIntegerLiteral(t *testing.T) {
+	for input, want := range map[string]string{
+		"010":                   "10",
+		"00008":                 "8",
+		"000":                   "0",
+		"9223372036854775807":   "9223372036854775807",
+		"-09223372036854775808": "-9223372036854775808",
+	} {
+		program := mustParse(t, "package main\nfunc main() int { return "+input+" }")
+		expr := program.Functions[0].Body.Statements[0].(*ast.ReturnStmt).Value
+		lit, ok := expr.(*ast.IntLiteral)
+		if !ok || lit.Value != want {
+			t.Errorf("parsed %q as %#v, want integer %s", input, expr, want)
+		}
+	}
+}
+
+func TestRejectsIntegerLiteralOutsideSignedRange(t *testing.T) {
+	for _, input := range []string{"9223372036854775808", "-9223372036854775809", "18446744073709551616"} {
+		_, err := Parse("package main\nfunc main() int { return " + input + " }")
+		if err == nil || !strings.Contains(err.Error(), "integer literal out of range") {
+			t.Errorf("input %s, got %v, want integer range error", input, err)
+		}
+	}
+}

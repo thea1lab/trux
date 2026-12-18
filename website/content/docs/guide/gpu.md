@@ -18,15 +18,8 @@ of `cc`. Without `nvcc` the build stops with:
 nvcc failed: exec: "nvcc": executable file not found in $PATH
 ```
 
-{{% alert context="info" %}}
-
-**What was run for this page**
-
-The compile errors below were produced by the real compiler. The machine that records them has no GPU or `nvcc`, so
-behavior on the device is explained from the generated CUDA code shown here, and every such part is marked
-**not executed**.
-
-{{% /alert %}}
+To check your setup, run `./bin/trux run examples/gpu_matrix_multiply.tx` from the repository root.
+The program compares 250,000 output cells. Check for `mismatches 0` before comparing [timings](/docs/examples/performance-gpu/).
 
 ## The shape of a GPU program
 
@@ -45,7 +38,7 @@ func main() int {
   let n int = 8
   let host []int = make([]int, n)
 
-  let device gpu.Buffer[int] = gpu.from(host)   // 1. allocate on the GPU and copy host -> device
+  let device gpu.Buffer[int] = gpu.alloc(n)     // 1. allocate space for the output
   gpu.launch1d(fill, n, device)                 // 2. run fill for i = 0 .. n-1
   gpu.to(device, host)                          // 3. copy device -> host (waits for the GPU)
   gpu.free(device)                              // 4. free the device memory
@@ -55,7 +48,8 @@ func main() int {
 }
 ```
 
-On a CUDA machine this prints `0 14` (**not executed** here).
+This prints `0 14`. The kernel writes every element, so we can skip the initial upload.
+Use `gpu.from(host)` when the kernel needs input from the CPU.
 
 ## Kernels {#kernels}
 
@@ -72,7 +66,7 @@ once.
 - Parameters may be `int`, `float`, `bool`, or `gpu.Buffer[...]`, and cannot be `mut`.
 - Inside a kernel you can use `int`, `float`, and `bool` locals, arithmetic, comparisons, `&&`, `||`, `!`, `if`, `for`,
   `break`, `continue`, buffer indexing and element assignment, and the [coordinate helpers](#coordinate-helpers).
-- Kernels **cannot** use strings, arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call any function.
+- Kernels **cannot** use strings, arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call user-defined functions. The builtins `exp` and `sqrt` accept a `float`.
 
 **Common mistakes.** Declaring a return type; the parser expects the body:
 
@@ -96,14 +90,20 @@ Write the computation inline. A local of an unsupported type:
 
 {{< include "website/outputs/errors/gpu_kernel_string.txt" "text" >}}
 
-**Indexing out of range (not executed).** Buffer indexing inside a kernel is **not** bounds-checked. The generated code
-indexes the raw device pointer, `trux_v_3_out[...] = trux_v_3_sum` above, with no length check. The bounds check that
-`launch1d` and `launch2d` add only compares the thread's coordinates with the extents you passed, not with the buffer
-size. Launching with `n` larger than the buffer, or computing a wrong index, writes outside the buffer: undefined
-behavior in CUDA, usually reported later as a failed CUDA call or silently wrong results.
+**Indexing out of range.** Trux checks every device buffer read and write. A launch can have the right number of
+threads and still compute a bad index. For example, `dst[i * 2]` at `i = 2` needs at least five elements.
 
-**When you don't need it.** Small or sequential work is faster on the CPU: every GPU run pays for copies to and from the
-device. The examples print CPU and GPU timings side by side so you can compare.
+Run `./bin/trux run --debug oob.tx` to find the failing line. For a three-element buffer, the error looks like this.
+
+```text
+trux runtime error: GPU index 4 out of bounds for length 3 at oob.tx:4
+```
+
+Debug mode waits after each launch. Optimized builds trap on the device and can report the error later at
+`gpu.sync()` or a copy back. See [Kernel errors](#kernel-errors).
+
+Keep writable buffers separate from other arguments to the same launch. Trux does not check for overlapping writes. If one input also holds the result, pass that buffer once and update it in place
+only when threads access independent elements.
 
 **Related:** [Launches](#launches), [Checked integer arithmetic](/docs/guide/operators/#checked-integer-arithmetic).
 
@@ -118,6 +118,7 @@ device. The examples print CPU and GPU timings side by side so you can compare.
 ```trux
 let a gpu.Buffer[float] = gpu.from(hostValues)   // len(hostValues) elements, copied from the host
 let out gpu.Buffer[float] = gpu.alloc(total)     // total elements, contents unspecified
+// Launch a kernel here to write out before copying it.
 gpu.to(out, hostResult)                          // copy back into a []float
 gpu.free(a)
 gpu.free(out)
@@ -126,7 +127,9 @@ gpu.free(out)
 - Host slices must be `[]int` or `[]float`, matching the buffer's element type. Pass an array as `xs[:]`.
 - `gpu.alloc` must be the value of a `let` with an explicit `gpu.Buffer[...]` type.
 - Host code cannot index a buffer or take its `len`.
-- Buffers are not in an arena: free each one with `gpu.free`.
+- Free each allocation from `gpu.alloc` or `gpu.from` once. Assigning a buffer to another variable shares the allocation.
+  After `gpu.free`, copies, launches and a second free through either variable fail with `GPU buffer already freed`.
+- Mounted tensors are read-only. The runtime owns them and borrowed workspaces.
 - For multi-step algorithms, keep data on the device and swap buffer variables between launches, as
   `examples/performance_stencil.tx` does:
 
@@ -155,8 +158,7 @@ Mixing element types:
 
 {{< include "website/outputs/errors/gpu_element_type.txt" "text" >}}
 
-**Using buffers in a program without kernels (compiler bug).** The type checker accepts it, but the program is built with
-`cc`, which has no CUDA runtime, so the C compiler fails:
+**Using GPU operations without a kernel.** Trux checks the whole program, including imported files, for a `kernel func`.
 
 {{< include "examples/errors/gpu_buffers_without_kernel.tx" "trux" >}}
 
@@ -167,14 +169,14 @@ Buffers are only useful with a kernel, so add one, or use host slices.
 **Copying into a slice that is larger than the buffer (not executed).** `gpu.to`, `gpu.copyToHost`, and
 `gpu.copyToDevice` check the sizes before copying:
 
-{{< include "website/outputs/generated/gpu_sync_runtime.h:1:4" "cpp" >}}
+{{< include "website/outputs/generated/rt_gpu_copy_to_host_int.h" "cpp" >}}
 
 A slice longer than the buffer stops the program with
 `trux runtime error: gpu copyToHost host slice is larger than device buffer`. A shorter slice copies only its own
 length.
 
-**Forgetting `gpu.free` (not executed).** Nothing reports it. The memory stays allocated until the process exits, which
-only matters for programs that allocate buffers in a loop.
+**Forgetting `gpu.free`.** Trux does not release device allocations when a variable goes out of scope.
+Allocate once outside a loop and free the buffer after the last use.
 
 **When you don't need it.** Host-only programs never need buffers. Inside a multi-step GPU algorithm, don't copy back
 after every step; copy once at the end.
@@ -189,7 +191,10 @@ after every step; copy once at the end.
 | --- | --- | --- |
 | `gpu.launch1d(kernel, n, args...)` | `n`, in blocks of 256 | first parameter receives `0` .. `n-1`; threads past `n` do nothing |
 | `gpu.launch2d(kernel, width, height, args...)` | `width` x `height`, in 16 x 16 blocks | first two parameters receive **row** (`0` .. `height-1`) and **col** (`0` .. `width-1`); threads outside do nothing |
-| `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | exactly the grid and block you give | none injected and no bounds check; use the [coordinate helpers](#coordinate-helpers) |
+| `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | exactly the grid and block you give | choose which threads do work using the [coordinate helpers](#coordinate-helpers) |
+
+Use positive launch dimensions. Skip the launch for empty input. Trux rejects dimensions that overflow
+CUDA's 32-bit grid or block fields. CUDA also checks the hardware limits for your device.
 
 **Why.** `launch1d` and `launch2d` cover the common cases without grid arithmetic. `launch` is there when you need to
 choose the block size yourself.
@@ -202,7 +207,7 @@ The generated host code computes the grid from `n` and checks the launch:
 
 {{< include "website/outputs/generated/matmul_launch.cu" "cpp" >}}
 
-With `gpu.launch`, the kernel checks its own bounds:
+With `gpu.launch`, guard extra threads yourself. Trux still checks every buffer index.
 
 ```trux
 kernel func fillAt(out gpu.Buffer[int], n int) {
@@ -248,26 +253,21 @@ the current thread's position as `int`. They map to CUDA's `blockIdx`, `blockDim
 **How to use it.** Call them inside a kernel, as `fillAt` does above. The full list is in the
 [`gpu` reference](/docs/stdlib/gpu/#coordinate-helpers).
 
-**Common mistakes.** Calling one in host code. This is a **compiler bug**: the type checker accepts it, and the C compiler
-then fails because CUDA's thread variables do not exist on the host:
+Trux rejects coordinate helpers in host code, even when the same file also declares a kernel.
 
 {{< include "examples/errors/gpu_coordinate_on_host.tx" "trux" >}}
 
 {{< include "website/outputs/errors/gpu_coordinate_on_host.txt" "text" >}}
-
-That is the output with `cc`, because the program has no kernel. In a program that does have a kernel, the host code
-goes to `nvcc` instead; what `nvcc` does with these names in host code was **not verified**, and the value would be
-meaningless on the host anyway. Only call the helpers inside a `kernel func`.
 
 **When you don't need it.** In `launch1d` and `launch2d` kernels, use the injected `i` or `row` and `col` parameters
 instead.
 
 ## `gpu.sync` {#gpu-sync}
 
-**What it is.** `gpu.sync()` makes the host wait until all GPU work queued so far has finished. It is a host-side call
-to `cudaDeviceSynchronize`, not a barrier between threads inside a kernel:
+`gpu.sync()` pauses the host until the current HTTP worker's CUDA stream finishes. Outside a worker, it waits for the device.
+Threads within a kernel cannot use it as a barrier.
 
-{{< include "website/outputs/generated/gpu_sync_runtime.h:5:7" "cpp" >}}
+{{< include "website/outputs/generated/rt_gpu_sync.h" "cpp" >}}
 
 **Why.** A launch only queues the kernel and returns at once; the host keeps running while the GPU works. `gpu.sync` is
 how the host waits for that work without copying anything.
@@ -303,17 +303,8 @@ because the race is inside a single launch.
 **Timing without it (not executed).** Without the sync, a timer read right after `gpu.launch2d` measures only how long
 it took to queue the kernel, not to run it.
 
-**When you don't need it.**
-
-- **Before `gpu.to` or `gpu.copyToHost`.** They use a blocking `cudaMemcpy` (shown above), which waits for earlier
-  kernels and for the copy itself.
-- **Between launches.** Launches run in the order they were issued, so a kernel that reads another kernel's output can
-  be launched right after it.
-- **Before `gpu.free`.**
-
-Every way of getting data back to the host waits for the GPU, so leaving `gpu.sync` out does not change results
-(reasoned from the generated code above, **not executed**). Use it for timing and to make an error show up at a known
-point.
+You can skip `gpu.sync()` before `gpu.to` or `gpu.copyToHost`. Both wait for the copy to finish.
+Launches on the same stream also run in order, so the next kernel can read the previous result directly.
 
 **Related:** [Kernel errors](#kernel-errors), [`time`](/docs/stdlib/time/).
 
@@ -323,13 +314,13 @@ point.
 
 **Why it matters.** Device code cannot print, so errors look different from host runtime errors.
 
-**How it works (not executed).**
+**How it works.**
 
 - Integer overflow and division by zero are still checked in kernels; a failed check executes a `trap` instruction
   instead of printing a message.
 - A failed CUDA call stops the program with `trux runtime error: CUDA <operation> failed: <CUDA error text>`. The launch
   is checked right away (`cudaGetLastError`), which catches bad launch configurations.
-- A fault while the kernel runs, such as a trap or an out-of-range write, is only reported by the **next** call that waits
+- In an optimized build, a device trap can surface at the **next** call that waits
   for the GPU: `gpu.sync` (`CUDA sync failed: …`) or a copy back (`CUDA copyToHost failed: …`). Put a `gpu.sync` right
   after a launch to find out which kernel failed.
 
@@ -343,7 +334,8 @@ point.
 
 `gpu.workspaceFloat` and `gpu.workspaceInt` allocate a buffer for each worker, once, before `http.listen`. `gpu.borrowFloat` and `gpu.borrowInt` return that worker's buffer. A later request reuses it. `gpu.free` on a mounted tensor or a workspace fails.
 
-Inside a kernel, `exp(x)` is the one call you can make. It takes a `float` and returns a `float`.
+`gpu.finish` copies borrowed float results back to their host mirrors. It skips the copy for a fully uploaded input
+when every kernel uses it read-only. A write through any alias keeps the copy, so in-place results reach `gpu.ready`.
 
 A request handler copies the input into the borrowed workspace, launches, then calls `gpu.finish(request, continuation)`. The continuation is `func(request int) int`. The worker goes back to the `io_uring` loop while the kernel runs, so other sockets on that worker still accept and receive. One request is in flight per worker. The continuation runs when the kernel finishes, reads `gpu.ready`, and sends the response. `examples/projects/digits_server` is the handwritten-digits SVM on that path. `benchmarks/digits` times it (`make bench-digits` on Linux with liburing and CUDA). The measured run is on the [HTTP + GPU](/docs/benchmarks/http-gpu/) page.
 

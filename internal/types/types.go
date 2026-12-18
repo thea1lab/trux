@@ -32,6 +32,7 @@ type StructSig struct {
 }
 
 type Info struct {
+	TupleCopies   map[*ast.ReturnStmt][]bool
 	Funcs         map[string]FuncSig
 	Kernels       map[string]FuncSig
 	Structs       map[string]StructSig
@@ -300,9 +301,12 @@ type GPUCallSig struct {
 type Origin string
 
 const (
-	OriginBorrowed   Origin = "borrowed"
-	OriginScratch    Origin = "scratch"
-	OriginOwned      Origin = "owned"
+	OriginBorrowed Origin = "borrowed"
+	OriginScratch  Origin = "scratch"
+	OriginOwned    Origin = "owned"
+	// The value may be a writable caller alias or frame-backed. Stores
+	// need durable storage, and returns must copy the value out.
+	OriginShared     Origin = "shared"
 	OriginFrameOwned Origin = "frame-owned"
 	OriginUnknown    Origin = "unknown"
 )
@@ -314,16 +318,24 @@ type loopExit struct {
 }
 
 type checker struct {
-	info       *Info
-	loopDepth  int
-	loops      []*loopExit
-	deadCode   int
-	reachesEnd bool
+	functions   map[string]*ast.FuncDecl
+	summaries   map[string][][]resultSource
+	calls       map[*ast.CallExpr][]localInfo
+	exits       [][]resultSource
+	firstGPUUse *token.Position
+	info        *Info
+	loopDepth   int
+	loops       []*loopExit
+	deadCode    int
+	reachesEnd  bool
 }
 
 type localInfo struct {
-	typ    ast.Type
-	origin Origin
+	source    resultSource
+	fields    fieldOrigins
+	addressed map[string]bool
+	typ       ast.Type
+	origin    Origin
 }
 
 type scope struct {
@@ -349,15 +361,15 @@ func (s *scope) lookup(name string) (localInfo, bool) {
 }
 
 type originSnap struct {
-	levels []map[string]Origin
+	levels []map[string]localInfo
 }
 
 func snapshotOrigins(s *scope) originSnap {
 	var snap originSnap
 	for scope := s; scope != nil; scope = scope.parent {
-		level := make(map[string]Origin, len(scope.locals))
+		level := make(map[string]localInfo, len(scope.locals))
 		for name, local := range scope.locals {
-			level[name] = local.origin
+			level[name] = local
 		}
 		snap.levels = append(snap.levels, level)
 	}
@@ -369,13 +381,11 @@ func restoreOrigins(s *scope, snap originSnap) {
 	for scope := s; scope != nil; scope = scope.parent {
 		level := snap.levels[i]
 		for name := range scope.locals {
-			origin, ok := level[name]
+			local, ok := level[name]
 			if !ok {
 				delete(scope.locals, name)
 				continue
 			}
-			local := scope.locals[name]
-			local.origin = origin
 			scope.locals[name] = local
 		}
 		i++
@@ -394,15 +404,18 @@ func joinExitOrigins(scope *scope, exits []originSnap) {
 	}
 }
 
-func joinOrigins(s *scope, left originSnap, right originSnap) {
+func joinOrigins(s *scope, left originSnap, right originSnap) bool {
+	changed := false
 	i := 0
 	for scope := s; scope != nil; scope = scope.parent {
-		for name, local := range scope.locals {
-			local.origin = joinOrigin(left.levels[i][name], right.levels[i][name])
+		for name := range scope.locals {
+			local, diff := joinLocal(left.levels[i][name], right.levels[i][name])
+			changed = changed || diff
 			scope.locals[name] = local
 		}
 		i++
 	}
+	return changed
 }
 
 func joinOrigin(left Origin, right Origin) Origin {
@@ -412,7 +425,18 @@ func joinOrigin(left Origin, right Origin) Origin {
 	if left == "" {
 		return right
 	}
+	// A value that might borrow a parameter must stay read-only. If the
+	// other path allocated locally, a return must also copy the value out.
+	if left == OriginUnknown || right == OriginUnknown {
+		return OriginUnknown
+	}
 	if originCopiesOut(left) || originCopiesOut(right) {
+		if left == OriginBorrowed || right == OriginBorrowed {
+			return OriginUnknown
+		}
+		if left == OriginOwned || right == OriginOwned || left == OriginShared || right == OriginShared {
+			return OriginShared
+		}
 		if left == OriginFrameOwned || right == OriginFrameOwned {
 			return OriginFrameOwned
 		}
@@ -426,7 +450,7 @@ func joinOrigin(left Origin, right Origin) Origin {
 
 func originCopiesOut(origin Origin) bool {
 	switch origin {
-	case OriginScratch, OriginFrameOwned, OriginUnknown:
+	case OriginScratch, OriginFrameOwned, OriginShared, OriginUnknown:
 		return true
 	default:
 		return false
@@ -446,7 +470,11 @@ func (s *scope) assign(name string, local localInfo) bool {
 
 func Check(program *ast.Program) (*Info, error) {
 	c := &checker{
+		functions: make(map[string]*ast.FuncDecl),
+		summaries: make(map[string][][]resultSource),
+		calls:     make(map[*ast.CallExpr][]localInfo),
 		info: &Info{
+			TupleCopies:   make(map[*ast.ReturnStmt][]bool),
 			Funcs:         map[string]FuncSig{},
 			Kernels:       map[string]FuncSig{},
 			Structs:       map[string]StructSig{},
@@ -503,11 +531,17 @@ func Check(program *ast.Program) (*Info, error) {
 		if fn.Kernel {
 			err = c.checkKernelFunc(fn)
 		} else {
-			err = c.checkFunc(fn)
+			err = c.checkFunction(fn)
 		}
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	// Check this last so more specific errors (such as invalid buffer
+	// element types) still point to the operation that failed.
+	if c.firstGPUUse != nil && len(c.info.Kernels) == 0 {
+		return nil, typeError(*c.firstGPUUse, "GPU operations require a kernel func in the program")
 	}
 
 	return c.info, nil
@@ -686,6 +720,7 @@ func (c *checker) collectFunctions(program *ast.Program) error {
 			}
 		}
 
+		c.functions[fn.Name] = fn
 		target[fn.Name] = FuncSig{
 			Name:       fn.Name,
 			Params:     fn.Params,
@@ -740,14 +775,15 @@ func (c *checker) checkFunc(fn *ast.FuncDecl) error {
 	c.info.Locals[fn] = map[string]ast.Type{}
 	locals := newScope(nil)
 
-	for _, param := range fn.Params {
+	for i, param := range fn.Params {
 		if _, exists := c.info.Locals[fn][param.Name]; exists {
 			return typeError(fn.Pos, "duplicate parameter %q", param.Name)
 		}
 		c.info.Locals[fn][param.Name] = param.Type
 		locals.locals[param.Name] = localInfo{
 			typ:    param.Type,
-			origin: originForParam(param),
+			origin: c.originForParam(param),
+			source: resultSource{param: i + 1},
 		}
 	}
 
@@ -838,7 +874,7 @@ func (c *checker) checkMultiValueExpr(locals *scope, expr ast.Expression) (ast.T
 			}
 			tupleType := &ast.TupleType{Types: []ast.Type{mapType.Value, ast.BoolType}}
 			c.info.MapLookups[idx] = mapType
-			c.setExpr(idx, tupleType, indexOrigin(mapType, c.exprOrigin(idx.Collection)))
+			c.setExpr(idx, tupleType, c.indexOrigin(mapType, c.exprOrigin(idx.Collection)))
 			return tupleType, nil
 		}
 	}
@@ -874,6 +910,21 @@ func (c *checker) isAddressable(expr ast.Expression) bool {
 	default:
 		return false
 	}
+}
+
+// A field write or a writable pointer can modify the underlying element
+// even if the field itself is a scalar with no ownership metadata.
+func (c *checker) checkWritableStorage(expr ast.Expression) error {
+	switch e := expr.(type) {
+	case *ast.FieldExpr:
+		return c.checkWritableStorage(e.Object)
+	case *ast.IndexExpr:
+		return c.checkCanMutate(e.Collection)
+	}
+	if isMutableCollection(c.info.ExprTypes[expr]) {
+		return c.checkCanMutate(expr)
+	}
+	return nil
 }
 
 func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement) error {
@@ -919,10 +970,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				if _, exists := c.info.Locals[fn][binding.Name]; !exists {
 					c.info.Locals[fn][binding.Name] = elemType
 				}
-				locals.locals[binding.Name] = localInfo{
-					typ:    elemType,
-					origin: originForUnpackedValue(elemType),
-				}
+				locals.locals[binding.Name] = c.unpackedValue(stmt.Value, i, elemType)
 			}
 			return nil
 		}
@@ -964,6 +1012,8 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		locals.locals[stmt.Name] = localInfo{
 			typ:    stmt.Type,
 			origin: c.exprOrigin(stmt.Value),
+			fields: c.fieldsOf(locals, stmt.Value),
+			source: c.sourceOf(locals, stmt.Value),
 		}
 		return nil
 	case *ast.AssignStmt:
@@ -991,7 +1041,11 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				if !ast.TypeEqual(elemType, local.typ) {
 					return typeError(target.Pos, "cannot assign %s to %s", elemType, local.typ)
 				}
-				local.origin = originForUnpackedValue(elemType)
+				result := c.unpackedValue(stmt.Value, i, elemType)
+				local.fields, local.origin, local.source = result.fields, result.origin, result.source
+				if len(local.addressed) > 0 && (local.origin == OriginBorrowed || local.origin == OriginUnknown) {
+					return typeError(target.Pos, "cannot assign a borrowed value through an addressable alias")
+				}
 				locals.assign(target.Name, local)
 			}
 			return nil
@@ -1012,6 +1066,13 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if !ast.TypeEqual(valueType, local.typ) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, local.typ)
 		}
+		if len(local.addressed) > 0 {
+			if err := c.checkCollectionStore(stmt.Value); err != nil {
+				return err
+			}
+		}
+		local.source = c.sourceOf(locals, stmt.Value)
+		local.fields = c.fieldsOf(locals, stmt.Value)
 		local.origin = c.exprOrigin(stmt.Value)
 		locals.assign(stmt.Name, local)
 		return nil
@@ -1040,7 +1101,10 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			if !ast.TypeEqual(valueType, mapType.Value) {
 				return typeError(stmt.Value.Pos(), "cannot assign %s to %s map value", valueType, mapType.Value)
 			}
-			c.setExpr(stmt.Target, mapType.Value, indexOrigin(mapType, c.exprOrigin(stmt.Target.Collection)))
+			if err := c.checkCollectionStore(stmt.Value); err != nil {
+				return err
+			}
+			c.setExpr(stmt.Target, mapType.Value, c.indexOrigin(mapType, c.exprOrigin(stmt.Target.Collection)))
 			return nil
 		}
 		if !ast.TypeEqual(indexType, ast.IntType) {
@@ -1064,7 +1128,10 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if !ast.TypeEqual(valueType, elemType) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, elemType)
 		}
-		c.setExpr(stmt.Target, elemType, indexOrigin(collectionType, c.exprOrigin(stmt.Target.Collection)))
+		if err := c.checkCollectionStore(stmt.Value); err != nil {
+			return err
+		}
+		c.setExpr(stmt.Target, elemType, c.indexOrigin(collectionType, c.exprOrigin(stmt.Target.Collection)))
 		return nil
 	case *ast.FieldAssignStmt:
 		fieldType, err := c.checkExpr(locals, stmt.Target, false)
@@ -1074,6 +1141,9 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if _, isPtr := c.info.ExprTypes[stmt.Target.Object].(*ast.PointerType); !isPtr && !c.isAddressable(stmt.Target.Object) {
 			return typeError(stmt.Target.Pos(), "cannot assign to field %q of non-addressable struct value", stmt.Target.Field)
 		}
+		if err := c.checkWritableStorage(stmt.Target); err != nil {
+			return err
+		}
 		valueType, err := c.checkExpr(locals, stmt.Value, false)
 		if err != nil {
 			return err
@@ -1081,6 +1151,9 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		valueType = c.coerceNil(stmt.Value, valueType, fieldType)
 		if !ast.TypeEqual(valueType, fieldType) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to field %q of type %s", valueType, stmt.Target.Field, fieldType)
+		}
+		if c.isDynamicType(fieldType) {
+			return c.storeField(locals, stmt.Target, stmt.Value)
 		}
 		return nil
 	case *ast.DerefAssignStmt:
@@ -1101,7 +1174,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if !ast.TypeEqual(valueType, ptr.Elem) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, ptr.Elem)
 		}
-		return nil
+		return c.checkCollectionStore(stmt.Value)
 	case *ast.ReturnStmt:
 		values := stmt.Values
 		if len(values) == 0 && stmt.Value != nil {
@@ -1151,6 +1224,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return typeError(values[0].Pos(), "cannot return %s from function returning %s", valueType, fn.ReturnType)
 			}
 		}
+		c.recordExit(locals, stmt, values)
 		c.reachesEnd = false
 		return nil
 	case *ast.IfStmt:
@@ -1200,52 +1274,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return err
 			}
 		}
-		if stmt.Condition != nil {
-			conditionType, err := c.checkExpr(loopScope, stmt.Condition, false)
-			if err != nil {
-				return err
-			}
-			if !ast.TypeEqual(conditionType, ast.BoolType) {
-				return typeError(stmt.Condition.Pos(), "for condition must be bool, got %s", conditionType)
-			}
-		}
-		before := snapshotOrigins(loopScope)
-		frame := &loopExit{scope: loopScope}
-		c.loops = append(c.loops, frame)
-		c.loopDepth++
-		bodyScope := newScope(loopScope)
-		bodyReaches, err := c.checkStmtList(fn, bodyScope, stmt.Body.Statements)
-		if err != nil {
-			c.loopDepth--
-			c.loops = c.loops[:len(c.loops)-1]
-			return err
-		}
-		// Break leaves before the post. Continue and a normal body end run the post.
-		incoming := []originSnap{}
-		if bodyReaches {
-			incoming = append(incoming, snapshotOrigins(loopScope))
-		}
-		incoming = append(incoming, frame.continues...)
-		exits := []originSnap{before}
-		exits = append(exits, frame.breaks...)
-		if stmt.Post == nil {
-			exits = append(exits, incoming...)
-		} else {
-			for _, in := range incoming {
-				restoreOrigins(loopScope, in)
-				if err := c.checkStmt(fn, loopScope, stmt.Post); err != nil {
-					c.loopDepth--
-					c.loops = c.loops[:len(c.loops)-1]
-					return err
-				}
-				exits = append(exits, snapshotOrigins(loopScope))
-			}
-		}
-		c.loopDepth--
-		c.loops = c.loops[:len(c.loops)-1]
-		joinExitOrigins(loopScope, exits)
-		c.reachesEnd = true
-		return nil
+		return c.checkLoop(fn, loopScope, stmt)
 	case *ast.BreakStmt:
 		if c.loopDepth == 0 {
 			return typeError(stmt.Start, "break outside of a loop")
@@ -1277,6 +1306,54 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		return nil
 	default:
 		return typeError(stmt.Pos(), "unsupported statement %T", stmt)
+	}
+}
+
+func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, stmt *ast.ForStmt) error {
+	frame := &loopExit{scope: loopScope}
+	c.loops = append(c.loops, frame)
+	c.loopDepth++
+	defer func() {
+		c.loopDepth--
+		c.loops = c.loops[:len(c.loops)-1]
+	}()
+
+	// An assignment in one iteration can change the ownership seen by
+	// later iterations. Recheck only when the loop header gains a new origin.
+	for {
+		if stmt.Condition != nil {
+			conditionType, err := c.checkExpr(loopScope, stmt.Condition, false)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(conditionType, ast.BoolType) {
+				return typeError(stmt.Condition.Pos(), "for condition must be bool, got %s", conditionType)
+			}
+		}
+		header := snapshotOrigins(loopScope)
+		frame.breaks, frame.continues = nil, nil
+		bodyReaches, err := c.checkStmtList(fn, newScope(loopScope), stmt.Body.Statements)
+		if err != nil {
+			return err
+		}
+		incoming := frame.continues
+		if bodyReaches {
+			incoming = append(incoming, snapshotOrigins(loopScope))
+		}
+		joinExitOrigins(loopScope, incoming)
+		// Even when every path breaks or returns, lowering still needs
+		// type information for the post. Discard its effects in that case.
+		if stmt.Post != nil {
+			if err := c.checkStmt(fn, loopScope, stmt.Post); err != nil {
+				return err
+			}
+		}
+		if len(incoming) > 0 && joinOrigins(loopScope, header, snapshotOrigins(loopScope)) {
+			continue
+		}
+		joinExitOrigins(loopScope, append(frame.breaks, header))
+		c.reachesEnd = true
+		return nil
 	}
 }
 
@@ -1509,9 +1586,7 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		if err != nil {
 			return nil, err
 		}
-		switch c.info.GPUCalls[expr].Kind {
-		case GPUCallGlobalX, GPUCallGlobalY, GPUCallGlobalZ, GPUCallThreadX, GPUCallThreadY, GPUCallThreadZ, GPUCallBlockX, GPUCallBlockY, GPUCallBlockZ, GPUCallBlockDimX, GPUCallBlockDimY, GPUCallBlockDimZ:
-		default:
+		if !isGPUCoordinate(c.info.GPUCalls[expr].Kind) {
 			return nil, typeError(expr.Start, "gpu.%s cannot be used inside a kernel", expr.Callee)
 		}
 		c.setExpr(expr, typ, origin)
@@ -1547,6 +1622,16 @@ func (c *checker) checkLetValue(locals *scope, declared ast.Type, value ast.Expr
 	return c.checkExpr(locals, value, false)
 }
 
+// Collection handles inside aggregates can still point to borrowed storage.
+// Track the aggregate lifetime separately from direct field access.
+func (c *checker) aggregateOrigin(origin Origin, value ast.Expression) Origin {
+	t := c.info.ExprTypes[value]
+	if _, isStruct := t.(*ast.StructType); isStruct || isMutableCollection(t) {
+		return joinOrigin(origin, c.exprOrigin(value))
+	}
+	return origin
+}
+
 func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool) (ast.Type, error) {
 	switch expr := expr.(type) {
 	case *ast.IntLiteral:
@@ -1575,6 +1660,7 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		if len(expr.Elements) != arrayType.Length {
 			return nil, typeError(expr.Start, "array literal for %s has %d elements, want %d", expr.Type, len(expr.Elements), arrayType.Length)
 		}
+		origin := OriginScratch
 		for i, elem := range expr.Elements {
 			elemType, err := c.checkExpr(locals, elem, false)
 			if err != nil {
@@ -1584,8 +1670,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if !ast.TypeEqual(elemType, arrayType.Elem) {
 				return nil, typeError(elem.Pos(), "array element %d has type %s, want %s", i+1, elemType, arrayType.Elem)
 			}
+			origin = c.aggregateOrigin(origin, elem)
 		}
-		c.setExpr(expr, expr.Type, OriginScratch)
+		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
 	case *ast.ListLiteral:
 		if err := c.validateType(expr.Start, expr.Type); err != nil {
@@ -1595,6 +1682,7 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		if !ok {
 			return nil, typeError(expr.Start, "list literal must have list type")
 		}
+		origin := OriginScratch
 		for i, elem := range expr.Elements {
 			elemType, err := c.checkExpr(locals, elem, false)
 			if err != nil {
@@ -1604,13 +1692,15 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if !ast.TypeEqual(elemType, listType.Elem) {
 				return nil, typeError(elem.Pos(), "list element %d has type %s, want %s", i+1, elemType, listType.Elem)
 			}
+			origin = c.aggregateOrigin(origin, elem)
 		}
-		c.setExpr(expr, expr.Type, OriginScratch)
+		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
 	case *ast.MapLiteral:
 		if err := c.validateType(expr.Start, expr.Type); err != nil {
 			return nil, err
 		}
+		origin := OriginScratch
 		for _, entry := range expr.Entries {
 			keyType, err := c.checkExpr(locals, entry.Key, false)
 			if err != nil {
@@ -1628,8 +1718,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if !ast.TypeEqual(valType, expr.Type.Value) {
 				return nil, typeError(entry.Value.Pos(), "map value has type %s, want %s", valType, expr.Type.Value)
 			}
+			origin = c.aggregateOrigin(origin, entry.Value)
 		}
-		c.setExpr(expr, expr.Type, OriginScratch)
+		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
 	case *ast.StructLiteral:
 		if expr.Type.Package == "sqlite" {
@@ -1645,6 +1736,10 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			return nil, err
 		}
 		sig := c.info.Structs[expr.Type.TargetName()]
+		origin := OriginOwned
+		if c.isDynamicType(expr.Type) {
+			origin = OriginScratch
+		}
 		seen := make(map[string]struct{}, len(expr.Fields))
 		for _, init := range expr.Fields {
 			fieldType, ok := sig.FieldMap[init.Name]
@@ -1659,14 +1754,11 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if err != nil {
 				return nil, err
 			}
+			origin = c.aggregateOrigin(origin, init.Value)
 			valType = c.coerceNil(init.Value, valType, fieldType)
 			if !ast.TypeEqual(valType, fieldType) {
 				return nil, typeError(init.Value.Pos(), "field %q in %s literal has type %s, want %s", init.Name, sig.DisplayName, valType, fieldType)
 			}
-		}
-		origin := OriginOwned
-		if c.isDynamicType(expr.Type) {
-			origin = OriginScratch
 		}
 		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
@@ -1743,6 +1835,12 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		origin := OriginOwned
 		if c.isDynamicType(fieldType) {
 			origin = c.exprOrigin(expr.Object)
+			if root, path, ok := c.fieldPath(expr); ok {
+				local, _ := locals.lookup(root)
+				origin = local.fields.get(path, origin)
+			} else if _, ok := objType.(*ast.StructType); ok {
+				origin = c.fieldsOf(locals, expr.Object).get(expr.Field, origin)
+			}
 		}
 		c.setExpr(expr, fieldType, origin)
 		return fieldType, nil
@@ -1757,17 +1855,32 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if !ok {
 				return nil, typeError(expr.Start, "cannot dereference non-pointer type %s", operandType)
 			}
-			c.setExpr(expr, ptr.Elem, OriginOwned)
+			c.setExpr(expr, ptr.Elem, c.exprOrigin(expr.Operand))
 			return ptr.Elem, nil
 		case "&":
 			_, isStructLit := expr.Operand.(*ast.StructLiteral)
 			if !isStructLit && !c.isAddressable(expr.Operand) {
 				return nil, typeError(expr.Operand.Pos(), "cannot take address of non-addressable expression")
 			}
+			if err := c.takeAddress(locals, expr.Operand); err != nil {
+				return nil, err
+			}
 			resType := &ast.PointerType{Elem: operandType}
-			origin := OriginOwned
-			if isStructLit {
-				origin = OriginScratch
+			// Addresses of locals and their fields die with this frame.
+			// Copy the pointee when the address crosses a return boundary.
+			origin := OriginScratch
+			switch target := expr.Operand.(type) {
+			case *ast.UnaryExpr:
+				origin = c.exprOrigin(target.Operand)
+			case *ast.FieldExpr:
+				if _, pointer := c.info.ExprTypes[target.Object].(*ast.PointerType); pointer {
+					origin = c.exprOrigin(target.Object)
+				}
+			case *ast.IndexExpr:
+				origin = c.exprOrigin(target.Collection)
+			}
+			if !isStructLit && c.isDynamicType(operandType) && origin == OriginScratch {
+				origin = OriginShared
 			}
 			c.setExpr(expr, resType, origin)
 			return resType, nil
@@ -1813,7 +1926,7 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			if !ast.TypeEqual(indexType, mapType.Key) {
 				return nil, typeError(expr.Index.Pos(), "map key has type %s, want %s", indexType, mapType.Key)
 			}
-			c.setExpr(expr, mapType.Value, indexOrigin(mapType, c.exprOrigin(expr.Collection)))
+			c.setExpr(expr, mapType.Value, c.indexOrigin(mapType, c.exprOrigin(expr.Collection)))
 			return mapType.Value, nil
 		}
 		if !ast.TypeEqual(indexType, ast.IntType) {
@@ -1829,7 +1942,7 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			}
 			typ = elemType
 		}
-		c.setExpr(expr, typ, indexOrigin(collectionType, c.exprOrigin(expr.Collection)))
+		c.setExpr(expr, typ, c.indexOrigin(collectionType, c.exprOrigin(expr.Collection)))
 		return typ, nil
 	case *ast.SliceExpr:
 		collectionType, err := c.checkExpr(locals, expr.Collection, false)
@@ -1876,6 +1989,12 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 		typ, origin, err := c.checkGPUCall(locals, expr, allowPrint)
 		if err != nil {
 			return nil, err
+		}
+		if isGPUCoordinate(c.info.GPUCalls[expr].Kind) {
+			return nil, typeError(expr.Start, "gpu.%s can only be used inside a kernel func", expr.Callee)
+		}
+		if c.firstGPUUse == nil {
+			c.firstGPUUse = &expr.Start
 		}
 		c.setExpr(expr, typ, origin)
 		return typ, nil
@@ -1987,6 +2106,9 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 		if err := c.checkCanMutate(expr.Args[0]); err != nil {
 			return nil, err
 		}
+		if err := c.checkCollectionStore(expr.Args[1]); err != nil {
+			return nil, err
+		}
 		c.info.AppendCalls[expr] = AppendSig{ListType: argTypes[0], ElemType: listType.Elem}
 		c.setExpr(expr, argTypes[0], c.exprOrigin(expr.Args[0]))
 		return argTypes[0], nil
@@ -2036,7 +2158,11 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 		}
 		resType := &ast.ListType{Elem: mapType.Value}
 		c.info.ValuesCalls[expr] = mapType
-		c.setExpr(expr, resType, OriginFrameOwned)
+		origin := OriginFrameOwned
+		if c.isDynamicType(mapType.Value) && !ast.TypeEqual(mapType.Value, ast.StringType) {
+			origin = joinOrigin(origin, c.exprOrigin(expr.Args[0]))
+		}
+		c.setExpr(expr, resType, origin)
 		return resType, nil
 	}
 	targetName := expr.TargetName()
@@ -2067,7 +2193,18 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 	}
 
 	c.info.ResolvedCalls[expr] = sig
-	c.setExpr(expr, sig.ReturnType, originForCallResult(sig.ReturnType))
+	origin := c.originForCallResult(sig.ReturnType)
+	if c.isDynamicType(sig.ReturnType) {
+		if err := c.checkFunction(c.functions[sig.Name]); err != nil {
+			return nil, err
+		}
+		results := c.callResults(locals, expr, sig)
+		c.calls[expr] = results
+		if len(results) == 1 {
+			origin = results[0].origin
+		}
+	}
+	c.setExpr(expr, sig.ReturnType, origin)
 	return sig.ReturnType, nil
 }
 
@@ -2456,6 +2593,14 @@ func (c *checker) checkHTTPCall(locals *scope, expr *ast.CallExpr, allowStatemen
 	}
 }
 
+func isGPUCoordinate(kind GPUCallKind) bool {
+	switch kind {
+	case GPUCallGlobalX, GPUCallGlobalY, GPUCallGlobalZ, GPUCallThreadX, GPUCallThreadY, GPUCallThreadZ, GPUCallBlockX, GPUCallBlockY, GPUCallBlockZ, GPUCallBlockDimX, GPUCallBlockDimY, GPUCallBlockDimZ:
+		return true
+	}
+	return false
+}
+
 func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatementOnly bool) (ast.Type, Origin, error) {
 	switch expr.Callee {
 	case "alloc":
@@ -2497,6 +2642,11 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 		}
 		if !ast.TypeEqual(hostSlice.Elem, deviceBuffer.Elem) {
 			return nil, "", typeError(expr.Start, "gpu.%s element type mismatch: host has %s, device has %s", expr.Callee, hostSlice.Elem, deviceBuffer.Elem)
+		}
+		if kind == GPUCallCopyToHost {
+			if err := c.checkCanMutate(hostExpr); err != nil {
+				return nil, "", err
+			}
 		}
 		c.info.GPUCalls[expr] = GPUCallSig{Kind: kind}
 		return ast.StringType, OriginUnknown, nil
@@ -2941,6 +3091,14 @@ func cloneableType(typ ast.Type) bool {
 }
 
 func (c *checker) isDynamicType(typ ast.Type) bool {
+	if tuple, ok := typ.(*ast.TupleType); ok {
+		for _, elem := range tuple.Types {
+			if c.isDynamicType(elem) {
+				return true
+			}
+		}
+		return false
+	}
 	if dynamicType(typ) {
 		return true
 	}
@@ -2981,19 +3139,19 @@ func validateMutableParam(fn *ast.FuncDecl, param ast.Param) error {
 		return typeError(param.Pos, "kernel parameter %q cannot be mut", param.Name)
 	}
 	if !isMutableCollection(param.Type) {
-		return typeError(param.Pos, "mut parameter %q must be array, slice, or list, got %s", param.Name, param.Type)
+		return typeError(param.Pos, "mut parameter %q must be array, slice, list, or map, got %s", param.Name, param.Type)
 	}
 	return nil
 }
 
-func originForParam(param ast.Param) Origin {
+func (c *checker) originForParam(param ast.Param) Origin {
 	if param.Mutable {
 		return OriginOwned
 	}
 	if _, isPtr := param.Type.(*ast.PointerType); isPtr {
 		return OriginOwned
 	}
-	if dynamicType(param.Type) {
+	if c.isDynamicType(param.Type) {
 		return OriginBorrowed
 	}
 	return OriginOwned
@@ -3028,24 +3186,26 @@ func returnedPointerOrigin(typ ast.Type) (Origin, bool) {
 	return OriginFrameOwned, true
 }
 
-// originForUnpackedValue is the origin of one value taken out of a call's
-// tuple. Strings and ordinary pointers live in this function's frame, so
-// returning them must copy them into the caller.
-func originForUnpackedValue(typ ast.Type) Origin {
-	if origin, ok := returnedPointerOrigin(typ); ok {
-		return origin
+func (c *checker) unpackedValue(value ast.Expression, index int, typ ast.Type) localInfo {
+	if call, ok := value.(*ast.CallExpr); ok && index < len(c.calls[call]) {
+		return c.calls[call][index]
 	}
-	if dynamicType(typ) {
-		return OriginFrameOwned
+	result := localInfo{typ: typ, origin: OriginOwned}
+	if _, lookup := value.(*ast.IndexExpr); lookup && index == 0 {
+		result.origin = c.exprOrigin(value)
+	} else if origin, ok := returnedPointerOrigin(typ); ok {
+		result.origin = origin
+	} else if dynamicType(typ) {
+		result.origin = OriginFrameOwned
 	}
-	return OriginOwned
+	return result
 }
 
-func originForCallResult(typ ast.Type) Origin {
+func (c *checker) originForCallResult(typ ast.Type) Origin {
 	if origin, ok := returnedPointerOrigin(typ); ok {
 		return origin
 	}
-	if dynamicType(typ) {
+	if c.isDynamicType(typ) {
 		return OriginUnknown
 	}
 	return OriginOwned
@@ -3058,18 +3218,18 @@ func binaryOrigin(operator string, typ ast.Type) Origin {
 	return OriginOwned
 }
 
-func indexOrigin(collectionType ast.Type, collectionOrigin Origin) Origin {
+func (c *checker) indexOrigin(collectionType ast.Type, collectionOrigin Origin) Origin {
 	if ast.TypeEqual(collectionType, ast.StringType) {
 		return collectionOrigin
 	}
 	if mapType, ok := collectionType.(*ast.MapType); ok {
-		if dynamicType(mapType.Value) {
+		if c.isDynamicType(mapType.Value) {
 			return collectionOrigin
 		}
 		return OriginOwned
 	}
 	elemType, ok := ast.ElementType(collectionType)
-	if ok && dynamicType(elemType) {
+	if ok && c.isDynamicType(elemType) {
 		return collectionOrigin
 	}
 	return OriginOwned
@@ -3086,6 +3246,18 @@ func (c *checker) exprOrigin(expr ast.Expression) Origin {
 		return OriginUnknown
 	}
 	return origin
+}
+
+// A container can have writable aliases that predate this store. Marking
+// just the destination variable read-only would leave those aliases writable.
+func (c *checker) checkCollectionStore(value ast.Expression) error {
+	if _, isStruct := c.info.ExprTypes[value].(*ast.StructType); isStruct || isMutableCollection(c.info.ExprTypes[value]) {
+		switch c.exprOrigin(value) {
+		case OriginBorrowed, OriginUnknown:
+			return typeError(value.Pos(), "cannot store a collection without mutable ownership; use clone to store a copy")
+		}
+	}
+	return nil
 }
 
 func (c *checker) checkCanMutate(expr ast.Expression) error {
@@ -3176,6 +3348,9 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 		}
 		return c.validateType(pos, typ.Value)
 	case *ast.GPUBufferType:
+		if c.firstGPUUse == nil {
+			c.firstGPUUse = &pos
+		}
 		if !gpuScalarType(typ.Elem) {
 			return typeError(pos, "gpu.Buffer element type must be int or float, got %s", typ.Elem)
 		}

@@ -395,3 +395,24 @@ func main() int {
 		t.Fatalf("unexpected formatting:\n%s\nwant:\n%s", formatted, src)
 	}
 }
+
+func TestKernelBufferAndMultiplicationSpacing(t *testing.T) {
+	src := `package main
+import "gpu"
+kernel func scale(i int, buf gpu.Buffer [float]){
+buf[i]=buf[i]*2.0
+}
+func read(xs [2]int, ptrs [2]*int) int {
+print(xs[0]*2)
+return xs[1]*3
+}`
+	got, err := Format("test.tx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"buf gpu.Buffer[float]", "buf[i] = buf[i] * 2.0", "ptrs [2]*int", "print(xs[0] * 2)", "return xs[1] * 3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+}

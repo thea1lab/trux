@@ -15,7 +15,7 @@ much smaller language and is not Go-compatible. The compiler happens to be writt
 ### Is Trux ready for production?
 
 No. Trux is a learning project: a complete, readable compiler pipeline built by hand. The language version is `0.1.0`
-and the language is still changing.
+and the language is still changing. See [open issues](/docs/design-notes/open-issues/) for current risks and planned checks.
 
 ### Why compile to C?
 
@@ -98,10 +98,12 @@ full path of `nvcc`. A program with kernels cannot be built with `cc`.
 
 ### `cc failed: ...`
 
-Either `trux` couldn't find or run a C compiler (install gcc or clang, or set `CC` to its path), or the C compiler
-rejected the generated code. The second case is a compiler bug. Two are known: calling a
-[GPU coordinate helper in host code](/docs/guide/gpu/#coordinate-helpers), and using
-[GPU buffers in a program without a kernel](/docs/guide/gpu/#device-buffers).
+Check that `cc` is on your path, or set `CC`. Check the [dependencies](/docs/getting-started/install/) for each imported package.
+If the compiler rejects the generated source, include the output of `trux emit-c` in a minimal bug report.
+
+### `GPU operations require a kernel func in the program`
+
+Use a host slice if you only need CPU storage. For a GPU program, declare a [kernel](/docs/guide/gpu/#kernels) in your program or an imported file.
 
 ## Runtime errors
 
@@ -111,6 +113,8 @@ All runtime errors start with `trux runtime error:` and exit with status `1`.
 | --- | --- |
 | `integer overflow in +` (or `-`, `*`, `/`) | the result doesn't fit in a 64-bit `int` |
 | `integer division by zero`, `integer remainder by zero` | `x / 0` or `x % 0` on integers |
+| `GPU buffer already freed` | another variable sharing this allocation already released it |
+| `GPU index 4 out of bounds for length 3` | the kernel computed a bad index. Use [debug mode](/docs/guide/gpu/#kernel-errors) to locate it |
 | `index 5 out of bounds for length 3` | indexing past the end (or a negative index) |
 | `slice 2:9 out of bounds for length 4` | slice bounds outside the collection, or start after end |
 | `nil pointer dereference` | dereferencing `*p` or accessing `p.field` when `p` is `nil` |

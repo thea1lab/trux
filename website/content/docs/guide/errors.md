@@ -116,7 +116,6 @@ accepted the program.
 
 - `nvcc failed: exec: "nvcc": executable file not found in $PATH` means the program has a `kernel func` and the CUDA
   toolkit is not installed. See [GPU requirements](/docs/guide/gpu/#requirements).
-- Known compiler bugs that surface as `cc failed`: [GPU coordinate helpers in host code](/docs/guide/gpu/#coordinate-helpers)
-  and [GPU buffers in a program without kernels](/docs/guide/gpu/#device-buffers).
+- If `liburing.h` is missing, install the liburing development package on Linux. See [requirements](/docs/getting-started/install/).
 
 Please [report](https://github.com/thea1lab/trux/issues) any other `cc failed` error.

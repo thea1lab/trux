@@ -1,7 +1,8 @@
 {{- /* Copy of the Lotus Docs v0.3.0 landing page partial, changed only to replace the theme's own description, author, and version meta tags with the site description, a theme color, and Open Graph / Twitter tags for static/og-image.png. */ -}}
 <head>
     <meta charset="utf-8" />
-    <title>{{- .Site.Title }}</title>
+    <title>{{ .Site.Title }} programming language | C and CUDA</title>
+    <link rel="canonical" href="{{ .Permalink }}" />
     {{- if not hugo.IsProduction }}
     <meta name="robots" content="noindex">
     {{- end }}

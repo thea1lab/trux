@@ -35,7 +35,7 @@ files. Standard input is forwarded to the program and its output is printed.
 
 | Flag | Description |
 | --- | --- |
-| `--debug` | Write every compiler phase to `tmp/trux-debug/<name>/` and build the C code with `-O0` instead of `-O2`. |
+| `--debug` | Write every compiler phase to `tmp/trux-debug/<name>/` and build with `-O0`. CUDA builds wait after each launch and report the file, line, index and buffer length on an out-of-bounds access. |
 
 If the program exits with a non-zero status, `trux run` prints `execute <path>: exit status N` along with the program's
 stderr, and exits with status `1`.
@@ -82,13 +82,16 @@ The output is:
 - `trux_runtime.h`, the runtime header (always)
 - `trux_http_runtime.h`, if the program uses the `http` package
 
-To compile the emitted files yourself, use the same flags `trux` uses:
+Packages such as JSON and SQLite need additional headers and compiled objects. Use `trux build` to handle these dependencies.
+For a small program, you can also compile the emitted source directly.
 
 ```bash
-cc -std=c11 -O2 out/hello/hello.c -o hello             # normal program
-cc -std=c11 -O2 out/server/server.c -o server -pthread  # program using http
-nvcc out/matmul/matmul.cu -o matmul                    # program with kernels
+trux emit-c examples/hello.tx
+cc -std=c11 -O2 out/hello/hello.c -o hello -lm
 ```
+
+Normal optimized builds target the local CPU. Rebuild on the target machine if its instruction set differs.
+See [compiler flags](/docs/internals/compilation/#calling-the-c-compiler) for HTTP and CUDA programs.
 
 ## `trux fmt`
 
@@ -119,6 +122,8 @@ searches that directory.
 | --- | --- |
 | `--fail-fast` | Stop after the first failing test. |
 
+From the Trux checkout, use `trux test examples/projects` to skip intentional failures in `examples/errors/`.
+
 See [Testing](/docs/guide/testing/) for how to write tests.
 
 ## `trux completion`
@@ -135,6 +140,7 @@ source <(trux completion bash)
 | Variable | Effect |
 | --- | --- |
 | `CC` | C compiler for normal programs. Default: `cc`. |
+| `TRUX_LIBJWT_PREFIX` | Installation prefix for libjwt and its dependencies. |
 | `NVCC` | CUDA compiler for programs with kernels. Default: `nvcc`. |
 
 ## Exit statuses

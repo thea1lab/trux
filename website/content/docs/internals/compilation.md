@@ -160,15 +160,13 @@ Things to notice:
 
 | Program | Command |
 | --- | --- |
-| no kernels | `$CC -std=c11 -O2 main.c -o main` (`-O0` with `--debug`; default `CC=cc`) |
-| uses `http` | the same, plus `-pthread`; `trux_http_runtime.h` is included |
-| declares a `kernel func` | `$NVCC main.cu -o main` (default `NVCC=nvcc`) |
+| no kernels | `$CC -std=c11 -O2 -march=native -mtune=native main.c -o main -lm` (`-O0` with `--debug`; default `CC=cc`) |
+| uses `http` | the same, plus `-D_GNU_SOURCE -pthread -luring`; `trux_http_runtime.h` is included |
+| declares a `kernel func` | `$NVCC main.cu -o main -O2 -arch=native -use_fast_math --extra-device-vectorization -Xcompiler -O2,-march=native` (default `NVCC=nvcc`) |
 | kernel and `http` | the CUDA command, plus `-D_GNU_SOURCE -Xcompiler -pthread -luring`. `nvcc` does not accept `-pthread` itself |
 | kernel and `json` or `jwt` | the CUDA command also links the cached `yyjson` object built with `$CC`. `jwt` adds the same `-ljwt`, jansson, and OpenSSL flags as a CPU build |
 
-The runtime itself is a single header, `trux_runtime.h`, stored as a Go string constant in `internal/runtime/c/rt.go`
-(and `http.go` for the HTTP runtime). It's written next to the generated source on every build, so there is nothing to
-install or link.
+Trux writes `trux_runtime.h` and the headers required by imported packages next to the generated source.
 
 ## CUDA output
 
@@ -184,7 +182,9 @@ Each kernel becomes a `__global__` function. Here is the kernel from `examples/g
 - Because the kernel is launched with `gpu.launch2d`, its first two parameters (`row`, `col`) are not real parameters.
   They are computed from `blockIdx`, `blockDim`, and `threadIdx`, and the launch extents are passed as hidden
   `trux_dim_x` / `trux_dim_y` parameters. The body is wrapped in a bounds check, so threads outside the grid do nothing.
-- `gpu.Buffer[int]` parameters become raw `int64_t*` device pointers.
+- `rt_gpu_arg` validates each allocation and records which arguments the kernel may write.
+  A kernel receives a pointer and length in `rt_gpu_view`. Every read and write goes through `rt_gpu_at`.
+  With `--debug` the view also carries a pointer to a record for the first failed index check.
 - Integer arithmetic still uses `rt_add_i64` and friends. Inside device code (`__CUDA_ARCH__`) those macros switch to
   `__device__` versions that execute a `trap` instruction on overflow instead of printing a message.
 

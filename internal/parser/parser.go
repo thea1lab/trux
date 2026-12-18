@@ -809,6 +809,11 @@ func (p *Parser) parseExpression(minPrecedence int) (ast.Expression, error) {
 func (p *Parser) parseUnary() (ast.Expression, error) {
 	if p.check(token.Minus) || p.check(token.Not) || p.check(token.Asterisk) || p.check(token.Ampersand) {
 		operator := p.advance()
+		// Only the most negative int has a magnitude outside the positive range.
+		if operator.Type == token.Minus && p.check(token.Int) && strings.TrimLeft(p.current().Lexeme, "0") == "9223372036854775808" {
+			p.advance()
+			return &ast.IntLiteral{Start: operator.Pos, Value: "-9223372036854775808"}, nil
+		}
 		operand, err := p.parseUnary()
 		if err != nil {
 			return nil, err
@@ -911,7 +916,12 @@ func (p *Parser) parsePrimary() (ast.Expression, error) {
 		return p.parseCollectionLiteral()
 	case p.check(token.Int):
 		tok := p.advance()
-		return &ast.IntLiteral{Start: tok.Pos, Value: tok.Lexeme}, nil
+		value, err := strconv.ParseInt(tok.Lexeme, 10, 64)
+		if err != nil {
+			return nil, p.errorf(tok, "integer literal out of range for signed 64-bit int")
+		}
+		// C and CUDA would interpret a leading zero as octal.
+		return &ast.IntLiteral{Start: tok.Pos, Value: strconv.FormatInt(value, 10)}, nil
 	case p.check(token.Float):
 		tok := p.advance()
 		return &ast.FloatLiteral{Start: tok.Pos, Value: tok.Lexeme}, nil

@@ -25,6 +25,7 @@ const Source = `#ifndef TRUX_RUNTIME_H
 
 #ifdef TRUX_RUNTIME_CUDA
 #include <cuda_runtime.h>
+#include <unordered_map>
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -694,22 +695,6 @@ static RT_UNUSED void rt_file_fail(const char* operation, const char* path) {
     exit(1);
 }
 
-static RT_UNUSED void rt_file_write_byte(FILE* file, uint8_t value) {
-    if (fputc(value, file) == EOF) {
-        rt_runtime_fail("write failed");
-    }
-}
-
-static RT_UNUSED void rt_file_write_string(FILE* file, rt_string value) {
-    if (value.len == 0) {
-        return;
-    }
-    rt_check_string(value);
-    if (fwrite(value.data, 1, value.len, file) != value.len) {
-        rt_runtime_fail("write failed");
-    }
-}
-
 static RT_UNUSED rt_string rt_read_line(rt_arena* arena) {
     rt_byte_buffer buffer;
     rt_byte_buffer_init(&buffer);
@@ -1294,16 +1279,20 @@ static RT_UNUSED void rt_map_##NAME##_free(void* ptr) { \
     } \
 } \
 static RT_UNUSED void rt_map_##NAME##_rehash(rt_map_##NAME* m, size_t min_bucket_cap) { \
-    size_t new_bucket_cap = m->bucket_cap == 0 ? 8 : m->bucket_cap * 2; \
+    size_t new_bucket_cap = m->bucket_cap == 0 ? 8 : m->bucket_cap; \
     while (new_bucket_cap < min_bucket_cap) { \
         if (new_bucket_cap > SIZE_MAX / 2) { \
             rt_runtime_fail("map capacity overflow"); \
         } \
         new_bucket_cap *= 2; \
     } \
-    size_t* new_buckets = (size_t*)malloc(rt_checked_bytes(new_bucket_cap, sizeof(size_t))); \
-    if (new_buckets == NULL) { \
-        rt_runtime_fail("allocation failed"); \
+    size_t* new_buckets = m->buckets; \
+    if (new_bucket_cap != m->bucket_cap) { \
+        new_buckets = (size_t*)malloc(rt_checked_bytes(new_bucket_cap, sizeof(size_t))); \
+        if (new_buckets == NULL) { \
+            rt_runtime_fail("allocation failed"); \
+        } \
+        if (m->buckets != NULL) free(m->buckets); \
     } \
     memset(new_buckets, 0, new_bucket_cap * sizeof(size_t)); \
     size_t write_idx = 0; \
@@ -1323,9 +1312,6 @@ static RT_UNUSED void rt_map_##NAME##_rehash(rt_map_##NAME* m, size_t min_bucket
         write_idx++; \
     } \
     m->entries_len = write_idx; \
-    if (m->buckets != NULL) { \
-        free(m->buckets); \
-    } \
     m->buckets = new_buckets; \
     m->bucket_cap = new_bucket_cap; \
 } \
@@ -1432,14 +1418,17 @@ static RT_UNUSED void rt_map_##NAME##_set(rt_map_##NAME* m, KEY_CTYPE key, VAL_C
     if (m == NULL) { \
         rt_runtime_fail("assignment to entry in nil map"); \
     } \
-    if ((m->entries_len + 1) * 2 > m->bucket_cap) { \
-        rt_map_##NAME##_rehash(m, m->bucket_cap == 0 ? 8 : m->bucket_cap * 2); \
-    } \
     uint64_t hash = KEY_HASH_FN(key); \
     size_t b = 0; \
     if (rt_map_##NAME##_find_bucket(m, key, hash, &b)) { \
         m->entries[m->buckets[b] - 1].value = value; \
         return; \
+    } \
+    if (m->entries_len >= m->bucket_cap / 2) { \
+        /* Compact in place when at least half the entries are tombstones. */ \
+        size_t cap = m->len <= m->bucket_cap / 4 ? m->bucket_cap : m->bucket_cap * 2; \
+        rt_map_##NAME##_rehash(m, cap); \
+        rt_map_##NAME##_find_bucket(m, key, hash, &b); \
     } \
     if (m->entries_len == m->entries_cap) { \
         size_t new_cap = m->entries_cap == 0 ? 4 : m->entries_cap * 2; \
@@ -1523,7 +1512,6 @@ typedef struct {
 #define RT_TXM_MAX_TENSORS 256
 #define RT_TXM_MAX_NAME 64
 #define RT_GPU_MAX_WORKSPACES 16
-#define RT_GPU_MAX_OWNED 64
 #define RT_TXM_DTYPE_INT 1u
 #define RT_TXM_DTYPE_FLOAT 2u
 
@@ -1560,8 +1548,6 @@ static RT_UNUSED void rt_gpu_publish_workers(void) {
     g_rt_gpu_workers_started = 1;
 }
 
-static void* g_rt_gpu_owned[RT_GPU_MAX_OWNED];
-static int g_rt_gpu_owned_count;
 
 static RT_UNUSED int rt_txm_read_u32(const uint8_t* data, size_t len, size_t* index, uint32_t* out) {
     if (*index + 4 > len) return 0;
@@ -1665,33 +1651,19 @@ static RT_UNUSED rt_txm_tensor* rt_txm_find(rt_string name) {
     return NULL;
 }
 
-static RT_UNUSED int rt_gpu_is_owned(void* pointer) {
-    if (pointer == NULL) return 0;
-    for (uint32_t i = 0; i < g_rt_txm.count; i++) {
-        if (g_rt_txm.tensors[i].device == pointer) return 1;
-    }
-    for (int i = 0; i < g_rt_gpu_owned_count; i++) {
-        if (g_rt_gpu_owned[i] == pointer) return 1;
-    }
-    return 0;
-}
-
-static RT_UNUSED void rt_gpu_mark_owned(void* pointer) {
-    if (pointer == NULL) return;
-    if (rt_gpu_is_owned(pointer)) return;
-    if (g_rt_gpu_owned_count >= RT_GPU_MAX_OWNED) rt_runtime_fail("too many protected GPU buffers");
-    g_rt_gpu_owned[g_rt_gpu_owned_count++] = pointer;
-}
-
-static RT_UNUSED void rt_gpu_refuse_owned(void* pointer) {
-    if (rt_gpu_is_owned(pointer)) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
+// CUDA dim3 stores each dimension in 32 bits. Round up without overflowing int64.
+static RT_UNUSED uint32_t rt_gpu_launch_dim(int64_t extent, uint32_t block) {
+    if (extent <= 0) rt_runtime_fail("gpu launch dimension must be positive");
+    int64_t count = 1 + (extent - 1) / block;
+    if (count > UINT32_MAX) rt_runtime_fail("gpu launch dimension too large");
+    return (uint32_t)count;
 }
 
 static RT_UNUSED int64_t rt_gpu_dim(rt_string name, int64_t axis) {
     if (!g_rt_txm.loaded) rt_runtime_fail("gpu.mount has not been called");
     rt_txm_tensor* tensor = rt_txm_find(name);
     if (tensor == NULL) rt_runtime_fail("unknown model tensor");
-    if (axis < 0 || (uint32_t)axis >= tensor->rank) rt_runtime_fail("model tensor axis is out of range");
+    if (axis < 0 || axis >= tensor->rank) rt_runtime_fail("model tensor axis is out of range");
     return (int64_t)tensor->dims[axis];
 }
 
@@ -1719,8 +1691,29 @@ static RT_UNUSED rt_slice_int rt_gpu_host_ints(rt_string name) {
 }
 
 #ifdef TRUX_RUNTIME_CUDA
-typedef struct { int64_t* data; size_t len; } rt_gpu_buffer_int;
-typedef struct { double* data; size_t len; } rt_gpu_buffer_float;
+// Buffer copies retain the allocation ID. Reuse of a CUDA address must
+// never revive an alias after free. ID zero denotes a runtime-owned buffer.
+template<typename T> struct rt_gpu_buffer {
+    T* data;
+    size_t len;
+    uint64_t id;
+};
+typedef rt_gpu_buffer<int64_t> rt_gpu_buffer_int;
+typedef rt_gpu_buffer<double> rt_gpu_buffer_float;
+static thread_local std::unordered_map<uint64_t, void*> rt_gpu_live;
+static thread_local uint64_t rt_gpu_id;
+static thread_local int g_rt_gpu_job_busy;
+
+template<typename T> static void rt_gpu_validate(rt_gpu_buffer<T> buffer) {
+    if (buffer.id == 0) {
+        if (buffer.data == NULL) rt_runtime_fail("uninitialized GPU buffer");
+        if (g_rt_gpu_job_busy) rt_runtime_fail("cannot use a GPU buffer after gpu.finish");
+        return;
+    }
+    auto it = rt_gpu_live.find(buffer.id);
+    if (it == rt_gpu_live.end() || it->second != buffer.data)
+        rt_runtime_fail("GPU buffer already freed");
+}
 
 static RT_UNUSED void rt_cuda_check(cudaError_t err, const char* operation) {
     if (err != cudaSuccess) {
@@ -1738,6 +1731,9 @@ typedef struct {
     void* pinned;
     int borrowed;
     int copied_h2d;
+    bool full_upload;
+    bool read_input;
+    bool written;
 } rt_gpu_ws_slot;
 
 static __thread rt_gpu_ws_slot g_rt_gpu_ws[RT_GPU_MAX_WORKSPACES];
@@ -1748,7 +1744,6 @@ static __thread cudaEvent_t g_rt_gpu_event;
 static __thread int g_rt_gpu_event_ready;
 static __thread int g_rt_gpu_fd;
 static __thread int g_rt_gpu_fd_ready;
-static __thread int g_rt_gpu_job_busy;
 static rt_gpu_ws_decl g_rt_gpu_ws_decl[RT_GPU_MAX_WORKSPACES];
 static int g_rt_gpu_ws_decl_count;
 
@@ -1765,46 +1760,216 @@ static RT_UNUSED cudaStream_t rt_gpu_launch_stream(void) {
     return 0;
 }
 
-static RT_UNUSED rt_gpu_buffer_int rt_gpu_alloc_int(int64_t count) {
+template<typename T> static rt_gpu_buffer<T> rt_gpu_alloc(int64_t count) {
     size_t len = rt_checked_count(count, "gpu buffer length");
-    int64_t* data = NULL;
-    rt_cuda_check(cudaMalloc((void**)&data, rt_checked_bytes(len, sizeof(int64_t))), "alloc");
-    return RT_LIT(rt_gpu_buffer_int, data, len);
+    T* data = NULL;
+    if (len) rt_cuda_check(cudaMalloc((void**)&data, rt_checked_bytes(len, sizeof(T))), "alloc");
+    if (++rt_gpu_id == 0) rt_runtime_fail("GPU allocation ID overflow");
+    rt_gpu_live.emplace(rt_gpu_id, data);
+    return {data, len, rt_gpu_id};
+}
+
+static RT_UNUSED rt_gpu_buffer_int rt_gpu_alloc_int(int64_t count) {
+    return rt_gpu_alloc<int64_t>(count);
 }
 
 static RT_UNUSED rt_gpu_buffer_float rt_gpu_alloc_float(int64_t count) {
-    size_t len = rt_checked_count(count, "gpu buffer length");
-    double* data = NULL;
-    rt_cuda_check(cudaMalloc((void**)&data, rt_checked_bytes(len, sizeof(double))), "alloc");
-    return RT_LIT(rt_gpu_buffer_float, data, len);
+    return rt_gpu_alloc<double>(count);
+}
+
+// Optimized kernels trap on a bad access. Debug launches also collect the
+// first failing thread's source position and wait for its stream at launch.
+#ifdef TRUX_GPU_DEBUG
+struct rt_gpu_fault {
+    int failed;
+    int line;
+    int64_t index;
+    size_t len;
+    char file[256];
+};
+static thread_local rt_gpu_fault* rt_gpu_debug_fault;
+#endif
+
+// One word per writable element, shared by all views of the same allocation.
+// Prepare every writer before constructing any kernel argument: a read-only
+// parameter may alias an output, regardless of argument evaluation order.
+typedef unsigned long long rt_gpu_access;
+static thread_local std::unordered_map<void*, rt_gpu_access*> rt_gpu_watches;
+
+#if CUDART_VERSION >= 11020
+static bool rt_gpu_async_alloc_supported(void) {
+    static thread_local int supported = -1;
+    if (supported < 0) {
+        int device;
+        rt_cuda_check(cudaGetDevice(&device), "device");
+        rt_cuda_check(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device), "memory pools");
+    }
+    return supported != 0;
+}
+#endif
+
+template<typename T> static void rt_gpu_watch(rt_gpu_buffer<T> buffer) {
+    rt_gpu_validate(buffer);
+    if (!buffer.id && !rt_gpu_ws_by_device(buffer.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
+    if (!buffer.len || rt_gpu_watches.count(buffer.data)) return;
+    size_t bytes = rt_checked_bytes(buffer.len, sizeof(rt_gpu_access));
+    rt_gpu_access* access = NULL;
+#if CUDART_VERSION >= 11020
+    if (rt_gpu_async_alloc_supported())
+        rt_cuda_check(cudaMallocAsync((void**)&access, bytes, rt_gpu_launch_stream()), "race tracking allocation");
+    else
+#endif
+        rt_cuda_check(cudaMalloc((void**)&access, bytes), "race tracking allocation");
+    rt_cuda_check(cudaMemsetAsync(access, 0, bytes, rt_gpu_launch_stream()), "race tracking init");
+    rt_gpu_watches.emplace(buffer.data, access);
+}
+
+static void rt_gpu_end_watches(void) {
+    for (auto& entry : rt_gpu_watches) {
+#if CUDART_VERSION >= 11020
+        if (rt_gpu_async_alloc_supported())
+            rt_cuda_check(cudaFreeAsync(entry.second, rt_gpu_launch_stream()), "race tracking release");
+        else
+#endif
+            rt_cuda_check(cudaFree(entry.second), "race tracking release");
+    }
+    rt_gpu_watches.clear();
+}
+
+// Zero means untouched. A single reader may upgrade to a writer. Once
+// multiple threads have read an element, no thread can write it this launch.
+static __device__ __forceinline__ bool rt_gpu_claim(rt_gpu_access* cell, bool write) {
+    const rt_gpu_access writer = 1ULL << 63;
+    const rt_gpu_access shared = writer - 1;
+    rt_gpu_access block = ((rt_gpu_access)blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+    unsigned size = blockDim.x * blockDim.y * blockDim.z;
+    unsigned lane = (threadIdx.z * blockDim.y + threadIdx.y) * blockDim.x + threadIdx.x;
+    if (block > (shared - size - 1) / size) asm volatile("trap;");
+    rt_gpu_access me = block * size + lane + 1;
+    rt_gpu_access claim = me | (write ? writer : 0);
+    rt_gpu_access old = atomicCAS(cell, 0ULL, claim);
+    if (old == 0 || old == claim || old == (me | writer)) return true;
+    if (write) return old == me && atomicCAS(cell, me, claim) == me;
+    if (old & writer) return false;
+    if (old == shared) return true;
+    // Another reader may already have shared the word, or its original
+    // reader may have upgraded to a writer while we were checking.
+    return !(atomicCAS(cell, old, shared) & writer);
+}
+
+template<typename T> struct rt_gpu_view {
+    T* data;
+    size_t len;
+    rt_gpu_access* access;
+#ifdef TRUX_GPU_DEBUG
+    rt_gpu_fault* fault;
+#endif
+};
+
+template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, bool writes) {
+    rt_gpu_validate(buffer);
+    if (!buffer.id) {
+        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(buffer.data);
+        if (slot) {
+            if (writes) slot->written = true;
+            else slot->read_input = true;
+        } else if (writes) {
+            rt_runtime_fail("cannot write a mounted GPU tensor");
+        }
+    }
+    auto watch = rt_gpu_watches.find(buffer.data);
+    rt_gpu_access* access = watch == rt_gpu_watches.end() ? NULL : watch->second;
+#ifdef TRUX_GPU_DEBUG
+    if (!rt_gpu_debug_fault) {
+        rt_cuda_check(cudaMalloc((void**)&rt_gpu_debug_fault, sizeof(rt_gpu_fault)), "debug allocation");
+        rt_cuda_check(cudaMemsetAsync(rt_gpu_debug_fault, 0, sizeof(rt_gpu_fault), rt_gpu_launch_stream()), "debug init");
+    }
+    return {buffer.data, buffer.len, access, rt_gpu_debug_fault};
+#else
+    return {buffer.data, buffer.len, access};
+#endif
+}
+
+template<bool track, typename T> static __device__ __forceinline__ T& rt_gpu_at(
+    rt_gpu_view<T> buffer, int64_t index, const char* file, int line, bool write) {
+    bool outside = (uint64_t)index >= buffer.len;
+    if (outside || (track && buffer.access && !rt_gpu_claim(buffer.access + index, write))) {
+#ifdef TRUX_GPU_DEBUG
+        rt_gpu_fault* fault = buffer.fault;
+        if (atomicCAS(&fault->failed, 0, outside ? 1 : 2) == 0) {
+            fault->index = index;
+            fault->len = buffer.len;
+            fault->line = line;
+            for (int i = 0; i < 255 && file[i]; i++) fault->file[i] = file[i];
+        }
+        asm volatile("exit;");
+#else
+        asm volatile("trap;");
+#endif
+    }
+    return buffer.data[index];
+}
+
+static RT_UNUSED void rt_gpu_check_launch(void) {
+    rt_cuda_check(cudaGetLastError(), "launch");
+    rt_gpu_end_watches();
+#ifdef TRUX_GPU_DEBUG
+    rt_gpu_fault fault = {};
+    if (rt_gpu_debug_fault)
+        rt_cuda_check(cudaMemcpyAsync(&fault, rt_gpu_debug_fault, sizeof(fault), cudaMemcpyDeviceToHost, rt_gpu_launch_stream()), "debug read");
+    rt_cuda_check(cudaStreamSynchronize(rt_gpu_launch_stream()), "debug sync");
+    if (fault.failed == 2) {
+        fprintf(stderr, "trux runtime error: GPU data race at index %" PRId64 " at %s:%d\n",
+                fault.index, fault.file, fault.line);
+        exit(1);
+    }
+    if (fault.failed) {
+        fprintf(stderr, "trux runtime error: GPU index %" PRId64 " out of bounds for length %zu at %s:%d\n",
+                fault.index, fault.len, fault.file, fault.line);
+        exit(1);
+    }
+#endif
+}
+
+static RT_UNUSED void rt_gpu_upload(const void* host, void* device, size_t bytes) {
+    if (bytes == 0) return;
+    if (!g_rt_gpu_stream_ready) {
+        rt_cuda_check(cudaMemcpy(device, host, bytes, cudaMemcpyHostToDevice), "copyToDevice");
+        return;
+    }
+    rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device);
+    if (slot != NULL) {
+        // The previous upload may still be reading this worker's pinned mirror.
+        if (slot->copied_h2d) rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToDevice");
+        slot->copied_h2d = 1;
+        slot->full_upload = bytes == slot->count * sizeof(double);
+        memmove(slot->pinned, host, bytes);
+        rt_cuda_check(cudaMemcpyAsync(device, slot->pinned, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
+        return;
+    }
+    // Worker streams are nonblocking and do not wait for default-stream copies.
+    rt_cuda_check(cudaMemcpyAsync(device, host, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
+    rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToDevice");
 }
 
 static RT_UNUSED void rt_gpu_copy_to_device_int(rt_slice_int host, rt_gpu_buffer_int device) {
+    rt_gpu_validate(device);
     if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-    if (slot != NULL && g_rt_gpu_stream_ready) {
-        slot->copied_h2d = 1;
-        memcpy(slot->pinned, host.data, host.len * sizeof(int64_t));
-        rt_cuda_check(cudaMemcpyAsync(device.data, slot->pinned, host.len * sizeof(int64_t), cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(device.data, host.data, host.len * sizeof(int64_t), cudaMemcpyHostToDevice), "copyToDevice");
+    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
+    rt_gpu_upload(host.data, device.data, host.len * sizeof(int64_t));
 }
 
 static RT_UNUSED void rt_gpu_copy_to_device_float(rt_slice_float host, rt_gpu_buffer_float device) {
+    rt_gpu_validate(device);
     if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-    if (slot != NULL && g_rt_gpu_stream_ready) {
-        slot->copied_h2d = 1;
-        memcpy(slot->pinned, host.data, host.len * sizeof(double));
-        rt_cuda_check(cudaMemcpyAsync(device.data, slot->pinned, host.len * sizeof(double), cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(device.data, host.data, host.len * sizeof(double), cudaMemcpyHostToDevice), "copyToDevice");
+    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
+    rt_gpu_upload(host.data, device.data, host.len * sizeof(double));
 }
 
 static RT_UNUSED void rt_gpu_copy_to_host_int(rt_gpu_buffer_int device, rt_slice_int host) {
+    rt_gpu_validate(device);
     if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
+    if (!host.len) return;
     if (g_rt_gpu_stream_ready) {
         size_t bytes = host.len * sizeof(int64_t);
         rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
@@ -1822,7 +1987,9 @@ static RT_UNUSED void rt_gpu_copy_to_host_int(rt_gpu_buffer_int device, rt_slice
 }
 
 static RT_UNUSED void rt_gpu_copy_to_host_float(rt_gpu_buffer_float device, rt_slice_float host) {
+    rt_gpu_validate(device);
     if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
+    if (!host.len) return;
     if (g_rt_gpu_stream_ready) {
         size_t bytes = host.len * sizeof(double);
         rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
@@ -1839,17 +2006,15 @@ static RT_UNUSED void rt_gpu_copy_to_host_float(rt_gpu_buffer_float device, rt_s
     rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(double), cudaMemcpyDeviceToHost), "copyToHost");
 }
 
-static RT_UNUSED void rt_gpu_free_int(rt_gpu_buffer_int buffer) {
-    if (rt_gpu_ws_by_device(buffer.data) != NULL) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
-    rt_gpu_refuse_owned(buffer.data);
-    rt_cuda_check(cudaFree(buffer.data), "free");
+template<typename T> static void rt_gpu_free(rt_gpu_buffer<T> buffer) {
+    rt_gpu_validate(buffer);
+    if (!buffer.id) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
+    if (buffer.data) rt_cuda_check(cudaFree(buffer.data), "free");
+    rt_gpu_live.erase(buffer.id);
 }
 
-static RT_UNUSED void rt_gpu_free_float(rt_gpu_buffer_float buffer) {
-    if (rt_gpu_ws_by_device(buffer.data) != NULL) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
-    rt_gpu_refuse_owned(buffer.data);
-    rt_cuda_check(cudaFree(buffer.data), "free");
-}
+static RT_UNUSED void rt_gpu_free_int(rt_gpu_buffer_int buffer) { rt_gpu_free(buffer); }
+static RT_UNUSED void rt_gpu_free_float(rt_gpu_buffer_float buffer) { rt_gpu_free(buffer); }
 
 static RT_UNUSED void rt_gpu_sync(void) {
     if (g_rt_gpu_stream_ready) {
@@ -1894,7 +2059,7 @@ static RT_UNUSED rt_gpu_buffer_float rt_gpu_floats(rt_string name) {
     if (tensor == NULL || tensor->dtype != RT_TXM_DTYPE_FLOAT || tensor->device == NULL) {
         rt_runtime_fail("gpu.floats expects a mounted float tensor");
     }
-    return RT_LIT(rt_gpu_buffer_float, (double*)tensor->device, (size_t)tensor->count);
+    return RT_LIT(rt_gpu_buffer_float, (double*)tensor->device, (size_t)tensor->count, 0);
 }
 
 static RT_UNUSED rt_gpu_buffer_int rt_gpu_ints(rt_string name) {
@@ -1903,13 +2068,13 @@ static RT_UNUSED rt_gpu_buffer_int rt_gpu_ints(rt_string name) {
     if (tensor == NULL || tensor->dtype != RT_TXM_DTYPE_INT || tensor->device == NULL) {
         rt_runtime_fail("gpu.ints expects a mounted int tensor");
     }
-    return RT_LIT(rt_gpu_buffer_int, (int64_t*)tensor->device, (size_t)tensor->count);
+    return RT_LIT(rt_gpu_buffer_int, (int64_t*)tensor->device, (size_t)tensor->count, 0);
 }
 
 static RT_UNUSED void rt_gpu_alloc_workspace_slot(int index) {
     rt_gpu_ws_decl* decl = &g_rt_gpu_ws_decl[index];
     size_t elem = decl->is_float ? sizeof(double) : sizeof(int64_t);
-    size_t bytes = (size_t)decl->count * elem;
+    size_t bytes = rt_checked_bytes((size_t)decl->count, elem);
     void* device = NULL;
     void* pinned = NULL;
     rt_cuda_check(cudaMalloc(&device, bytes), "workspace");
@@ -1966,18 +2131,22 @@ static RT_UNUSED rt_gpu_ws_slot* rt_gpu_ws_by_name(rt_string name, int is_float)
 
 static RT_UNUSED rt_gpu_buffer_float rt_gpu_borrow_float(rt_string name) {
     rt_gpu_ws_slot* slot = rt_gpu_ws_by_name(name, 1);
+    if (g_rt_gpu_job_busy) rt_runtime_fail("cannot borrow a GPU workspace after gpu.finish");
     slot->borrowed = 1;
-    return RT_LIT(rt_gpu_buffer_float, (double*)slot->device, (size_t)slot->count);
+    return RT_LIT(rt_gpu_buffer_float, (double*)slot->device, (size_t)slot->count, 0);
 }
 
 static RT_UNUSED rt_gpu_buffer_int rt_gpu_borrow_int(rt_string name) {
     rt_gpu_ws_slot* slot = rt_gpu_ws_by_name(name, 0);
+    if (g_rt_gpu_job_busy) rt_runtime_fail("cannot borrow a GPU workspace after gpu.finish");
     slot->borrowed = 1;
-    return RT_LIT(rt_gpu_buffer_int, (int64_t*)slot->device, (size_t)slot->count);
+    return RT_LIT(rt_gpu_buffer_int, (int64_t*)slot->device, (size_t)slot->count, 0);
 }
 
 static RT_UNUSED rt_slice_float rt_gpu_ready(rt_string name) {
     rt_gpu_ws_slot* slot = rt_gpu_ws_by_name(name, 1);
+    if (!g_rt_gpu_job_busy || !slot->borrowed || cudaEventQuery(g_rt_gpu_event) != cudaSuccess)
+        rt_runtime_fail("gpu.ready requires a completed request that borrowed this workspace");
     return RT_LIT(rt_slice_float, (double*)slot->pinned, (size_t)slot->count);
 }
 
@@ -2031,6 +2200,9 @@ static RT_UNUSED void rt_gpu_clear_busy(void) {
     for (int i = 0; i < g_rt_gpu_ws_decl_count; i++) {
         g_rt_gpu_ws[i].borrowed = 0;
         g_rt_gpu_ws[i].copied_h2d = 0;
+        g_rt_gpu_ws[i].full_upload = false;
+        g_rt_gpu_ws[i].written = false;
+        g_rt_gpu_ws[i].read_input = false;
     }
 }
 
@@ -2045,22 +2217,20 @@ static RT_UNUSED void rt_gpu_drain_eventfd(void) {
 #endif
 }
 
+static bool rt_gpu_needs_download(const rt_gpu_ws_slot* slot) {
+    // All aliases share this slot. Even one writer invalidates the mirror.
+    return slot->is_float && slot->borrowed &&
+           !(slot->full_upload && slot->read_input && !slot->written);
+}
+
 static RT_UNUSED void rt_gpu_submit_signal(void) {
     if (!g_rt_gpu_stream_ready || rt_gpu_event_fd() < 0) rt_runtime_fail("gpu.finish requires an HTTP worker");
     if (g_rt_gpu_job_busy) rt_runtime_fail("a GPU request is already in flight on this worker");
-    int has_output_only_ws = 0;
-    for (int i = 0; i < g_rt_gpu_ws_decl_count; i++) {
-        rt_gpu_ws_slot* slot = &g_rt_gpu_ws[i];
-        if (slot->is_float && slot->borrowed && !slot->copied_h2d) {
-            has_output_only_ws = 1;
-            break;
-        }
-    }
+    // A kernel may modify an uploaded workspace in place alongside other outputs.
     for (int i = 0; i < g_rt_gpu_ws_decl_count; i++) {
         rt_gpu_ws_slot* slot = &g_rt_gpu_ws[i];
         if (slot->device == NULL || slot->pinned == NULL) continue;
-        if (!slot->is_float || !slot->borrowed) continue;
-        if (has_output_only_ws && slot->copied_h2d) continue;
+        if (!rt_gpu_needs_download(slot)) continue;
         size_t bytes = (size_t)slot->count * sizeof(double);
         rt_cuda_check(cudaMemcpyAsync(slot->pinned, slot->device, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "ready");
     }
@@ -2205,13 +2375,6 @@ static RT_UNUSED rt_ppm_header rt_ppm_read_header(rt_string contents) {
     return header;
 }
 
-static RT_UNUSED size_t rt_ppm_pixel_count(rt_ppm_header header) {
-    size_t width = rt_checked_positive_count(header.width, "ppm width");
-    size_t height = rt_checked_positive_count(header.height, "ppm height");
-    size_t pixels = rt_checked_bytes(width, height);
-    return rt_checked_bytes(pixels, 3);
-}
-
 static RT_UNUSED int64_t rt_image_width(rt_string path) {
     rt_arena arena;
     rt_arena_init(&arena);
@@ -2249,9 +2412,14 @@ static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm(rt_arena* arena, rt_stri
     if (!rt_ppm_try_read_header(arena, contents, &header, &header_err)) {
         return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), header_err);
     }
-    size_t count = rt_ppm_pixel_count(header);
-    if (count > (size_t)INT64_MAX) {
+    // A P3 channel needs at least one digit. Reject impossible headers before allocation.
+    uint64_t max_pixels = SIZE_MAX / sizeof(int64_t) / 3;
+    if ((uint64_t)header.width > max_pixels / (uint64_t)header.height) {
         return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"ppm image too large", 19)));
+    }
+    size_t count = (size_t)header.width * (size_t)header.height * 3;
+    if (count > contents.len - header.pixel_start) {
+        return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"expected ppm pixel value", 24)));
     }
 
     rt_slice_int pixels = rt_make_slice_int(arena, (int64_t)count);
@@ -2289,6 +2457,14 @@ static RT_UNUSED rt_error rt_write_ppm(rt_arena* arena, rt_string path, rt_slice
         return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"ppm pixel count does not match dimensions", 41));
     }
 
+    // Validate all channels before truncating an existing image.
+    for (size_t i = 0; i < pixels.len; i++) {
+        int64_t value = pixels.data[i];
+        if (value < 0 || value > 255) {
+            return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"ppm pixel value must be between 0 and 255", 41));
+        }
+    }
+
     char* c_path = rt_string_to_c_string(path, "file path");
     FILE* file = fopen(c_path, "wb");
     if (file == NULL) {
@@ -2303,20 +2479,15 @@ static RT_UNUSED rt_error rt_write_ppm(rt_arena* arena, rt_string path, rt_slice
 
     for (size_t i = 0; i < pixels.len; i++) {
         int64_t value = pixels.data[i];
-        if (value < 0 || value > 255) {
-            fclose(file);
-            free(c_path);
-            return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"ppm pixel value must be between 0 and 255", 41));
-        }
         if (fprintf(file, "%" PRId64, value) < 0) {
             fclose(file);
             free(c_path);
             return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"write failed", 12));
         }
-        if ((i + 1) % 12 == 0 || i + 1 == pixels.len) {
-            rt_file_write_byte(file, '\n');
-        } else {
-            rt_file_write_byte(file, ' ');
+        if (fputc((i + 1) % 12 == 0 || i + 1 == pixels.len ? '\n' : ' ', file) == EOF) {
+            fclose(file);
+            free(c_path);
+            return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"write failed", 12));
         }
     }
 
@@ -2340,19 +2511,6 @@ static RT_UNUSED void rt_csv_consume_newline(rt_string contents, size_t* index) 
     }
 }
 
-static RT_UNUSED void rt_csv_check_row_columns(size_t got, size_t want) {
-    if (got != want) {
-        fprintf(stderr, "trux runtime error: csv row has %zu columns, want %zu\n", got, want);
-        exit(1);
-    }
-}
-
-static RT_UNUSED rt_string rt_csv_finish_cell(rt_arena* arena, rt_byte_buffer* field) {
-    rt_string cell = rt_byte_buffer_to_string(arena, field);
-    rt_byte_buffer_free(field);
-    return cell;
-}
-
 static RT_UNUSED trux_tuple_list_string_error rt_read_csv(rt_arena* arena, rt_string path, int64_t columns_value) {
     if (columns_value <= 0) {
         return RT_LIT(trux_tuple_list_string_error, rt_list_string_new(arena, 0), rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"csv columns must be positive", 28)));
@@ -2374,30 +2532,22 @@ static RT_UNUSED trux_tuple_list_string_error rt_read_csv(rt_arena* arena, rt_st
 
     while (index < contents.len || pending_empty) {
         pending_empty = false;
-        rt_byte_buffer field;
-        rt_byte_buffer_init(&field);
-
+        // The file belongs to the result arena. Only doubled quotes need a copy.
+        size_t start = index;
+        size_t end = index;
+        size_t escapes = 0;
         if (index < contents.len && contents.data[index] == '"') {
-            bool closed = false;
-            index++;
-            while (index < contents.len) {
-                uint8_t ch = contents.data[index];
+            start = ++index;
+            for (;;) {
+                if (index == contents.len) {
+                    return RT_LIT(trux_tuple_list_string_error, cells, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"unterminated csv quoted field", 29)));
+                }
+                if (contents.data[index++] != '"') continue;
+                if (index == contents.len || contents.data[index] != '"') break;
+                escapes++;
                 index++;
-                if (ch != '"') {
-                    rt_byte_buffer_append_byte(&field, ch);
-                    continue;
-                }
-                if (index < contents.len && contents.data[index] == '"') {
-                    rt_byte_buffer_append_byte(&field, '"');
-                    index++;
-                    continue;
-                }
-                closed = true;
-                break;
             }
-            if (!closed) {
-                return RT_LIT(trux_tuple_list_string_error, cells, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"unterminated csv quoted field", 29)));
-            }
+            end = index - 1;
             if (index < contents.len && contents.data[index] != ',' && !rt_csv_is_newline(contents.data[index])) {
                 return RT_LIT(trux_tuple_list_string_error, cells, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"expected csv delimiter after quoted field", 41)));
             }
@@ -2406,12 +2556,21 @@ static RT_UNUSED trux_tuple_list_string_error rt_read_csv(rt_arena* arena, rt_st
                 if (contents.data[index] == '"') {
                     return RT_LIT(trux_tuple_list_string_error, cells, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"unexpected quote in csv field", 29)));
                 }
-                rt_byte_buffer_append_byte(&field, contents.data[index]);
                 index++;
             }
+            end = index;
         }
 
-        rt_list_string_append(cells, rt_csv_finish_cell(arena, &field));
+        rt_string cell = RT_LIT(rt_string, contents.data + start, end - start - escapes);
+        if (escapes > 0) {
+            uint8_t* decoded = (uint8_t*)rt_arena_alloc(arena, cell.len);
+            for (size_t i = start, j = 0; i < end; i++) {
+                decoded[j++] = contents.data[i];
+                if (contents.data[i] == '"') i++;
+            }
+            cell.data = decoded;
+        }
+        rt_list_string_append(cells, cell);
         row_columns++;
 
         if (index >= contents.len) {
@@ -2453,20 +2612,17 @@ static RT_UNUSED bool rt_csv_cell_needs_quotes(rt_string cell) {
     return false;
 }
 
-static RT_UNUSED void rt_csv_write_cell(FILE* file, rt_string cell) {
+static RT_UNUSED bool rt_csv_write_cell(FILE* file, rt_string cell) {
     if (!rt_csv_cell_needs_quotes(cell)) {
-        rt_file_write_string(file, cell);
-        return;
+        return cell.len == 0 || fwrite(cell.data, 1, cell.len, file) == cell.len;
     }
 
-    rt_file_write_byte(file, '"');
+    if (fputc('"', file) == EOF) return false;
     for (size_t i = 0; i < cell.len; i++) {
-        if (cell.data[i] == '"') {
-            rt_file_write_byte(file, '"');
-        }
-        rt_file_write_byte(file, cell.data[i]);
+        if (cell.data[i] == '"' && fputc('"', file) == EOF) return false;
+        if (fputc(cell.data[i], file) == EOF) return false;
     }
-    rt_file_write_byte(file, '"');
+    return fputc('"', file) != EOF;
 }
 
 static RT_UNUSED rt_error rt_write_csv(rt_arena* arena, rt_string path, rt_list_string* cells, int64_t columns_value) {
@@ -2487,13 +2643,12 @@ static RT_UNUSED rt_error rt_write_csv(rt_arena* arena, rt_string path, rt_list_
     }
 
     for (size_t i = 0; i < cells->len; i++) {
-        if (i > 0) {
-            rt_file_write_byte(file, i % columns == 0 ? '\n' : ',');
+        int separator = (i + 1) % columns == 0 ? '\n' : ',';
+        if (!rt_csv_write_cell(file, cells->data[i]) || fputc(separator, file) == EOF) {
+            fclose(file);
+            free(c_path);
+            return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"write failed", 12));
         }
-        rt_csv_write_cell(file, cells->data[i]);
-    }
-    if (cells->len > 0) {
-        rt_file_write_byte(file, '\n');
     }
 
     if (fclose(file) != 0) {
@@ -2582,18 +2737,27 @@ static RT_UNUSED trux_tuple_list_string_error rt_read_dir(rt_arena* arena, rt_st
     DIR* dir = opendir(c_path);
     if (dir == NULL) {
         free(c_path);
-        return RT_LIT(trux_tuple_list_string_error, entries, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"failed to open directory", 25)));
+        return RT_LIT(trux_tuple_list_string_error, entries, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"failed to open directory", 24)));
     }
-    struct dirent* entry;
-    while ((entry = readdir(dir)) != NULL) {
+    for (;;) {
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno == 0) break;
+            closedir(dir);
+            free(c_path);
+            return RT_LIT(trux_tuple_list_string_error, entries, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"failed to read directory", 24)));
+        }
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
         rt_string name = rt_string_from_c(arena, entry->d_name);
         rt_list_string_append(entries, name);
     }
-    closedir(dir);
     free(c_path);
+    if (closedir(dir) != 0) {
+        return RT_LIT(trux_tuple_list_string_error, entries, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"failed to close directory", 25)));
+    }
     if (entries->len > 1) {
         qsort(entries->data, entries->len, sizeof(rt_string), rt_compare_strings);
     }

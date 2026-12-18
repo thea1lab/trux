@@ -1,4 +1,7 @@
-cc failed: exit status 1
-gpu_coordinate_on_host.tx:6:37: error: 'blockIdx' undeclared (first use in this function)
-gpu_coordinate_on_host.tx:6:50: error: 'blockDim' undeclared (first use in this function)
-gpu_coordinate_on_host.tx:6:63: error: 'threadIdx' undeclared (first use in this function)
+examples/errors/gpu_coordinate_on_host.tx:7:15: gpu.globalX can only be used inside a kernel func
+5 | func main() int {
+6 |   // Only a kernel has thread coordinates.
+7 |   let i int = gpu.globalX()
+  |               ^
+8 |   print(i)
+9 |   return 0

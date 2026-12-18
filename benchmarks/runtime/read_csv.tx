@@ -1,0 +1,13 @@
+package main
+
+import "csv"
+import "io"
+
+// Read the fixture path from stdin so the data can live outside the checkout.
+func main() int {
+  let cells list[string], err error = csv.read(io.readLine(), 4)
+  assert(err == nil, "cannot read CSV fixture")
+  assert(len(cells) == 2000000, "expected 500000 rows of four fields")
+  assert(cells[0] == "one" && cells[len(cells) - 1] == "four", "unexpected CSV data")
+  return 0
+}

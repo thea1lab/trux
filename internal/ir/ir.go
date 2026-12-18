@@ -11,26 +11,30 @@ import (
 )
 
 type Program struct {
-	PackageName string
-	Functions   []*Func
-	Kernels     []*Func
-	Structs     map[string]types.StructSig
-	UsesHTTP    bool
-	UsesSQLite  bool
-	UsesJSON    bool
-	UsesJWT     bool
-	UsesEnv     bool
-	UsedTypes   []ast.Type
+	GPUFunctions map[string]bool `json:",omitempty"`
+	PackageName  string
+	Functions    []*Func
+	Kernels      []*Func
+	Structs      map[string]types.StructSig
+	UsesHTTP     bool
+	UsesSQLite   bool
+	UsesJSON     bool
+	UsesJWT      bool
+	UsesEnv      bool
+	UsedTypes    []ast.Type
 }
 
 type Func struct {
-	Name       string
-	Pos        token.Position
-	Kernel     bool
-	Injected   int
-	Params     []Param
-	ReturnType ast.Type
-	Body       []Stmt
+	Independent  bool            `json:",omitempty"`
+	RowStride    string          `json:",omitempty"`
+	BufferWrites map[string]bool `json:",omitempty"`
+	Name         string
+	Pos          token.Position
+	Kernel       bool
+	Injected     int
+	Params       []Param
+	ReturnType   ast.Type
+	Body         []Stmt
 }
 
 type Param struct {
@@ -60,9 +64,10 @@ type LetStmt struct {
 func (*LetStmt) stmtNode() {}
 
 type ReturnStmt struct {
-	Pos    token.Position
-	Value  Expr
-	Values []Expr
+	TupleCopies []bool `json:",omitempty"`
+	Pos         token.Position
+	Value       Expr
+	Values      []Expr
 }
 
 func (*ReturnStmt) stmtNode() {}
@@ -1014,6 +1019,7 @@ func (e *LenExpr) Ownership() types.Origin { return e.Origin }
 func (*LenExpr) exprNode() {}
 
 type IndexExpr struct {
+	Pos        token.Position
 	Collection Expr
 	Index      Expr
 	Typ        ast.Type
@@ -1148,8 +1154,13 @@ func (u *usedTypes) note(typ ast.Type) {
 }
 
 type builder struct {
-	info *types.Info
-	used *usedTypes
+	accesses     *kernelAccesses
+	bufferWrites map[string]bool
+	current      string
+	callers      map[string][]string
+	gpu          map[string]bool
+	info         *types.Info
+	used         *usedTypes
 }
 
 func (b builder) buildProgram(program *ast.Program) (*Program, error) {
@@ -1158,6 +1169,12 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 		structs[k] = v
 	}
 	out := &Program{PackageName: program.PackageName, Structs: structs, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv}
+	// Record calls while lowering every expression. A separate traversal of
+	// selected statement types can miss a GPU helper nested in an argument.
+	if out.UsesHTTP && len(b.info.Kernels) > 0 {
+		b.callers = make(map[string][]string)
+		b.gpu = make(map[string]bool)
+	}
 	for _, fn := range program.Functions {
 		irFn, err := b.buildFunc(fn)
 		if err != nil {
@@ -1170,10 +1187,27 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 		}
 	}
 
+	// Mark each caller once, including mutually recursive handlers.
+	var queue []string
+	for name := range b.gpu {
+		queue = append(queue, name)
+	}
+	for len(queue) > 0 {
+		callee := queue[0]
+		queue = queue[1:]
+		for _, caller := range b.callers[callee] {
+			if !b.gpu[caller] {
+				b.gpu[caller] = true
+				queue = append(queue, caller)
+			}
+		}
+	}
+	out.GPUFunctions = b.gpu
 	return out, nil
 }
 
 func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
+	b.current = fn.Name
 	b.used.note(fn.ReturnType)
 	out := &Func{
 		Name:       fn.Name,
@@ -1182,9 +1216,16 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 		Injected:   b.info.KernelAxes[fn.Name],
 		ReturnType: fn.ReturnType,
 	}
+	if fn.Kernel {
+		out.BufferWrites = make(map[string]bool)
+		b.bufferWrites = out.BufferWrites
+	}
 	for _, param := range fn.Params {
 		b.used.note(param.Type)
 		out.Params = append(out.Params, Param{Name: param.Name, Type: param.Type, Mutable: param.Mutable})
+	}
+	if fn.Kernel {
+		b.accesses = newKernelAccesses(out)
 	}
 	for _, stmt := range fn.Body.Statements {
 		irStmt, err := b.buildStmt(stmt)
@@ -1194,6 +1235,9 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 		out.Body = append(out.Body, irStmt)
 	}
 
+	if fn.Kernel {
+		out.Independent, out.RowStride = b.accesses.independent(out)
+	}
 	return out, nil
 }
 
@@ -1211,6 +1255,9 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		value, err := b.buildExpr(stmt.Value)
 		if err != nil {
 			return nil, err
+		}
+		if b.accesses != nil {
+			b.accesses.define(stmt.Name, value)
 		}
 		var bindings []LetBinding
 		for _, binding := range stmt.Bindings {
@@ -1240,8 +1287,11 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		if len(values) > 0 {
 			first = values[0]
 		}
-		return &ReturnStmt{Pos: stmt.Pos(), Value: first, Values: values}, nil
+		return &ReturnStmt{Pos: stmt.Pos(), Value: first, Values: values, TupleCopies: b.info.TupleCopies[stmt]}, nil
 	case *ast.AssignStmt:
+		if b.accesses != nil {
+			b.accesses.changed[stmt.Name] = true
+		}
 		value, err := b.buildExpr(stmt.Value)
 		if err != nil {
 			return nil, err
@@ -1260,6 +1310,14 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			Value:   value,
 		}, nil
 	case *ast.IndexAssignStmt:
+		if b.bufferWrites != nil {
+			// Kernels have no local buffer aliases or calls to other kernels.
+			ident, ok := stmt.Target.Collection.(*ast.IdentExpr)
+			if !ok {
+				return nil, fmt.Errorf("unsupported kernel buffer target %T", stmt.Target.Collection)
+			}
+			b.bufferWrites[ident.Name] = true
+		}
 		target, err := b.buildExpr(stmt.Target)
 		if err != nil {
 			return nil, err
@@ -1477,6 +1535,9 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				}
 			}
 			if gpuSig, ok := b.info.GPUCalls[call]; ok {
+				if b.gpu != nil {
+					b.gpu[b.current] = true
+				}
 				if gpuSig.Kind == types.GPUCallLaunch || gpuSig.Kind == types.GPUCallLaunch1D || gpuSig.Kind == types.GPUCallLaunch2D {
 					dimCount := 6
 					axes := 0
@@ -1609,6 +1670,9 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		return &IdentExpr{Name: expr.Name, Typ: typ, Origin: origin}, nil
 	case *ast.CallExpr:
 		if gpuSig, ok := b.info.GPUCalls[expr]; ok {
+			if b.gpu != nil {
+				b.gpu[b.current] = true
+			}
 			switch gpuSig.Kind {
 			case types.GPUCallAlloc:
 				length, err := b.buildExpr(expr.Args[0])
@@ -1724,6 +1788,9 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if b.callers != nil {
+			b.callers[sig.Name] = append(b.callers[sig.Name], b.current)
+		}
 		return &CallExpr{Callee: sig.Name, ReturnType: sig.ReturnType, Args: args, Origin: origin}, nil
 	case *ast.UnaryExpr:
 		operand, err := b.buildExpr(expr.Operand)
@@ -1759,7 +1826,14 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		if mt, ok := b.info.MapLookups[expr]; ok {
 			return &MapLookupExpr{Map: collection, Key: index, MapType: mt, Typ: typ, Origin: origin}, nil
 		}
-		return &IndexExpr{Collection: collection, Index: index, Typ: typ, Origin: origin}, nil
+		if b.accesses != nil {
+			id, ok := collection.(*IdentExpr)
+			if !ok {
+				return nil, fmt.Errorf("unsupported kernel buffer %T", collection)
+			}
+			b.accesses.indices[id.Name] = append(b.accesses.indices[id.Name], index)
+		}
+		return &IndexExpr{Pos: expr.Pos(), Collection: collection, Index: index, Typ: typ, Origin: origin}, nil
 	case *ast.SliceExpr:
 		collection, err := b.buildExpr(expr.Collection)
 		if err != nil {

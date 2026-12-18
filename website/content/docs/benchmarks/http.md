@@ -5,15 +5,15 @@ icon: "dns"
 weight: 10
 ---
 
-Trux features a high-performance HTTP engine engineered specifically for Linux servers. It is built natively on **`io_uring`** and **`liburing`**, departing from legacy `epoll` architectures and goroutine schedulers in favor of a shared-nothing, thread-per-core model.
+These measurements cover the Linux HTTP server under the CPU and memory limits listed below.
+The results depend on request size, connection count, and the work each handler performs.
 
-## Architecture Highlights
+## How the server works
 
-- **Shared-Nothing Thread-per-Core**: Each hardware execution unit runs an independent worker thread. Every worker creates its own listening socket with `SO_REUSEPORT`, dedicated `io_uring` instance, and dedicated kernel buffer ring.
-- **Kernel Buffer Rings (`io_uring_register_buf_ring`)**: The Linux kernel dynamically selects pre-registered buffers upon incoming network packets (`IOSQE_BUFFER_SELECT`), eliminating user-space memory allocations and read system calls.
-- **Multishot Operations & Async Response Queuing**: A single Submission Queue Entry (SQE) establishes continuous connection acceptance (`io_uring_prep_multishot_accept`) and streaming receive (`io_uring_prep_recv_multishot`), while outgoing HTTP responses are queued asynchronously via `io_uring_prep_send` and flushed in batched ring submissions.
-- **CPU Affinity Worker Sizing (`sched_getaffinity`)**: Worker threads automatically match the container or host CPU affinity mask (`CPU_COUNT`), maintaining a strict 1:1 thread-per-core mapping without over-spawning threads inside cgroup-constrained containers.
-- **Predictable Memory Footprint**: Bounded buffer rings and request-scoped arenas keep memory consumption between **6.0 MiB and 51.8 MiB** regardless of concurrent connection counts.
+Each worker has its own listening socket, `io_uring` queue, and receive buffers.
+Linux distributes connections across sockets with `SO_REUSEPORT`.
+The server sets socket buffer limits before accepting connections.
+Large requests can still require additional memory as the server assembles the body.
 
 ```mermaid
 flowchart TD
@@ -25,6 +25,26 @@ flowchart TD
 ```
 
 ---
+
+## Short requests and large uploads {#mixed}
+
+Run `make soak-http` on Linux with liburing, cgroup v2, a user systemd session and support for direct sockets.
+The test runs the HTTP example on loopback with two workers, a 256 MiB limit and no swap. Six clients request
+`/health` while two clients send 200 KiB bodies to `/echo`. A timeout, wrong status or wrong body fails the run.
+Each socket mode runs for 60 seconds. Use `make soak-http SOAK_FLAGS="--seconds 600"` for ten minutes per mode.
+
+In one local run on a Ryzen 9 5900X, increasing the requested send buffer from 4 KiB to 64 KiB reduced the
+99th-percentile upload time. The receive buffer stayed at 4 KiB. Each row covers one minute.
+
+| Socket mode | Send buffer | Uploads | Upload p99 | Health checks | Health p99 | Peak server memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct | 4 KiB | 957 | 129.01 ms | 670,256 | 2.36 ms | 13.3 MiB |
+| Direct | 64 KiB | 48,818 | 5.27 ms | 600,599 | 1.97 ms | 14.5 MiB |
+| Fallback | 4 KiB | 1,185 | 128.33 ms | 648,870 | 2.21 ms | 25.7 MiB |
+| Fallback | 64 KiB | 47,098 | 5.57 ms | 589,692 | 2.07 ms | 27.4 MiB |
+
+The server handled more uploads and fewer health checks. Larger send buffers can also increase memory use with many
+slow readers. These numbers cover eight local clients. The container measurements below use a separate workload.
 
 ## Test Environment & Methodology
 

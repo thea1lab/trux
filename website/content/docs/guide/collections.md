@@ -6,7 +6,7 @@ weight: 700
 ---
 
 Trux has four collection shapes: fixed-size arrays, slice views, growable lists, and key-value maps. Arrays, slices, and
-lists are indexed by `int` and support slicing; maps are indexed by any comparable key type `K`.
+lists are indexed by `int` and support slicing; maps use `int`, `string`, `bool`, or pointer keys.
 
 | | Array `[N]T` | Slice `[]T` | List `list[T]` | Map `map[K]V` |
 | --- | --- | --- | --- | --- |
@@ -109,9 +109,7 @@ Appending to a list parameter needs [`mut`](/docs/guide/functions/#mut-parameter
 
 ## Maps {#maps}
 
-**What it is.** `map[K]V` is a growable hash table mapping keys of type `K` to values of type `V`. Any comparable type
-can be a key (`int`, `float`, `string`, `bool`, `error`, pointers `*T`, and arrays or structs composed of comparable
-types); `V` can be any type.
+**What it is.** `map[K]V` is a growable hash table mapping keys of type `K` to values of type `V`. Use `int`, `string`, `bool`, or a pointer (`*T`) for the key. Pointer keys compare addresses.
 
 **Why.** Fast O(1) lookup, counting, deduplication, and indexing by name or ID.
 
@@ -209,8 +207,7 @@ print(m[1][0])   // 3
 
 {{< include "website/outputs/errors/collections_slice_out_of_bounds.txt" "text" >}}
 
-**When you don't need it.** The checks are always on for host code. Indexing a `gpu.Buffer` inside a kernel is **not**
-bounds-checked; see [GPU programming](/docs/guide/gpu/#kernels).
+Host and device indexes are always checked. See [GPU errors](/docs/guide/gpu/#kernel-errors) for how to locate a bad kernel index.
 
 **Related:** [Checked integer arithmetic](/docs/guide/operators/#checked-integer-arithmetic).
 

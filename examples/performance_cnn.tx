@@ -92,7 +92,7 @@ func mismatchCount(cpu []float, gpu []float) int {
     if diff < 0.0 {
       diff = 0.0 - diff
     }
-    if diff > 0.000001 {
+    if !(diff <= 0.000001) {
       mismatches = mismatches + 1
     }
   }
@@ -193,7 +193,8 @@ func main() int {
   print("channels 1 16 32 32 16")
   print("cpu checksum ", checksum(cpuOut))
   print("gpu checksum ", checksum(gpuOut))
-  print("mismatches ", mismatchCount(cpuOut, gpuOut))
+  let mismatches int = mismatchCount(cpuOut, gpuOut)
+  print("mismatches ", mismatches)
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)
 
@@ -207,5 +208,6 @@ func main() int {
   gpu.free(dC)
   gpu.free(dOut)
 
+  assert(mismatches == 0, "CPU and GPU results differ")
   return 0
 }

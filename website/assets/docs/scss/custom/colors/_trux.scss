@@ -82,3 +82,13 @@ html .page-wrapper .sidebar-wrapper .sidebar-brand > a svg,
 #top-header .logo-icon .big svg {
     height: 20px;
 }
+
+// Keep wide reference tables scrollable without widening the entire page.
+.main-content table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+.main-content {
+    overflow-wrap: anywhere;
+}

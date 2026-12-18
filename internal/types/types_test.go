@@ -554,7 +554,7 @@ func write(mut value int) int {
 func main() int {
     return 0
 }`,
-			want: `mut parameter "value" must be array, slice, or list, got int`,
+			want: `mut parameter "value" must be array, slice, list, or map, got int`,
 		},
 		{
 			name: "string",
@@ -565,7 +565,7 @@ func write(mut value string) string {
 func main() int {
     return 0
 }`,
-			want: `mut parameter "value" must be array, slice, or list, got string`,
+			want: `mut parameter "value" must be array, slice, list, or map, got string`,
 		},
 		{
 			name: "kernel",
@@ -631,14 +631,16 @@ func push(mut xs list[int], value int) int {
     return len(xs)
 }
 
-func build() list[int] {
-    let xs list[int] = list[int]{}
-    return xs
+func build(xs list[int], flag bool) list[int] {
+    if flag { return xs }
+    return list[int]{}
 }
 
-func main() int {
-    return push(build(), 1)
-}`,
+func outer(xs list[int]) int {
+    return push(build(xs, true), 1)
+}
+
+func main() int { return 0 }`,
 			want: `cannot pass collection with unknown ownership to mut parameter "xs"`,
 		},
 	}
@@ -1007,7 +1009,7 @@ func main() int {
 	}
 }
 
-func TestCheckRejectsUnknownOwnershipMutation(t *testing.T) {
+func TestCheckResolvesReturnedViewOwnership(t *testing.T) {
 	program := mustParse(t, `package main
 func id(xs []int) []int {
     return xs
@@ -1019,12 +1021,8 @@ func main() int {
     return ys[0]
 }`)
 
-	_, err := Check(program)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "cannot mutate collection with unknown ownership") {
-		t.Fatalf("error = %q, want unknown ownership mutation error", err.Error())
+	if _, err := Check(program); err != nil {
+		t.Fatalf("view of a local array must stay writable: %v", err)
 	}
 }
 
@@ -1775,5 +1773,183 @@ func main() int {
 				t.Fatalf("error = %q, want substring %q", err.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckLoopPostAfterUnconditionalBreak(t *testing.T) {
+	_, err := Check(mustParse(t, `package main
+func main() int {
+    for let i int = 0; i < 1; i = missing { break }
+    return 0
+}`))
+	if err == nil || !strings.Contains(err.Error(), `undefined variable "missing"`) {
+		t.Fatalf("error = %v, want undefined variable in loop post", err)
+	}
+
+	program := mustParse(t, `package main
+func run(xs list[int]) int {
+    let items list[int] = list[int]{}
+    for ; true; items = xs { break }
+    append(items, 1)
+    return len(items)
+}
+func main() int { return 0 }`)
+	info, err := Check(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := program.Functions[0].Body.Statements[1].(*ast.ForStmt).Post.(*ast.AssignStmt)
+	if info.ExprTypes[post.Value] == nil {
+		t.Fatal("missing type information for the unreachable post")
+	}
+}
+
+func TestCheckRejectsConditionalBorrowedMutation(t *testing.T) {
+	for _, tt := range []struct{ name, body string }{
+		{"branch", `if flag { a = xs }
+    append(a, 1)`},
+		{"continue", `for flag {
+        append(a, 1)
+        a = xs
+        continue
+    }`},
+		{"post", `for ; flag; a = xs {
+        append(a, 1)
+    }`},
+		{"later iteration", `for flag {
+        append(a, 1)
+        a = b
+        b = xs
+    }`},
+		{"break", `for flag {
+        a = xs
+        break
+    }
+    append(a, 1)`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Check(mustParse(t, `package main
+func run(xs list[int], flag bool) int {
+    let a list[int] = list[int]{}
+    let b list[int] = list[int]{}
+    `+tt.body+`
+    return len(a)
+}
+func main() int { return 0 }`))
+			if err == nil || !strings.Contains(err.Error(), "cannot mutate") {
+				t.Fatalf("error = %v, want invalid mutation", err)
+			}
+		})
+	}
+}
+
+func TestCheckCollectionElementMutability(t *testing.T) {
+	for _, statement := range []string{
+		"xs[0].n = 1",
+		"let p *int = &xs[0].n",
+		"let p *Item = &xs[0]",
+		"let p *list[Item] = &xs",
+		"append(xs[0].values, 1)",
+	} {
+		t.Run(statement, func(t *testing.T) {
+			src := `package main
+type Item struct { n int, values list[int] }
+func run(xs list[Item]) int {
+    ` + statement + `
+    return 0
+}
+func main() int { return 0 }`
+			_, err := Check(mustParse(t, src))
+			if err == nil || !strings.Contains(err.Error(), "cannot mutate parameter-owned collection") {
+				t.Fatalf("error = %v, want invalid mutation", err)
+			}
+			if _, err := Check(mustParse(t, strings.Replace(src, "run(xs", "run(mut xs", 1))); err != nil {
+				t.Fatalf("mut parameter rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckMapLookupPreservesBorrowedValue(t *testing.T) {
+	for _, lookup := range []string{
+		"let items list[int], ok bool = m[1]",
+		"let items list[int] = list[int]{}\n    items, _ = m[1]",
+	} {
+		src := `package main
+func run(m map[int]list[int]) int {
+    ` + lookup + `
+    append(items, 1)
+    return 0
+}
+func main() int { return 0 }`
+		if _, err := Check(mustParse(t, src)); err == nil || !strings.Contains(err.Error(), "cannot mutate parameter-owned collection") {
+			t.Fatalf("lookup %q: error = %v, want invalid mutation", lookup, err)
+		}
+		if _, err := Check(mustParse(t, strings.Replace(src, "run(m", "run(mut m", 1))); err != nil {
+			t.Fatalf("mut map rejected: %v", err)
+		}
+	}
+}
+
+func TestCheckBorrowedStructCollections(t *testing.T) {
+	for _, test := range []struct{ params, setup string }{
+		{"b Box", ""},
+		{"xs list[int]", "let b Box = Box{items: xs}"},
+		{"xs list[int]", "let b Box = Box{items: list[int]{}}\n    b.items = xs"},
+	} {
+		src := `package main
+type Box struct { items list[int] }
+func change(` + test.params + `) int {
+    ` + test.setup + `
+    append(b.items, 42)
+    return 0
+}
+func main() int { return 0 }`
+		if _, err := Check(mustParse(t, src)); err == nil || !strings.Contains(err.Error(), "cannot mutate") {
+			t.Fatalf("parameter %s: got %v, want invalid mutation", test.params, err)
+		}
+		if _, err := Check(mustParse(t, strings.Replace(src, "append(b.items", "let own list[int] = clone(b.items)\n    append(own", 1))); err != nil {
+			t.Fatalf("cloned list rejected: %v", err)
+		}
+	}
+}
+
+func TestCheckBorrowedCollectionInLiteral(t *testing.T) {
+	for _, typ := range []string{"list[list[int]]", "[1]list[int]", "map[int]list[int]"} {
+		value := "xs"
+		if strings.HasPrefix(typ, "map") {
+			value = "0: xs"
+		}
+		src := `package main
+func change(xs list[int]) int {
+    let nested ` + typ + ` = ` + typ + `{` + value + `}
+    append(nested[0], 42)
+    return 0
+}
+func main() int { return 0 }`
+		if _, err := Check(mustParse(t, src)); err == nil || !strings.Contains(err.Error(), "cannot mutate") {
+			t.Fatalf("%s: got %v, want invalid mutation", typ, err)
+		}
+	}
+}
+
+func TestCheckCollectionStoreThroughAlias(t *testing.T) {
+	for _, store := range []string{"append(rows, xs)", "rows[0] = xs"} {
+		src := `package main
+func change(xs list[int]) int {
+    let rows list[list[int]] = list[list[int]]{list[int]{}}
+    let alias list[list[int]] = rows
+    ` + store + `
+    append(alias[0], 42)
+    return 0
+}
+func main() int { return 0 }`
+		if _, err := Check(mustParse(t, src)); err == nil || !strings.Contains(err.Error(), "use clone") {
+			t.Fatalf("store %q: got %v, want invalid store", store, err)
+		}
+		cloned := strings.Replace(src, store, strings.Replace(store, "xs", "clone(xs)", 1), 1)
+		if _, err := Check(mustParse(t, cloned)); err != nil {
+			t.Fatalf("store %q with clone: %v", store, err)
+		}
 	}
 }

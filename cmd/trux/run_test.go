@@ -1060,13 +1060,14 @@ func main() int {
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-		if _, err := io.WriteString(conn, request("fd")); err != nil {
+		large := strings.Repeat("b", 200*1024)
+		if _, err := io.WriteString(conn, request(large)); err != nil {
 			t.Fatal(err)
 		}
 		var pending []byte
 		code, body := readResponse(t, conn, &pending)
-		if code != 200 || body != "fd" {
-			t.Fatalf("fallback response = %d %q", code, body)
+		if code != 200 || body != large {
+			t.Fatalf("fallback response = %d %d bytes", code, len(body))
 		}
 	})
 }

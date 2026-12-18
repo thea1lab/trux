@@ -38,7 +38,8 @@ Mutable parameters are an ownership escape hatch:
 - `func push(mut xs list[int], value int) int` can append to the caller's list
 - `func setFirst(mut xs []int, value int) int` can write through a caller-backed slice
 - assigning a new collection to the parameter name itself is still local rebinding, not caller replacement
-- dynamic values appended through a `mut` list parameter use durable memory when needed
+- a local dynamic value stored through a caller's pointer or a `mut` collection is copied into durable storage
+- returning the address of a local copies the pointee into the result arena
 
 `clone(x)` creates an owned dynamic value in the selected ownership target for the expression context:
 

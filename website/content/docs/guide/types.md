@@ -40,7 +40,7 @@ weight: 200
 
 **How to use it.**
 
-- Integers are decimal digits: `0`, `9223372036854775807`. Negative numbers use unary minus: `-3`.
+- Integers range from `-9223372036854775808` to `9223372036854775807`. Leading zeros keep the base decimal, so `010` means ten.
 - Floats need digits on both sides of the dot: `1.0`, `0.5`. `1.`, `.5`, `1e9`, and hex are not supported.
 - Strings use double quotes, fit on one line, and support the escapes `\n`, `\t`, `\"`, and `\\`. `len(s)` counts
   bytes.
@@ -82,7 +82,7 @@ func main() int {
 
 - Structs are passed by value unless you pass a pointer `*Point`.
 - Structs whose fields are comparable (scalars, pointers, or arrays/structs of comparable types) can be compared with
-  `==` and `!=`, and used as map keys (`map[Point]int`).
+  `==` and `!=`, but a struct cannot be a map key. A pointer such as `*Point` can be a key.
 - Recursive structs must go through a pointer (e.g. `type Node struct { val int; next *Node }`) or a dynamic collection;
   direct by-value cycles are rejected at compile time.
 
