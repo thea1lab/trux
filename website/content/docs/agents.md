@@ -10,9 +10,9 @@ Trux is an experimental, explicitly typed language. Write `.tx` files. The Trux 
 generates C or CUDA, and invokes a native compiler. Go builds the compiler itself.
 
 For a coding assistant, copy this page as Markdown or give it the
-[agent guide](https://thea1lab.github.io/trux/docs/agents/index.md).
-Use the [Markdown index](https://thea1lab.github.io/trux/llms.txt) to fetch pages by task.
-The [complete manual](https://thea1lab.github.io/trux/llms-full.txt) includes every page and example in one file.
+[agent guide](https://trux.thea1lab.com/docs/agents/index.md).
+Use the [Markdown index](https://trux.thea1lab.com/llms.txt) to fetch pages by task.
+The [complete manual](https://trux.thea1lab.com/llms-full.txt) includes every page and example in one file.
 
 ## Verify the toolchain
 

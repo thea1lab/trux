@@ -9,7 +9,7 @@ backend. The generated C is compiled with your system's C compiler into an ordin
 learning project for people who want to see how a compiler works end to end; it borrows syntax ideas from Go but is not
 Go-compatible.
 
-📖 **Documentation: <https://thea1lab.github.io/trux/>**
+📖 **Documentation: <https://trux.thea1lab.com/>**
 
 ## A quick look
 
@@ -96,13 +96,13 @@ The website covers everything from installation to compiler internals:
 
 | Section | |
 | --- | --- |
-| [Getting started](https://thea1lab.github.io/trux/docs/getting-started/) | install, first program, editor setup |
-| [Language guide](https://thea1lab.github.io/trux/docs/guide/) | every feature: what it is, how to use it, and the real errors it produces |
-| [Standard library](https://thea1lab.github.io/trux/docs/stdlib/) | `io`, `csv`, `image`, `time`, `math`, `json`, `sqlite`, `http`, `gpu`, `jwt`, `errors` |
-| [Examples](https://thea1lab.github.io/trux/docs/examples/) | every program in `examples/`, with its output |
-| [CLI reference](https://thea1lab.github.io/trux/docs/cli/) | `run`, `build`, `emit-c`, `fmt`, `test` |
-| [How it works](https://thea1lab.github.io/trux/docs/internals/) | the compilation pipeline, generated C and CUDA, codebase tour |
-| [FAQ](https://thea1lab.github.io/trux/docs/faq/) | limitations and common errors |
+| [Getting started](https://trux.thea1lab.com/docs/getting-started/) | install, first program, editor setup |
+| [Language guide](https://trux.thea1lab.com/docs/guide/) | every feature: what it is, how to use it, and the real errors it produces |
+| [Standard library](https://trux.thea1lab.com/docs/stdlib/) | `io`, `csv`, `image`, `time`, `math`, `json`, `sqlite`, `http`, `gpu`, `jwt`, `errors` |
+| [Examples](https://trux.thea1lab.com/docs/examples/) | every program in `examples/`, with its output |
+| [CLI reference](https://trux.thea1lab.com/docs/cli/) | `run`, `build`, `emit-c`, `fmt`, `test` |
+| [How it works](https://trux.thea1lab.com/docs/internals/) | the compilation pipeline, generated C and CUDA, codebase tour |
+| [FAQ](https://trux.thea1lab.com/docs/faq/) | limitations and common errors |
 
 The site is built with [Hugo](https://gohugo.io) and the [Lotus Docs](https://lotusdocs.dev) theme from the pages in
 [`website/`](website/). The compact language specification is [`docs/SPECS.md`](docs/SPECS.md), and the other files in
@@ -133,9 +133,9 @@ make soak-http SOAK_FLAGS=--gpu  # Serve CPU and CUDA requests together
 See [verification and known limits](docs/OPEN_ISSUES.md) for dependencies and benchmark comparisons.
 Use `./bin/trux run --debug file.tx` to locate an out-of-bounds kernel access.
 
-See the [contributing guide](https://thea1lab.github.io/trux/docs/internals/contributing/) for how a language change flows
+See the [contributing guide](https://trux.thea1lab.com/docs/internals/contributing/) for how a language change flows
 through the compiler, the project conventions, and how to preview the documentation site locally
-(Hugo extended and Go: `cd website && hugo server`, then open <http://localhost:1313/trux/>).
+(Hugo extended and Go: `cd website && hugo server`, then open <http://localhost:1313/>).
 
 ## License
 

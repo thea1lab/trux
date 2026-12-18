@@ -61,8 +61,8 @@ Each run used a fresh copy of the seed database.
 
 | Compiler | Local API checks | Test output |
 | --- | --- | --- |
-| Original compiler `653ea86` | 42 passed, 0 failed | [Original compiler log](https://thea1lab.github.io/trux/benchmarks/server-challenge/653ea86.txt) |
-| [Trux `2e7394d`](https://github.com/thea1lab/trux/commit/2e7394df5aaeb62364f13bccd0748534e8afed36) | 42 passed, 0 failed | [Newer compiler log](https://thea1lab.github.io/trux/benchmarks/server-challenge/2e7394d.txt) |
+| Original compiler `653ea86` | 42 passed, 0 failed | [Original compiler log](https://trux.thea1lab.com/benchmarks/server-challenge/653ea86.txt) |
+| [Trux `2e7394d`](https://github.com/thea1lab/trux/commit/2e7394df5aaeb62364f13bccd0748534e8afed36) | 42 passed, 0 failed | [Newer compiler log](https://trux.thea1lab.com/benchmarks/server-challenge/2e7394d.txt) |
 
 These checks cover API behavior. The 71,000-user score applies only to the organizer's run with the original compiler.
 

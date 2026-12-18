@@ -54,7 +54,7 @@ The sidebar is generated from each page's `weight` front matter.
 
 ```bash
 cd website
-hugo server         # live preview at http://localhost:1313/trux/
+hugo server         # live preview at http://localhost:1313/
 hugo --gc --minify  # production build into website/public/
 ```
 
