@@ -110,14 +110,15 @@ The full walkthrough, including `new(T)` and cloning a struct with an owned `map
 
 {{< include "website/outputs/ownership_clone.txt" "text" >}}
 
-**Common mistakes.** The compiler treats a collection returned by a function as having unknown ownership, so it cannot be
-changed directly:
+**Common mistakes.** A function that always returns a new list gives the caller ownership of that list.
+Here, `choose` can return either a borrowed list or a new one. The compiler cannot prove that `extend` owns
+the result, so it rejects `append` even after we bind the result to `ys`.
 
 {{< include "examples/errors/memory_unknown_ownership.tx" "trux" >}}
 
 {{< include "website/outputs/errors/memory_unknown_ownership.txt" "text" >}}
 
-Clone it first: `let ys list[int] = clone(makeList())`.
+To append to a private copy, use `let ys list[int] = clone(choose(xs, reuse))`.
 
 **When you don't need it.** Only reading a value never needs `clone`. If a function should change the caller's
 collection rather than a copy, use `mut`. Each `clone` copies the whole value, nested collections and struct fields

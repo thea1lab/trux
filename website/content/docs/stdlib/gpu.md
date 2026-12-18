@@ -39,7 +39,7 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | `gpu.launch2d(kernel, width int, height int, args...)` | | Runs `kernel` over a `height` x `width` grid; the first two `int` parameters receive row and column. 16 x 16 blocks (statement only). |
 | `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | | Launches with an explicit CUDA grid and block. Guard extra threads yourself. Buffer indexes are still checked (statement only). |
 | `gpu.sync()` | | Waits for the HTTP worker stream or, outside a worker, for the device. See [`gpu.sync`](/docs/guide/gpu/#gpu-sync). |
-| `gpu.free(device)` | | Releases an allocation and invalidates all aliases. Fails for a mounted tensor, workspace or freed buffer (statement only). |
+| `gpu.free(device)` | | Releases an allocation early and invalidates all aliases. Trux automatically releases local buffers on return or at the end of a loop iteration. Fails for a mounted tensor, workspace or freed buffer (statement only). |
 | `gpu.mount(path string)` | | Loads a TXM1 file once and copies each tensor to the device (statement only). |
 | `gpu.workspaceFloat(name string, n int)` | | Allocates one reused float workspace per worker (statement only). Call it before `http.listen`. |
 | `gpu.workspaceInt(name string, n int)` | | Same for `int` (statement only). |

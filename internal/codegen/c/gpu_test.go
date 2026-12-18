@@ -71,3 +71,23 @@ func main() int {
 		t.Fatalf("expected a read and a write through aliases of buf")
 	}
 }
+
+func TestGPUCleanupOnlyForAllocatingLoops(t *testing.T) {
+	src := mustGenerateC(t, `package main
+import "gpu"
+kernel func fill(i int, out gpu.Buffer[int]) {
+    out[i] = i
+}
+func main() int {
+    for let i int = 0; i < 5; i = i + 1 {
+        let data gpu.Buffer[int] = gpu.alloc(1)
+        for let j int = 0; j < 5; j = j + 1 {
+            gpu.launch1d(fill, 1, data)
+        }
+    }
+    return 0
+}`)
+	if count := strings.Count(src, "rt_gpu_scope trux_gpu_iteration;"); count != 1 {
+		t.Fatalf("got %d iteration scopes, want one for the outer allocation", count)
+	}
+}

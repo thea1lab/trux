@@ -63,10 +63,11 @@ parameter. Either mark the parameter `mut` (if the caller's collection should ch
 
 ### `cannot mutate collection with unknown ownership`
 
-You tried to change a collection that was returned by a function call. Clone it first:
+The compiler cannot prove that you own the collection. For example, [`choose`](/docs/guide/memory/#clone)
+can return a borrowed list or a new one. Clone the result before changing it.
 
 ```trux
-let ys list[int] = clone(makeList())
+let ys list[int] = clone(choose(xs, reuse))
 append(ys, 4)
 ```
 

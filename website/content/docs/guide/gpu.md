@@ -127,7 +127,7 @@ gpu.free(out)
 - Host slices must be `[]int` or `[]float`, matching the buffer's element type. Pass an array as `xs[:]`.
 - `gpu.alloc` must be the value of a `let` with an explicit `gpu.Buffer[...]` type.
 - Host code cannot index a buffer or take its `len`.
-- Free each allocation from `gpu.alloc` or `gpu.from` once. Assigning a buffer to another variable shares the allocation.
+- Use `gpu.free` to release memory early. Assigning a buffer to another variable shares the allocation.
   After `gpu.free`, copies, launches and a second free through either variable fail with `GPU buffer already freed`.
 - Mounted tensors are read-only. The runtime owns them and borrowed workspaces.
 - For multi-step algorithms, keep data on the device and swap buffer variables between launches, as
@@ -175,8 +175,13 @@ A slice longer than the buffer stops the program with
 `trux runtime error: gpu copyToHost host slice is larger than device buffer`. A shorter slice copies only its own
 length.
 
-**Forgetting `gpu.free`.** Trux does not release device allocations when a variable goes out of scope.
-Allocate once outside a loop and free the buffer after the last use.
+**Buffer lifetime.** Trux releases local buffers on return, including early returns. Loop-local buffers are
+released after each iteration, including `break` and `continue`. Returning a new buffer directly or in a tuple
+passes ownership to the caller.
+
+A buffer assigned in a loop can live until the function returns. Storing it in a struct, collection or through
+a pointer can keep it alive until the outermost host call returns. Reuse these buffers across iterations or
+call `gpu.free` after their last use.
 
 **When you don't need it.** Host-only programs never need buffers. Inside a multi-step GPU algorithm, don't copy back
 after every step; copy once at the end.

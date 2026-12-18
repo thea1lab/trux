@@ -28,8 +28,17 @@ gpu.free(device)
 
 `gpu.from` allocates a device buffer and copies the host slice in. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain for a buffer that should start empty, or for a copy that is separate from allocation. Device buffers are not host slices. Host code cannot index a `gpu.Buffer`.
 
-Assigning a buffer shares its allocation. Free it once. The runtime rejects subsequent launches, copies or frees
-through any alias. Mounted tensors are read-only and the runtime owns them and worker workspaces.
+Trux releases local buffers from `gpu.alloc` and `gpu.from` when the function returns, including early returns.
+A loop releases its local buffers at the end of each iteration, including `break` and `continue`.
+Returning a buffer directly or in a tuple transfers a new allocation to the caller. Passing a buffer to a
+function leaves its ownership with the caller.
+
+Assigning a buffer shares the allocation. The runtime conservatively keeps buffers assigned in loops until
+the function returns. A buffer stored in a struct, collection or through a pointer can live until the outermost
+host call returns. In a long-running loop, reuse these buffers or call `gpu.free` after their last use.
+
+`gpu.free` releases memory early and cancels automatic cleanup for that allocation. Subsequent launches,
+copies or frees through any alias fail. Mounted tensors are read-only. The runtime owns them and worker workspaces.
 
 Every kernel access checks the index against the buffer length. Optimized kernels trap on a bad index.
 Use `trux run --debug file.tx` to synchronize each launch and see the source line, index and length.

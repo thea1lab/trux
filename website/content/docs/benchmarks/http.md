@@ -29,9 +29,20 @@ flowchart TD
 ## Short requests and large uploads {#mixed}
 
 Run `make soak-http` on Linux with liburing, cgroup v2, a user systemd session and support for direct sockets.
-The test runs the HTTP example on loopback with two workers, a 256 MiB limit and no swap. Six clients request
-`/health` while two clients send 200 KiB bodies to `/echo`. A timeout, wrong status or wrong body fails the run.
-Each socket mode runs for 60 seconds. Use `make soak-http SOAK_FLAGS="--seconds 600"` for ten minutes per mode.
+The test runs the HTTP example on loopback with two workers, a 256 MiB limit and no swap. By default,
+24 clients request `/health` while eight clients send 200 KiB bodies to `/echo`. Each socket mode runs for
+60 seconds. A timeout, wrong status, wrong body or a client that completes no requests fails the run.
+
+```sh
+make soak-http SOAK_FLAGS="--clients 64 --upload-kib 256 --slow-ms 20 --reconnect-every 5"
+make soak-http SOAK_FLAGS="--clients 32 --seconds 600 --gpu"
+```
+
+The first command pauses each upload for 20 ms halfway through the body. Every client reconnects after
+five requests. The second runs for ten minutes per mode and switches eight health clients to CUDA requests.
+Each CUDA client alternates inputs and checks the result. The JSON report includes the request count,
+the fewest requests completed by any client in each group, p99 latency rounded up to 0.1 ms and peak
+server memory. Use `--clients 8` to reproduce the client mix in the table below.
 
 In one local run on a Ryzen 9 5900X, increasing the requested send buffer from 4 KiB to 64 KiB reduced the
 99th-percentile upload time. The receive buffer stayed at 4 KiB. Each row covers one minute.

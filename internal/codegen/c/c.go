@@ -37,14 +37,15 @@ func intLiteral(value string) string {
 }
 
 type funcEmitter struct {
-	program *ir.Program
-	opts    Options
-	fn      *ir.Func
-	temp    int
-	loops   []string
-	loopID  int
-	marks   int
-	scratch string
+	gpuAllocation bool
+	program       *ir.Program
+	opts          Options
+	fn            *ir.Func
+	temp          int
+	loops         []string
+	loopID        int
+	marks         int
+	scratch       string
 }
 
 func (e *funcEmitter) pushLoop() string {
@@ -775,6 +776,9 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 	fmt.Fprintln(out, "    (void)trux_ctx;")
 	fmt.Fprintln(out, "    (void)trux_result_arena;")
 
+	if len(program.Kernels) > 0 {
+		fmt.Fprintln(out, "    rt_gpu_scope trux_gpu_function;")
+	}
 	needsFrame := functionNeedsFrame(fn)
 	scratch := resultArena
 	if needsFrame {
@@ -971,6 +975,19 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s %s = %s;\n", indent, typ, mangleIdent(stmt.Name), value.value)
 	case *ir.ReturnStmt:
+		// Transfer before goto destroys any nested iteration scopes.
+		keep := func() {
+			switch typ := e.fn.ReturnType.(type) {
+			case *ast.GPUBufferType:
+				fmt.Fprintf(out, "%strux_gpu_function.keep(trux_return_value);\n", indent)
+			case *ast.TupleType:
+				for i, field := range typ.Types {
+					if _, ok := field.(*ast.GPUBufferType); ok {
+						fmt.Fprintf(out, "%strux_gpu_function.keep(trux_return_value.f%d);\n", indent, i)
+					}
+				}
+			}
+		}
 		if len(stmt.Values) == 0 {
 			fmt.Fprintf(out, "%sgoto trux_return;\n", indent)
 			return nil
@@ -1011,6 +1028,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				}
 				fmt.Fprintf(out, "%s%s = %s;\n", indent, field, cloned)
 			}
+			keep()
 			fmt.Fprintf(out, "%sgoto trux_return;\n", indent)
 			return nil
 		}
@@ -1042,8 +1060,15 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		fmt.Fprintf(out, "%strux_return_value = RT_LIT(%s, %s);\n", indent, tupleType, strings.Join(fieldInits, ", "))
+		keep()
 		fmt.Fprintf(out, "%sgoto trux_return;\n", indent)
 	case *ir.AssignStmt:
+		// A loop can assign to a buffer declared outside the iteration.
+		retain := func(name string, typ ast.Type) {
+			if _, ok := typ.(*ast.GPUBufferType); ok && len(e.loops) > 0 {
+				fmt.Fprintf(out, "%strux_gpu_function.retain(%s);\n", indent, mangleIdent(name))
+			}
+		}
 		if len(stmt.Targets) > 1 {
 			val, err := e.emitOrderedExpr(stmt.Value, e.scratch)
 			if err != nil {
@@ -1073,6 +1098,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 					continue
 				}
 				fmt.Fprintf(out, "%s%s = %s.f%d;\n", indent, mangleIdent(target.Name), tmpName, i)
+				retain(target.Name, stmt.Value.Type().(*ast.TupleType).Types[i])
 			}
 			return nil
 		}
@@ -1091,6 +1117,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		}
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s = %s;\n", indent, mangleIdent(stmt.Name), value.value)
+		retain(stmt.Name, stmt.Value.Type())
 	case *ir.IndexAssignStmt:
 		collection, err := e.emitOrderedOperand(stmt.Target.Collection, e.scratch)
 		if err != nil {
@@ -1197,11 +1224,35 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				return err
 			}
 		}
+		// A CUDA program can also have tight CPU loops. Emit an iteration
+		// guard only where an allocation or a returned handle needs one.
+		var iteration *bytes.Buffer
+		if len(e.program.Kernels) > 0 {
+			outer := e.gpuAllocation
+			e.gpuAllocation = false
+			parent := out
+			defer func() {
+				if iteration != nil {
+					if e.gpuAllocation {
+						fmt.Fprintf(parent, "%s        rt_gpu_scope trux_gpu_iteration;\n", indent)
+					}
+					parent.Write(iteration.Bytes())
+				}
+				e.gpuAllocation = outer
+			}()
+		}
+		beginIteration := func() {
+			fmt.Fprintf(out, "%s    for (;;) {\n", indent)
+			if len(e.program.Kernels) > 0 {
+				iteration = new(bytes.Buffer)
+				out = iteration
+			}
+		}
 		// Only the function frame can be rewound. trux_result_arena belongs to the caller.
 		if e.scratch == frameArena && forLoopCanRewind(stmt) {
 			mark := fmt.Sprintf("trux_loop_mark_%d", e.marks)
 			e.marks++
-			fmt.Fprintf(out, "%s    for (;;) {\n", indent)
+			beginIteration()
 			fmt.Fprintf(out, "%s        rt_arena_mark %s = rt_arena_mark_current(%s);\n", indent, mark, e.scratch)
 			if stmt.Condition != nil {
 				condition, err := e.emitCondition(stmt.Condition)
@@ -1236,16 +1287,16 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			break
 		}
 		if stmt.Condition == nil {
-			fmt.Fprintf(out, "%s    for (;;) {\n", indent)
+			beginIteration()
 		} else {
 			condition, err := e.emitCondition(stmt.Condition)
 			if err != nil {
 				return err
 			}
-			if len(condition.prelude) == 0 {
+			if len(condition.prelude) == 0 && len(e.program.Kernels) == 0 {
 				fmt.Fprintf(out, "%s    for (; %s;) {\n", indent, condition.value)
 			} else {
-				fmt.Fprintf(out, "%s    for (;;) {\n", indent)
+				beginIteration()
 				e.writePrelude(out, indent+"        ", condition.prelude)
 				fmt.Fprintf(out, "%s        if (!(%s)) {\n", indent, condition.value)
 				fmt.Fprintf(out, "%s            break;\n", indent)
@@ -1955,10 +2006,21 @@ func (e *funcEmitter) emitCondition(expr ir.Expr) (emittedExpr, error) {
 	return condition, nil
 }
 
+func (e *funcEmitter) emitAggregateOperand(expr ir.Expr, arena string) (emittedExpr, error) {
+	value, err := e.emitOrderedOperand(expr, arena)
+	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
+		value.value = "rt_gpu_store(" + value.value + ")"
+	}
+	return value, err
+}
+
 // Selecting a durable allocator only affects new allocations. An existing
 // local (or a literal containing one) can still point into the callee frame.
 // Copy it before publishing it through a pointer or a mutable parameter.
 func (e *funcEmitter) emitStoredOperand(expr ir.Expr, arena string) (emittedExpr, error) {
+	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
+		return e.emitAggregateOperand(expr, arena)
+	}
 	if arena != durableArena || !needsReturnCopyOut(expr) {
 		return e.emitOrderedOperand(expr, arena)
 	}
@@ -2028,7 +2090,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		provided := make(map[string]string, len(expr.Fields))
 		var prelude []string
 		for _, f := range expr.Fields {
-			val, err := e.emitOrderedOperand(f.Value, targetArena)
+			val, err := e.emitAggregateOperand(f.Value, targetArena)
 			if err != nil {
 				return emittedExpr{}, err
 			}
@@ -2067,7 +2129,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			if err != nil {
 				return emittedExpr{}, err
 			}
-			v, err := e.emitOrderedOperand(entry.Value, targetArena)
+			v, err := e.emitAggregateOperand(entry.Value, targetArena)
 			if err != nil {
 				return emittedExpr{}, err
 			}
@@ -2284,6 +2346,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			return emittedExpr{}, fmt.Errorf("unsupported HTTP request string expression %s", expr.Kind)
 		}
 	case *ir.GPUAllocExpr:
+		e.gpuAllocation = true
 		length, err := e.emitOrderedOperand(expr.Len, e.scratch)
 		if err != nil {
 			return emittedExpr{}, err
@@ -2297,6 +2360,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 	case *ir.GPUNameExpr:
 		return e.emitGPUName(expr)
 	case *ir.GPUFromExpr:
+		e.gpuAllocation = true
 		host, err := e.emitOrderedOperand(expr.Host, e.scratch)
 		if err != nil {
 			return emittedExpr{}, err
@@ -2314,6 +2378,16 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		prelude = append(prelude, fmt.Sprintf("rt_gpu_copy_to_device_%s(%s, %s);", elem, host.value, tmp.name))
 		return emittedExpr{prelude: prelude, value: tmp.name}, nil
 	case *ir.CallExpr:
+		switch typ := expr.Type().(type) {
+		case *ast.GPUBufferType:
+			e.gpuAllocation = true
+		case *ast.TupleType:
+			for _, field := range typ.Types {
+				if _, ok := field.(*ast.GPUBufferType); ok {
+					e.gpuAllocation = true
+				}
+			}
+		}
 		args := make([]emittedExpr, 0, len(expr.Args)+1)
 		callResultArena := e.scratch
 		if isDynamicType(expr.Type()) {
@@ -2691,7 +2765,7 @@ func (e *funcEmitter) emitOrderedValueArray(elements []ir.Expr, targetArena stri
 	values := make([]string, 0, len(elements))
 	var prelude []string
 	for _, elem := range elements {
-		value, err := e.emitOrderedOperand(elem, targetArena)
+		value, err := e.emitAggregateOperand(elem, targetArena)
 		if err != nil {
 			return emittedExpr{}, err
 		}

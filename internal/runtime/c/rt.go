@@ -26,6 +26,7 @@ const Source = `#ifndef TRUX_RUNTIME_H
 #ifdef TRUX_RUNTIME_CUDA
 #include <cuda_runtime.h>
 #include <unordered_map>
+#include <unordered_set>
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -1700,7 +1701,13 @@ template<typename T> struct rt_gpu_buffer {
 };
 typedef rt_gpu_buffer<int64_t> rt_gpu_buffer_int;
 typedef rt_gpu_buffer<double> rt_gpu_buffer_float;
-static thread_local std::unordered_map<uint64_t, void*> rt_gpu_live;
+struct rt_gpu_scope;
+struct rt_gpu_allocation {
+    void* data;
+    rt_gpu_scope* owner;
+};
+static thread_local rt_gpu_scope* rt_gpu_current;
+static thread_local std::unordered_map<uint64_t, rt_gpu_allocation> rt_gpu_live;
 static thread_local uint64_t rt_gpu_id;
 static thread_local int g_rt_gpu_job_busy;
 
@@ -1711,7 +1718,7 @@ template<typename T> static void rt_gpu_validate(rt_gpu_buffer<T> buffer) {
         return;
     }
     auto it = rt_gpu_live.find(buffer.id);
-    if (it == rt_gpu_live.end() || it->second != buffer.data)
+    if (it == rt_gpu_live.end() || it->second.data != buffer.data)
         rt_runtime_fail("GPU buffer already freed");
 }
 
@@ -1760,12 +1767,61 @@ static RT_UNUSED cudaStream_t rt_gpu_launch_stream(void) {
     return 0;
 }
 
+// Handles stay trivially copyable in arena storage. Only the owner releases
+// the allocation, even when a different alias was explicitly freed.
+struct rt_gpu_scope {
+    rt_gpu_scope* parent = rt_gpu_current;
+    rt_gpu_scope* root = parent ? parent->root : this;
+    std::unordered_set<uint64_t> ids;
+
+    rt_gpu_scope() { rt_gpu_current = this; }
+    ~rt_gpu_scope();
+
+    // Move only from a nested scope. A borrowed argument stays with its caller.
+    template<typename T> void retain(rt_gpu_buffer<T> buffer) {
+        auto it = rt_gpu_live.find(buffer.id);
+        if (it == rt_gpu_live.end() || it->second.owner == this) return;
+        for (auto scope = rt_gpu_current; scope != this; scope = scope->parent) {
+            if (it->second.owner == scope) {
+                scope->ids.erase(buffer.id);
+                ids.insert(buffer.id);
+                it->second.owner = this;
+                return;
+            }
+        }
+    }
+
+    template<typename T> void keep(rt_gpu_buffer<T> buffer) {
+        if (parent) parent->retain(buffer);
+    }
+};
+
+static void rt_gpu_release(uint64_t id) {
+    auto it = rt_gpu_live.find(id);
+    if (it->second.data) rt_cuda_check(cudaFree(it->second.data), "free");
+    if (it->second.owner) it->second.owner->ids.erase(id);
+    rt_gpu_live.erase(it);
+}
+
+rt_gpu_scope::~rt_gpu_scope() {
+    while (!ids.empty()) rt_gpu_release(*ids.begin());
+    rt_gpu_current = parent;
+}
+
+// Aggregate storage can outlive its writer through pointers or collections.
+// Keep such buffers until the outermost host call returns.
+template<typename T> static rt_gpu_buffer<T> rt_gpu_store(rt_gpu_buffer<T> buffer) {
+    rt_gpu_current->root->retain(buffer);
+    return buffer;
+}
+
 template<typename T> static rt_gpu_buffer<T> rt_gpu_alloc(int64_t count) {
     size_t len = rt_checked_count(count, "gpu buffer length");
     T* data = NULL;
     if (len) rt_cuda_check(cudaMalloc((void**)&data, rt_checked_bytes(len, sizeof(T))), "alloc");
     if (++rt_gpu_id == 0) rt_runtime_fail("GPU allocation ID overflow");
-    rt_gpu_live.emplace(rt_gpu_id, data);
+    rt_gpu_live.emplace(rt_gpu_id, rt_gpu_allocation{data, rt_gpu_current});
+    if (rt_gpu_current) rt_gpu_current->ids.insert(rt_gpu_id);
     return {data, len, rt_gpu_id};
 }
 
@@ -2009,8 +2065,7 @@ static RT_UNUSED void rt_gpu_copy_to_host_float(rt_gpu_buffer_float device, rt_s
 template<typename T> static void rt_gpu_free(rt_gpu_buffer<T> buffer) {
     rt_gpu_validate(buffer);
     if (!buffer.id) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
-    if (buffer.data) rt_cuda_check(cudaFree(buffer.data), "free");
-    rt_gpu_live.erase(buffer.id);
+    rt_gpu_release(buffer.id);
 }
 
 static RT_UNUSED void rt_gpu_free_int(rt_gpu_buffer_int buffer) { rt_gpu_free(buffer); }

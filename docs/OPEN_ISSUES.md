@@ -27,19 +27,24 @@ listed in the README. The CUDA tests need a working NVIDIA GPU and `nvcc`.
 | `make -s bench-runtime > before.json` | Median time and peak resident memory for map and CSV workloads using GNU time |
 | `make -s bench-runtime BENCH_FLAGS="--baseline before.json"` | Fail on a regression over 25% on the same machine. Include `--gpu` in both runs for matrix and worker timings |
 | `make soak-http` | Two 60-second loopback tests with large uploads and health checks under a 256 MiB limit. Requires a systemd user session, cgroup v2 and direct socket support |
-| `make soak-http SOAK_FLAGS=--gpu` | Two upload clients, four health checks in parallel and two CUDA clients. Each CUDA client alternates inputs and checks the result of an in-place update |
+| `make soak-http SOAK_FLAGS=--gpu` | Eight upload clients, 16 health clients and eight CUDA clients. Each CUDA client alternates inputs and checks the result of an in-place update |
+
+The HTTP harness defaults to 32 clients. To exercise 64 clients with slower uploads and frequent reconnects,
+run `make soak-http SOAK_FLAGS="--clients 64 --slow-ms 20 --reconnect-every 5 --gpu"`.
+Omit `--gpu` to run without CUDA. Change the upload size with `--upload-kib`.
 
 ## Remaining limits
 
 - A bounds check cannot tell whether two threads race on a valid index. Write independent elements or swap
   input and output buffers between launches. Use `gpu.sync()` or copy back before relying on an optimized launch.
-- Device memory still needs explicit release. Free each allocation once, including on early returns.
+- Local GPU buffers now have automatic cleanup. Buffers stored in structs, collections or through pointers
+  can live until the outermost host call returns. Reuse them or release them early in long-running loops.
 - Ownership checks are conservative for returned collections and indirect stores. A safe program can still
   require a copy when the checker cannot prove who owns the data.
 - Bounds checks have a cost. In three alternating runs per build on a GTX 1660, median GPU time changed from
   153 to 150 ms for the matrix, 181 to 184 ms for the stencil and 360 to 388 ms for the CNN. All results matched.
   These small samples include startup and transfers. Repeat on the target GPU before drawing conclusions.
-- The HTTP measurements cover eight local clients. Test with the expected connection count, network delays
+- HTTP stress tests use loopback. Test with the expected connection count, network delays
   and request sizes before choosing production limits. The sanitizer runs cover a sample of generated C programs.
 
 ## Resolved issues

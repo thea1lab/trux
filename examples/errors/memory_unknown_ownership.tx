@@ -1,12 +1,19 @@
 package main
 
-func makeList() list[int] {
-  return list[int]{1, 2, 3}
+func choose(xs list[int], reuse bool) list[int] {
+  if reuse {
+    return xs
+  }
+  return list[int]{}
+}
+
+func extend(xs list[int], reuse bool) int {
+  let ys list[int] = choose(xs, reuse)
+  append(ys, 4)
+  return len(ys)
 }
 
 func main() int {
-  let ys list[int] = makeList()
-  append(ys, 4)
-  print(len(ys))
+  print(extend(list[int]{1, 2, 3}, true))
   return 0
 }

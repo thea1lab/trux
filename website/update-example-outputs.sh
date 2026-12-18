@@ -68,14 +68,14 @@ emit_dir="$work/emit"
 cp "$emit_dir/hello/hello.c" "$tmp_dir/generated/hello.c"
 "$bin" emit-c --out-dir "$emit_dir/matmul" examples/gpu_matrix_multiply.tx >/dev/null
 cu="$emit_dir/matmul/gpu_matrix_multiply.cu"
-# The kernel definition: from its "#line" marker to the closing brace.
-awk '/^__global__ .*\{$/ {print prev; on=1} on {print} on && /^}$/ {exit} {prev=$0}' "$cu" \
+# Keep the template declaration and both branches of the launch guard.
+awk '!on && /^#line/ {header=$0; next} !on && /^template/ {header=header "\n" $0}
+     /^__global__ .*\{$/ {print header; on=1} on {print} on && /^}$/ {exit}' "$cu" \
   >"$tmp_dir/generated/matmul_kernel.cu"
-# The host-side launch and its error check.
-grep -m1 -A1 '<<<' "$cu" | sed 's/^ *//' >"$tmp_dir/generated/matmul_launch.cu"
-# The launch, gpu.sync, and copy back, as the GPU guide explains them.
-awk '/<<</ {on=1} on {print} on && /rt_gpu_copy_to_host/ {exit}' "$cu" | sed 's/^ *//' \
+awk '!on && /<<</ {if (prev ~ /if .*\{$/) print prev; on=1}
+     on {print} on && /rt_gpu_copy_to_host/ {exit} {prev=$0}' "$cu" | sed 's/^    //' \
   >"$tmp_dir/generated/matmul_sync.cu"
+sed '/rt_gpu_check_launch/q' "$tmp_dir/generated/matmul_sync.cu" >"$tmp_dir/generated/matmul_launch.cu"
 # The runtime helpers behind gpu.sync and gpu.to (int version).
 rt_header="$emit_dir/matmul/trux_runtime.h"
 for helper in rt_gpu_copy_to_host_int rt_gpu_sync; do

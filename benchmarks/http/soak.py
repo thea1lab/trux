@@ -1,5 +1,6 @@
 """Exercise the real HTTP example under a cgroup v2 limit, on loopback only."""
 import argparse
+from collections import Counter
 import concurrent.futures
 import http.client
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 
@@ -15,21 +17,39 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "127.0.0.1"
 
 
-def load(port, duration, gpu):
-    large = b"x" * (200 * 1024)
-    deadline = time.monotonic() + duration
+def load(port, args):
+    uploads = args.clients // 4
+    gpu_clients = uploads if args.gpu else 0
+    roles = (["uploads"] * uploads + ["gpu"] * gpu_clients +
+             ["health"] * (args.clients - uploads - gpu_clients))
+    deadline = 0.0
+    start_load = threading.Event()
+    stop = threading.Event()
 
-    def worker(i):
-        times = []
-        conn = http.client.HTTPConnection(HOST, port, timeout=3)
+    def worker(i, role):
+        # Keep a histogram instead of retaining every latency in a long run.
+        times = Counter()
+        count = 0
+        conn = http.client.HTTPConnection(HOST, port, timeout=5)
+        payload = bytes([i % 256]) * (args.upload_kib * 1024) if role == "uploads" else None
+        start_load.wait()
         try:
-            while time.monotonic() < deadline:
+            while not stop.is_set() and time.monotonic() < deadline:
                 start = time.monotonic_ns()
-                if i < 2:
-                    conn.request("POST", "/echo", large)
-                    expected = large
-                elif gpu and i < 4:
-                    value = 21 if (i + len(times)) % 2 else 7
+                if role == "uploads":
+                    if args.slow_ms:
+                        conn.putrequest("POST", "/echo")
+                        conn.putheader("Content-Length", str(len(payload)))
+                        conn.endheaders()
+                        middle = len(payload) // 2
+                        conn.send(payload[:middle])
+                        time.sleep(args.slow_ms / 1000)
+                        conn.send(payload[middle:])
+                    else:
+                        conn.request("POST", "/echo", payload)
+                    expected = payload
+                elif role == "gpu":
+                    value = 21 if (i + count) % 2 else 7
                     conn.request("POST", "/double", str(value))
                     expected = str(value * 2).encode()
                 else:
@@ -39,26 +59,48 @@ def load(port, duration, gpu):
                 body = response.read()
                 if response.status != 200 or body != expected:
                     raise RuntimeError(f"worker {i}: HTTP {response.status}, body {body[:80]!r}")
-                times.append((time.monotonic_ns() - start) / 1e6)
+                elapsed_ns = time.monotonic_ns() - start
+                times[(elapsed_ns + 99_999) // 100_000] += 1
+                count += 1
+                if args.reconnect_every and count % args.reconnect_every == 0:
+                    conn.close()
+            if not count and not stop.is_set():
+                raise RuntimeError(f"{role} worker {i} completed no requests")
+        except Exception:
+            stop.set()
+            raise
         finally:
             conn.close()
         return times
 
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        results = list(pool.map(worker, range(8)))
+    with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
+        try:
+            jobs = [pool.submit(worker, i, role) for i, role in enumerate(roles)]
+            deadline = time.monotonic() + args.seconds
+        finally:
+            start_load.set()
+        results = [job.result() for job in jobs]
     stats = {}
-    groups = {"uploads": results[:2], "health": results[4:] if gpu else results[2:]}
-    if gpu:
-        groups["gpu"] = results[2:4]
-    for name, group in groups.items():
-        times = sorted(ms for seq in group for ms in seq)
-        if not times:
-            raise RuntimeError(f"no {name} completed")
-        stats[name] = dict(count=len(times), p99_ms=round(times[math.ceil(.99*len(times))-1], 3))
+    for name in dict.fromkeys(roles):
+        histogram = Counter()
+        counts = []
+        for role, times in zip(roles, results):
+            if role == name:
+                histogram.update(times)
+                counts.append(sum(times.values()))
+        total = sum(counts)
+        remaining = math.ceil(.99 * total)
+        for bucket in sorted(histogram):
+            remaining -= histogram[bucket]
+            if remaining <= 0:
+                break
+        stats[name] = dict(clients=len(counts), count=total, min_per_client=min(counts),
+                           p99_ms=bucket / 10)
     return stats
 
 
-def run(directory, seconds, fallback, gpu):
+def run(directory, args, fallback):
+    seconds, gpu = args.seconds, args.gpu
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
@@ -91,10 +133,13 @@ def run(directory, seconds, fallback, gpu):
                     break
             except OSError:
                 time.sleep(.05)
-        stats = load(port, seconds, gpu)
+        else:
+            raise RuntimeError("HTTP server did not start")
+        stats = load(port, args)
+        stats.update(seconds=args.seconds, clients=args.clients, upload_kib=args.upload_kib,
+                     slow_ms=args.slow_ms, reconnect_every=args.reconnect_every)
         stats["memory_peak_bytes"] = int((folder / "memory.peak").read_text())
         stats["mode"] = mode
-        stats["seconds"] = seconds
         print(json.dumps(stats), flush=True)
     finally:
         subprocess.run(["systemctl", "--user", "stop", unit], check=False)
@@ -104,9 +149,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--gpu", action="store_true", help="run concurrent CUDA and CPU requests")
+    parser.add_argument("--clients", type=int, default=32, help="concurrent clients (default 32)")
+    parser.add_argument("--upload-kib", type=int, default=200, help="body size per echo request")
+    parser.add_argument("--slow-ms", type=int, default=0, help="pause halfway through each upload")
+    parser.add_argument("--reconnect-every", type=int, default=0,
+                        help="reconnect after N requests per client (0 keeps connections open)")
     args = parser.parse_args()
+    if args.clients < 4 or not 1 <= args.upload_kib <= 10240:
+        parser.error("use at least 4 clients and an upload size of 1-10240 KiB")
+    if args.reconnect_every < 0 or not 0 <= args.slow_ms <= 5000:
+        parser.error("reconnect interval must be nonnegative and upload pause must be 0-5000 ms")
     if args.seconds < 1:
         parser.error("seconds must be positive")
     with tempfile.TemporaryDirectory() as temp:
         for fallback in (False, True):
-            run(Path(temp), args.seconds, fallback, args.gpu)
+            run(Path(temp), args, fallback)

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -185,5 +187,115 @@ func main() int {
 				}
 			})
 		}
+	}
+}
+
+func TestGPUAutomaticRelease(t *testing.T) {
+	requireNVCCAndCUDA(t)
+	path := writeTempSource(t, `package main
+import "gpu"
+
+kernel func fill(i int, data gpu.Buffer[int]) {
+  data[i] = 42
+}
+
+type Device struct {
+  data gpu.Buffer[int]
+}
+
+func pair() (gpu.Buffer[int], int) {
+  for let i int = 0; i < 1; i = i + 1 {
+    return create(false), 42
+  }
+  return create(true), 42
+}
+
+func wrapped() Device {
+  return Device{data: create(true)}
+}
+
+func create(early bool) gpu.Buffer[int] {
+  let host []float = make([]float, 8)
+  let scratch gpu.Buffer[float] = gpu.from(host)
+  let data gpu.Buffer[int] = gpu.alloc(1)
+  gpu.launch1d(fill, 1, data)
+  if early {
+    return data
+  }
+  let alias gpu.Buffer[float] = scratch
+  gpu.free(alias)
+  return data
+}
+
+func main() int {
+  let host []int = make([]int, 1)
+  for let i int = 0; i < 4; i = i + 1 {
+    let data gpu.Buffer[int] = create(i == 0)
+    gpu.to(data, host)
+    assert(host[0] == 42, "returned buffer")
+    if i == 0 {
+      continue
+    }
+    if i == 2 {
+      break
+    }
+    gpu.free(data)
+  }
+  let outer gpu.Buffer[int] = gpu.alloc(0)
+  for let j int = 0; j < 1; j = j + 1 {
+    let result gpu.Buffer[int], expected int = pair()
+    outer = result
+    assert(expected == 42, "tuple")
+  }
+  gpu.to(outer, host)
+  gpu.free(outer)
+  let box Device = wrapped()
+  gpu.to(box.data, host)
+  return 0
+}`)
+	result, err := compileFile(path, compileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	_, err = writeGeneratedFiles(dir, "check", result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Count real CUDA calls. Only scratch and data may overlap in each iteration.
+	probe := `#include <cuda_runtime.h>
+#include <stdlib.h>
+static int live, peak;
+static cudaError_t allocate(void** ptr, size_t size) {
+    cudaError_t err = cudaMalloc(ptr, size);
+    if (err == cudaSuccess && ++live > peak) peak = live;
+    return err;
+}
+static cudaError_t release(void* ptr) {
+    cudaError_t err = cudaFree(ptr);
+    if (err == cudaSuccess && ptr) --live;
+    return err;
+}
+#define cudaMalloc allocate
+#define cudaFree release
+#define main program_main
+#include "check.cu"
+#undef main
+int main() {
+    int status = program_main();
+    fprintf(stderr, "live=%d peak=%d\n", live, peak);
+    return status || live != 0 || peak != 2;
+}
+`
+	src := filepath.Join(dir, "probe.cu")
+	if err := os.WriteFile(src, []byte(probe), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "check")
+	if err := compileGenerated(src, exe, generatedCompileOptions{UsesCUDA: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(exe).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

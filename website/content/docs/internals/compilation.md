@@ -194,7 +194,9 @@ error check:
 {{< include "website/outputs/generated/matmul_launch.cu" "cpp" >}}
 
 `gpu.from` becomes an allocation plus a host-to-device copy, `gpu.to` a device-to-host copy, and `gpu.free` a
-`cudaFree` wrapper. CUDA API errors are turned into `trux runtime error: CUDA ... failed` messages.
+`cudaFree` wrapper. The host runtime tracks each allocation by ID. A function or loop iteration releases
+its remaining local buffers on exit. Returning a buffer transfers ownership to the caller, and freeing an
+alias removes the allocation from automatic cleanup. CUDA API errors are turned into `trux runtime error: CUDA ... failed` messages.
 
 ## Formatting and the language server
 

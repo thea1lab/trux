@@ -85,9 +85,9 @@ The compiler does not work out whether a loop always returns. Add a final `retur
 The returned value always stays valid after the function returns. Whether it is a view or a copy is decided by the
 ownership rules in [Memory and ownership](/docs/guide/memory/#returned-values).
 
-**Common mistakes.** Changing a returned collection directly without binding or cloning is rejected when its ownership is
-unknown; see [unknown ownership](/docs/guide/memory/#clone). Returning the address of a stack local (`&local`) is also
-rejected; use `new(T)` or `&StructLiteral{...}` instead.
+**Common mistakes.** Binding a returned collection to a local variable does not establish ownership.
+If ownership is [unknown](/docs/guide/memory/#clone), clone the result before changing it.
+To return a pointer, use `new(T)` or `&StructLiteral{...}`. The compiler rejects the address of a stack local (`&local`).
 
 ## `mut` and pointer parameters {#mut-parameters}
 

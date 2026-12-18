@@ -1,7 +1,7 @@
-examples/errors/memory_unknown_ownership.tx:9:10: cannot mutate collection with unknown ownership
- 7 | func main() int {
- 8 |   let ys list[int] = makeList()
- 9 |   append(ys, 4)
+examples/errors/memory_unknown_ownership.tx:12:10: cannot mutate collection with unknown ownership
+10 | func extend(xs list[int], reuse bool) int {
+11 |   let ys list[int] = choose(xs, reuse)
+12 |   append(ys, 4)
    |          ^
-10 |   print(len(ys))
-11 |   return 0
+13 |   return len(ys)
+14 | }
