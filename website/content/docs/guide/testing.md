@@ -19,8 +19,9 @@ finds, compiles, and runs them.
 - A test function takes **no parameters**, has **no return type**, and has **no `return` statement**.
 - A test passes if it finishes. It fails on a false `assert`, any runtime error, or a compile error.
 - The file must not define `main`. Other functions in it are ordinary helpers and follow the normal rules.
-- A test file in the same directory and package as the code it tests (here `package scores` next to `scores.tx`) can call
-  that package's private functions unqualified.
+- Import the file under test with `import "scores.tx"`. A test in the same directory and package
+  can then call private functions without the package name. Without the import, you can get an
+  `undefined function` error even when both files are in the same directory.
 
 **Common mistakes.** Writing a test like a normal function, with a return type:
 

@@ -1,113 +1,102 @@
 ---
 title: "Your first program"
-description: "Write, run, build, and test a small Trux program step by step."
+description: "Write a greeting, run it, build an executable and test a function."
 icon: "play_arrow"
 weight: 200
 ---
 
-## Write it
+Start in the repository root after [building Trux](/docs/getting-started/install/). You'll write a program that
+prints three greetings, change its behavior, then move the greeting into a function you can test.
 
-Create a file called `greet.tx`:
+## Write and run one file
 
-```trux
-package main
+Create `greet.tx` in the repository root.
 
-func greet(name string) string {
-  return "hello, " + name
-}
+{{< include "examples/greet.tx" "trux" >}}
 
-func main() int {
-  let who string = "trux"
-  let times int = 3
+Run it from your terminal.
 
-  for let i int = 0; i < times; i = i + 1 {
-    print(i, ": ", greet(who))
-  }
-
-  return 0
-}
+```bash
+./bin/trux run greet.tx
 ```
 
-A few things to notice:
+You should see three lines.
 
-- Every file starts with a `package` clause. A runnable program's entry file uses `package main`.
-- The program starts at `func main() int`. Its return value becomes the process exit code.
-- Variables are introduced with `let name type = value`. The type is always written out.
-- `print` takes one or more `int`, `float`, `string`, or `bool` values, prints them side by side, and ends the line.
+{{< include "website/outputs/greeting.txt" "text" >}}
 
-## Run it
+Execution starts at `func main() int`. The two `let` statements declare a name and a count.
+The loop starts at `0` and stops before `i` reaches `times`. Each `print` writes one line.
+The final `return 0` tells the operating system the program succeeded.
 
-```shell-session
-$ trux run greet.tx
-0: hello, trux
-1: hello, trux
-2: hello, trux
-```
-
-`trux run` compiles the program to C in a temporary directory, builds it with your C compiler, runs it, and removes the
-temporary files. Standard input is passed through to the program, so interactive programs work too.
-
-{{% alert context="info" %}}
-
-**Exit codes**
-
-If `main` returns something other than `0`, `trux run` reports it, for example
-`execute /tmp/trux-run-.../main: exit status 3`, and exits with status `1` itself.
-
-{{% /alert %}}
+**Try a change.** Set `who` to `"Ada"` and `times` to `1`. Run the same command again.
+You should see just `0: hello, Ada`. Restore the original values for the next step.
 
 ## Build an executable
 
-```shell-session
-$ trux build -o greet greet.tx
-$ ./greet
-0: hello, trux
-1: hello, trux
-2: hello, trux
+`run` generates C in a temporary directory, compiles it, runs the program and removes the temporary files.
+Use `build` to keep the executable. The required `-o` flag names the output file.
+
+```bash
+./bin/trux fmt greet.tx
+./bin/trux build -o bin/greet greet.tx
+./bin/greet
 ```
 
-`-o` is required.
+The formatter edits `greet.tx` in place. The executable prints the same three lines as `run`.
+To see the generated C, run `./bin/trux emit-c greet.tx` and open `out/greet/greet.c`.
+[How compilation works](/docs/internals/compilation/) explains the generated functions and runtime checks.
 
-## Look at the generated C
+## Move the greeting into a package
 
-```shell-session
-$ trux emit-c greet.tx
-out/greet/greet.c
-out/greet/trux_runtime.h
+The finished version is in `examples/greeting/`. Run it as supplied, or copy these three files into
+a directory of your own and adjust the paths in the commands.
+
+**greeting.tx** defines a function. The word `pub` lets another package call it.
+
+{{< include "examples/greeting/greeting.tx" "trux" >}}
+
+**main.tx** imports the file and calls `greeting.greet(who)` inside the loop.
+
+{{< include "examples/greeting/main.tx" "trux" >}}
+
+```bash
+./bin/trux run examples/greeting/main.tx
 ```
 
-`emit-c` writes the generated program plus the runtime header it includes. Open `out/greet/greet.c` to see what your
-program became: each Trux function turns into a C function, `int` arithmetic goes through overflow-checked helpers such
-as `rt_add_i64`, and `#line` directives point back to your `.tx` file. [Compiling to C and CUDA](/docs/internals/compilation/)
-walks through it.
+The output stays the same. Now we can test how the function handles a name without running the loop.
 
-## When something is wrong
+## Test the greeting
 
-Compile errors show the file, line, and column, with the offending line marked. Nothing is built:
+**greeting.test.tx** imports the same source file. Because it belongs to `package greeting`,
+it can call `greet` directly. If the text differs, `assert` fails the test.
+
+{{< include "examples/greeting/greeting.test.tx" "trux" >}}
+
+```bash
+./bin/trux test examples/greeting/greeting.test.tx
+```
+
+Look for `1 passed, 0 failed`. If you see `undefined function "greet"`, check the import and the
+package name. See [testing](/docs/guide/testing/) for test discovery and failure reports.
+
+## Read a compiler error
+
+Try a file that assigns an integer to a float. This command is supposed to fail.
 
 {{< include "examples/errors/types_int_to_float.tx" "trux" >}}
 
-```shell-session
-$ trux run examples/errors/types_int_to_float.tx
+```bash
+./bin/trux run examples/errors/types_int_to_float.tx
 ```
 
 {{< include "website/outputs/errors/types_int_to_float.txt" "text" >}}
 
-(`trux` prints the file's full path; it is shortened here.) Problems that can only be found while the program runs, such
-as an index out of range, integer overflow, or a failed `assert`, stop it with a `trux runtime error` on stderr:
-
-{{< include "website/outputs/errors/collections_index_out_of_bounds.txt" "text" >}}
-
-[Errors and failures](/docs/guide/errors/) explains both kinds, and each guide page shows the errors for its features.
-
-## Format your code
-
-```bash
-trux fmt greet.tx     # format one file in place
-trux fmt -r           # format every .tx file under the current directory
-```
+The first line gives the file, line and column. The caret points to the value that needs a different type.
+Use a float literal such as `1.0` when assigning to a float.
+[Errors and failures](/docs/guide/errors/) covers runtime checks such as an out-of-bounds index.
 
 ## Where next
 
-- The [language guide](/docs/guide/) explains each feature: what it is, how to use it, and how it fails.
-- The [examples gallery](/docs/examples/) has complete programs you can run from the repository.
+- [Read input and process files](/docs/examples/projects-io/) to replace the hard-coded name with user input.
+- [Learn the syntax](/docs/guide/) or [explore complete projects](/docs/examples/).
+- [Give a coding agent the Trux guide](/docs/agents/) to help it write and verify a change.

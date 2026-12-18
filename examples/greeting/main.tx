@@ -1,0 +1,12 @@
+package main
+
+import "greeting.tx"
+
+func main() int {
+  let who string = "trux"
+  let times int = 3
+  for let i int = 0; i < times; i = i + 1 {
+    print(i, ": ", greeting.greet(who))
+  }
+  return 0
+}

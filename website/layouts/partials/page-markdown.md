@@ -40,7 +40,8 @@
 {{- $md = replaceRE `\{\{<\s*/\*\s*(.*?)\s*\*/\s*>\}\}` "{{< $1 >}}" $md -}}
 {{- /* Explicit heading IDs ("## Title {#id}") are site markup, not content. */ -}}
 {{- $md = replaceRE `(?m)^(#{1,6} .*?)\s*\{#[\w-]+\}[ \t]*$` "$1" $md -}}
-{{- /* Site-relative links need the full URL outside the site. */ -}}
+{{- /* Route whole-page references to Markdown. Section anchors belong to the HTML pages. */ -}}
+{{- $md = replaceRE `\]\((/docs/[^#)[:space:]]*/|/docs/)\)` "](${1}index.md)" $md -}}
 {{- $md = replaceRE `\]\(/docs/` (printf "](%sdocs/" site.BaseURL) $md -}}
 {{- $md = replaceRE `\n{3,}` "\n\n" $md | strings.TrimSpace -}}
 

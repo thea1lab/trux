@@ -1,6 +1,8 @@
 {{- /* Copy of the Lotus Docs v0.3.0 partial, changed only so the Atom feed link keeps the /trux/ base path, to link each page's Markdown version, and to replace the theme's own author and version meta tags with a Trux theme color. */ -}}
 <head>
     <meta charset="utf-8" />
+    <link rel="help" type="text/markdown" title="Trux for coding agents" href="{{ ( (site.GetPage "/docs/agents").OutputFormats.Get "markdown").Permalink }}" />
+    <link rel="index" type="text/plain" title="Trux documentation index" href="{{ (site.Home.OutputFormats.Get "llms").Permalink }}" />
     <title>
         {{- $url := replace .Permalink ( printf "%s" .Site.BaseURL) "" }}
         {{- if eq $url "/" }}

@@ -30,4 +30,7 @@ curl http://127.0.0.1:8080/health
 curl -X POST --data 'hello' http://127.0.0.1:8080/echo
 ```
 
+For an example with persistent data, see [the $12 Server Challenge submission](/docs/benchmarks/server-challenge/).
+It uses the same routing API to serve a feed, create posts and record likes in SQLite.
+
 The `http` package does not support HTTPS; put a reverse proxy in front for TLS. See the [`http` package](/docs/stdlib/http/#https).

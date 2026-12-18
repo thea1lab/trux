@@ -1,0 +1,7 @@
+package greeting
+
+import "greeting.tx"
+
+func testGreeting() {
+  assert(greet("Ada") == "hello, Ada", "include the name")
+}

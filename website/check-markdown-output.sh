@@ -2,7 +2,8 @@
 # Checks the Markdown versions of the docs pages after a Hugo build:
 #   1. no shortcode syntax ({{< or {{%) is left in any generated .md or
 #      llms*.txt file (outside inline code), and
-#   2. every link in llms.txt points at a file that exists in the build.
+#   2. the guide and manuals exist, every docs page is indexed, and local
+#      Markdown links point to files that exist in the build.
 #
 # Usage: website/check-markdown-output.sh [public-dir]   (default: website/public)
 set -euo pipefail
@@ -27,19 +28,36 @@ for f in "${files[@]}"; do
   fi
 done
 
+for required in llms.txt llms-full.txt docs/agents/index.md; do
+  if [[ ! -s "$public/$required" ]]; then
+    echo "missing or empty agent documentation: $required" >&2
+    exit 1
+  fi
+done
+
+for page in "${files[@]}"; do
+  path="${page#"$public"/}"
+  if [[ "$path" == docs/*index.md ]] && ! grep -Fq "]($base_url$path)" "$public/llms.txt"; then
+    echo "missing from llms.txt: $path" >&2
+    status=1
+  fi
+done
+
 links=0
 while read -r link; do
   url="${link#"]("}"
   url="${url%")"}"
   path="${url#"$base_url"}"
+  path="${path%%#*}"
+  if [[ "$path" == */ ]]; then path+="index.html"; fi
   links=$((links + 1))
   if [[ ! -f "$public/$path" ]]; then
-    echo "llms.txt links to a missing file: $url" >&2
+    echo "agent documentation links to a missing file: $url" >&2
     status=1
   fi
-done < <(grep -o -E "\]\(${base_url}[^)]+\)" "$public/llms.txt")
+done < <(grep -hoE "\]\(${base_url}[^)]+\)" "$public/llms.txt" "$public/llms-full.txt" | sort -u)
 
 if [[ $status -eq 0 ]]; then
-  echo "checked ${#files[@]} Markdown files and $links llms.txt links"
+  echo "checked ${#files[@]} Markdown files and $links internal documentation links"
 fi
 exit $status

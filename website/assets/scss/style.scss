@@ -81,3 +81,69 @@ $bg-gradient-primary:       linear-gradient(to left, darken($purple, 10%) 0%, da
         line-height: 1.45;
     }
 }
+
+#hero {
+    .para-desc, .trux-how {
+        max-width: 48ch;
+        color: #40506b !important;
+    }
+    .trux-how { font-size: 1rem; }
+    .btn { padding: .75rem 1.1rem; }
+}
+.trux-agent-link, .trux-start a, .trux-result a, .trux-paths p a {
+    color: $primary;
+    text-decoration: underline !important;
+    text-underline-offset: .2em;
+    &:hover { color: $trux-blue-dark; }
+}
+.trux-start, .trux-result, .trux-paths {
+    padding-block: clamp(2rem, 5vw, 4rem);
+    h2 { font-size: clamp(1.6rem, 3vw, 2.1rem); font-weight: 700; margin-bottom: 1.25rem; }
+}
+.trux-start {
+    margin-top: 3.5rem;
+    background: #f2f6fd;
+    scroll-margin-top: 5rem;
+    p { max-width: 44ch; }
+    p code { color: $primary; }
+}
+.trux-shell {
+    background: #191d32;
+    color: #b9d5ff;
+    border-radius: 10px;
+    padding: .6rem 1.1rem 1rem;
+    font-size: .92rem;
+    button {
+        background: transparent;
+        color: inherit;
+        border: 1px solid #7786a9;
+        border-radius: 5px;
+        padding: .35rem .65rem;
+        &:hover { background: #344363; color: white; }
+    }
+    pre { margin: .8rem 0 0; color: #f4f6ff; font-size: .94rem; line-height: 1.75; }
+}
+.trux-result {
+    border-bottom: 1px solid #dce3ee;
+    h2 { margin-bottom: .65rem; }
+    p { color: #40506b; font-size: 1.125rem; line-height: 1.6; }
+    strong { color: $trux-blue-dark; }
+}
+.trux-path {
+    display: block;
+    padding: 1.25rem 0;
+    border-top: 1px solid #dce3ee;
+    color: $primary;
+    font-size: 1.2rem;
+    font-weight: 600;
+    small { display: block; color: #40506b; font-size: 1rem; font-weight: normal; margin-top: .25rem; }
+    &:hover > span { text-decoration: underline; text-underline-offset: .2em; }
+}
+#hero, .trux-start, .trux-result, .trux-paths {
+    :focus-visible { outline: 3px solid #5183d7; outline-offset: 4px; }
+}
+@media (max-width: 575px) {
+    .trux-shell pre, .trux-example > pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; }
+    .trux-example pre, .trux-example figcaption { padding-inline: .85rem; }
+    #hero .btn { display: block; width: 100%; }
+}

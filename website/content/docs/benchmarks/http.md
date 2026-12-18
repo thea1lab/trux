@@ -8,6 +8,9 @@ weight: 10
 These measurements cover the Linux HTTP server under the CPU and memory limits listed below.
 The results depend on request size, connection count, and the work each handler performs.
 
+For a separate, independently measured application, see [the $12 Server Challenge](/docs/benchmarks/server-challenge/).
+That test simulates people browsing a feed with pauses between requests. The throughput tests below use `wrk`.
+
 ## How the server works
 
 Each worker has its own listening socket, `io_uring` queue, and receive buffers.

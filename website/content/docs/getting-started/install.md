@@ -10,6 +10,15 @@ produce executables.
 
 ## Requirements
 
+For your first program, check that Git, Go and your C compiler are available. The remaining tools
+depend on the packages you use.
+
+```bash
+git --version
+go version
+cc --version
+```
+
 | Tool | Needed for | Notes |
 | --- | --- | --- |
 | [Go](https://go.dev/dl/) | Building the compiler | `go.mod` declares `go 1.26.3`. Recent Go releases download a matching toolchain automatically when needed. |
@@ -24,24 +33,33 @@ produce executables.
 ```bash
 git clone https://github.com/thea1lab/trux.git
 cd trux
-make build
+go build -o bin/trux ./cmd/trux
 ```
 
-`make build` runs `go build -o bin/trux ./cmd/trux` and leaves the compiler at `bin/trux`. If you don't have `make`, run
-that `go build` command directly.
+If you already cloned the repository, run just the last command from its root. It creates `bin/trux`.
+You can also use `make build`.
 
-Check that it works:
-
-```shell-session
-$ ./bin/trux --version
-trux version 0.1.0
-$ ./bin/trux run examples/hello.tx
-3
+```bash
+./bin/trux --version
+./bin/trux run examples/hello.tx
 ```
+
+The first command prints the compiler version. If the second prints `3`, you're ready to
+[write and test your first program](/docs/getting-started/first-program/).
+
+If the compiler cannot find `cc`, install a C11 compiler or choose one already on your machine with
+`CC=clang ./bin/trux run examples/hello.tx`. If `./bin/trux` is missing, check that your current
+directory contains `go.mod` and that `go build` succeeded.
 
 {{% alert context="info" %}}
 
 **Putting `trux` on your PATH**
+
+To use the shorter `trux` command in this terminal, run the following from the repository root.
+
+```bash
+export PATH="$PWD/bin:$PATH"
+```
 
 The examples on this site write `trux` for short. Either call `./bin/trux` from the repository root, or copy
 `bin/trux` to a directory on your `PATH`. You can also run the compiler straight from source with

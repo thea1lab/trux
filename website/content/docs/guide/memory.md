@@ -18,8 +18,8 @@ The price is a few ownership rules, below, that the compiler enforces.
 temporaries don't escape an iteration reuses the same memory on every pass, so building strings in a loop doesn't keep
 growing memory.
 
-**When you don't need it.** GPU buffers are the exception: they are not in an arena and must be freed with
-[`gpu.free`](/docs/guide/gpu/#device-buffers).
+**Device memory.** GPU buffers live outside host arenas. Trux releases local buffers on return or at the
+end of a loop iteration. See [buffer lifetimes and early release](/docs/guide/gpu/#device-buffers).
 
 **Related:** [Arenas design](/docs/design-notes/arenas/),
 [Memory in generated code](/docs/internals/compilation/#memory-in-generated-code).

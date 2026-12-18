@@ -7,12 +7,18 @@
 
 > Trux is a small, Go-inspired programming language that compiles to C, and to CUDA for GPU kernels. The compiler is written in Go. Source: https://github.com/thea1lab/trux
 
-Every page below is the Markdown version of a page on {{ site.BaseURL }}. All pages in one file: {{ (site.Home.OutputFormats.Get "llmsfull").Permalink }}
+## Start here
+
+{{ partial "inline/llms-link.txt" (site.GetPage "/docs/agents") }}
+- [Complete manual]({{ (site.Home.OutputFormats.Get "llmsfull").Permalink }}) includes all the pages below. For a specific task, fetch just the relevant Markdown files.
+
+From the compiler repository root, run `go build -o bin/trux ./cmd/trux` and `./bin/trux run examples/hello.tx`. Expect `3`.
+Use `./bin/trux test examples/greeting` to check the sample package. The repository also contains intentionally failing programs.
 
 ## Docs
 
 {{ partial "inline/llms-link.txt" $docs }}
-{{- range $docs.RegularPages.ByWeight }}
+{{- range where $docs.RegularPages.ByWeight "RelPermalink" "ne" (site.GetPage "/docs/agents").RelPermalink }}
 {{ partial "inline/llms-link.txt" . }}
 {{- end }}
 {{- range $docs.Sections.ByWeight }}

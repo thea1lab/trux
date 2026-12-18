@@ -1,13 +1,22 @@
 ---
 title: "Benchmarks"
-description: "CPU memory use, CPU and GPU timings, and HTTP throughput."
+description: "Published challenge results, HTTP throughput, CPU memory use and GPU timings."
 icon: "speed"
 weight: 450
+cards: false
 ---
+
+## The $12 Server Challenge
+
+A feed API written in Trux passed all 42 checks and sustained **71,000 virtual users for five minutes**
+on a server with 1 vCPU and 2 GB of RAM. The challenge organizer measured **6,552 requests per second**
+with 0.93% failed requests. [Read the results, inspect the source and rerun the checks](/docs/benchmarks/server-challenge/).
+
+## Local benchmarks
 
 For local programs, start with [CPU and GPU timings](/docs/examples/performance-gpu/). The [runtime benchmarks](#runtime) measure memory use without a GPU.
 
-## Servers
+### Servers
 
 1. **[HTTP](/docs/benchmarks/http/)**: `wrk` against containerized servers at 1, 2, and 4 vCPUs. Plaintext, JSON, and on-disk SQLite.
 2. **[HTTP + GPU](/docs/benchmarks/http-gpu/)**: `POST /predict` with one 8×8 image, `load_digits` row 1728, a handwritten 7. The page links the dataset, the image file, and the trained TXM1 export.

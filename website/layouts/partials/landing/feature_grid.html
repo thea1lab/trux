@@ -1,0 +1,80 @@
+{{ with hugo.Data.landing.featureGrid }}
+{{ if .enable }}
+<section id="quickstart" class="trux-start" aria-labelledby="start-title">
+  <div class="container">
+    <div class="row align-items-center gy-3">
+      <div class="col-lg-5">
+        <h2 id="start-title">Run the example</h2>
+        <p>With Git, Go and a C11 compiler installed, run these commands in a terminal. The last command prints <code>{{ (resources.Get "outputs/hello.txt").Content | strings.TrimSpace }}</code> because <code>add(1, 2)</code> returns their sum.</p>
+        <a href="{{ relLangURL "docs/getting-started/install/" }}">Check requirements</a>
+      </div>
+      <div class="col-lg-7">
+        <div class="trux-shell">
+          <div class="d-flex align-items-center justify-content-between">
+            <span>Terminal</span>
+            <button type="button" id="copy-setup" hidden aria-live="polite">Copy commands</button>
+          </div>
+          <pre><code id="setup-commands">git clone https://github.com/thea1lab/trux.git
+cd trux
+go build -o bin/trux ./cmd/trux
+./bin/trux run examples/hello.tx</code></pre>
+        </div>
+        <a class="d-inline-block mt-3" href="{{ relLangURL "docs/getting-started/first-program/" }}">Next, write and test your own program</a>
+      </div>
+    </div>
+  </div>
+</section>
+<script>
+  const copySetup = document.getElementById('copy-setup');
+  if (navigator.clipboard) {
+    copySetup.hidden = false;
+    copySetup.addEventListener('click', async () => {
+      const code = document.getElementById('setup-commands');
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        copySetup.textContent = 'Copied';
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        copySetup.textContent = 'Selected for manual copy';
+      }
+      setTimeout(() => copySetup.textContent = 'Copy commands', 2500);
+    });
+  }
+</script>
+{{ with site.GetPage "/docs/benchmarks/server-challenge" }}
+<section class="container trux-result" aria-labelledby="challenge-title">
+  <div class="row align-items-center gy-3">
+    <div class="col-lg-5">
+      <h2 id="challenge-title">{{ .Title }}</h2>
+      <a href="{{ .RelPermalink }}">See the results, source and test logs</a>
+    </div>
+    <div class="col-lg-7">
+      <p class="mb-0">A feed API written in Trux passed <strong>42 out of 42 checks</strong> and sustained
+        <strong>71,000 virtual users</strong> for five minutes. The organizer measured 6,552 requests per second
+        on a server with one virtual CPU and 2 GB of RAM.</p>
+    </div>
+  </div>
+</section>
+{{ end }}
+<section class="container trux-paths" aria-labelledby="paths-title">
+  <h2 id="paths-title">What would you like to do?</h2>
+  <div class="row gx-md-4 gx-lg-5">
+    {{ range .items }}
+    <div class="col-md-6">
+      <a class="trux-path" href="{{ relLangURL .url }}">
+        <span class="d-flex align-items-center justify-content-between">{{ .title }}
+          <span class="material-icons" aria-hidden="true">arrow_forward</span>
+        </span>
+        <small>{{ .description }}</small>
+      </a>
+    </div>
+    {{ end }}
+  </div>
+  <p class="mt-4">Looking up a command or function?
+    <a href="{{ relLangURL "docs/cli/" }}">CLI reference</a> ·
+    <a href="{{ relLangURL "docs/stdlib/" }}">Standard library</a> ·
+    <a href="{{ relLangURL "docs/faq/" }}">Troubleshooting</a>
+  </p>
+</section>
+{{ end }}
+{{ end }}

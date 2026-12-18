@@ -36,6 +36,10 @@ More detail: [Working on the documentation site](https://thea1lab.github.io/trux
 
 ## Markdown for AI tools
 
+Start with [Trux for coding agents](https://thea1lab.github.io/trux/docs/agents/index.md).
+Edit `content/docs/agents.md` to update the HTML guide, its Markdown version and the complete manual.
+The guide links to the same examples that `update-example-outputs.sh` runs.
+
 Every docs page is also published as Markdown next to its HTML, at `<page URL>index.md` (for example
 <https://thea1lab.github.io/trux/docs/guide/types/index.md>). Each page has a **Copy page as Markdown** button that
 copies it, and its `<head>` links it with `rel="alternate" type="text/markdown"`. The site root also has [`llms.txt`](https://thea1lab.github.io/trux/llms.txt) (an index of all pages) and
@@ -43,6 +47,6 @@ copies it, and its `<head>` links it with `rel="alternate" type="text/markdown"`
 
 The Markdown is built from each page's source by `layouts/partials/page-markdown.md`, which inlines `include`d files
 (honouring line ranges), turns alerts, tabs, and collapsible blocks into plain Markdown, and rewrites `/docs/...` links
-to absolute URLs. **If you add a new shortcode to the content, add a pattern for it there**: the build fails when
+to absolute URLs. Whole-page links open Markdown. Links to specific headings keep the HTML anchor. **If you add a new shortcode to the content, add a pattern for it there**: the build fails when
 shortcode syntax is left in the Markdown, and `check-markdown-output.sh` checks the built files again in CI.
 

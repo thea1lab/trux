@@ -27,6 +27,7 @@ mkdir -p "$out_dir" "$tmp_dir"
 # name|stdin|command arguments
 examples=(
   "hello||run examples/hello.tx"
+  "greeting||run examples/greet.tx"
   "arithmetic||run examples/arithmetic.tx"
   "primitives||run examples/primitives.tx"
   "strings||run examples/strings.tx"
@@ -60,6 +61,12 @@ for entry in "${examples[@]}"; do
   # shellcheck disable=SC2086
   printf "$input" | "$bin" $args >"$tmp_dir/$name.txt"
 done
+
+# Both versions in the tutorial must agree, and the package test must pass.
+"$bin" build -o "$work/greet" examples/greeting/main.tx
+"$work/greet" >"$work/package-output.txt"
+diff -u "$tmp_dir/greeting.txt" "$work/package-output.txt"
+"$bin" test examples/greeting/greeting.test.tx
 
 # Generated C/CUDA excerpts shown on the "Compiling to C and CUDA" page.
 mkdir -p "$tmp_dir/generated"

@@ -23,6 +23,6 @@ go build -o bin/trux ./cmd/trux
 ./bin/trux run examples/hello.tx
 ```
 
-If that prints `3`, you are ready for the [language guide](/docs/guide/).
+If that prints `3`, [write and test your own program](/docs/getting-started/first-program/).
 
 {{% /alert %}}

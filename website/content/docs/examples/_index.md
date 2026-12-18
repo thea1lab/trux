@@ -13,7 +13,7 @@ from this checkout (see `website/update-example-outputs.sh`).
 Run any of them from the repository root after [building `trux`](/docs/getting-started/install/):
 
 ```bash
-trux run examples/hello.tx
+./bin/trux run examples/hello.tx
 ```
 
 {{% alert context="success" %}}
@@ -32,6 +32,7 @@ larger [MNIST MLP](/docs/examples/mnist-mlp/) and [Tiny transformer](/docs/examp
 
 | Page | What it covers |
 | --- | --- |
+| [Your first program](/docs/getting-started/first-program/) | Build and test a greeting package |
 | [Basics](/docs/examples/basics/) | hello, arithmetic, primitives, strings |
 | [Control flow](/docs/examples/control-flow/) | if/else, loops, early returns, recursion, assert |
 | [Collections and memory](/docs/examples/collections-memory/) | arrays, slices, lists, maps, structs, pointers, mut, clone |

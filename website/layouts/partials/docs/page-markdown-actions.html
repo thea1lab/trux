@@ -1,9 +1,10 @@
 {{- /* "Copy page as Markdown" button, shown at the top of every docs page. It copies the page's Markdown output (…/index.md). */ -}}
 {{- with .OutputFormats.Get "markdown" }}
-<div class="page-md-actions mb-3 d-print-none">
+<div class="page-md-actions mb-3 d-print-none d-flex align-items-center flex-wrap gap-3">
   <button type="button" class="btn btn-sm btn-outline-primary" data-md-url="{{ .RelPermalink }}" onclick="truxCopyMarkdown(this)" title="Copy this page as Markdown, e.g. to paste into an AI assistant">
-    <span class="material-icons size-20 align-middle">content_copy</span> <span class="label">Copy page as Markdown</span>
+    <span class="material-icons size-20 align-middle">content_copy</span> <span class="label" aria-live="polite">Copy page as Markdown</span>
   </button>
+  <a href="{{ .RelPermalink }}" class="small">View Markdown</a>
 </div>
 <script>
   async function truxCopyMarkdown(btn) {
@@ -15,7 +16,7 @@
       await navigator.clipboard.writeText(await res.text());
       label.textContent = "Copied!";
     } catch (e) {
-      label.textContent = "Copy failed";
+      label.textContent = "Open Markdown to copy manually";
     }
     reset();
   }

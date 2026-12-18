@@ -1,87 +1,40 @@
-# Landing page (https://thea1lab.github.io/trux/), rendered by Lotus Docs.
-# Blocks are ordered by weight. Links are relative to the site root so they
-# keep the /trux/ prefix on GitHub Pages and in `hugo server`.
-
 hero:
   enable: true
   weight: 10
   template: hero
-  badge:
-    text: v0.1.0
   title: "Trux"
-  subtitle: "Write a small, typed program and build a native executable. Trux compiles CPU code to **C** and GPU kernels to **CUDA**."
+  subtitle: "Trux is a small, experimental programming language for building **native programs**. Write a command-line tool, serve HTTP on Linux, or run calculations on an NVIDIA GPU."
   ctaButton:
-    icon: rocket_launch
     btnText: "Run your first program"
-    url: "docs/getting-started/install/"
+    url: "#quickstart"
   cta2Button:
-    icon: menu_book
-    btnText: "Tour the language"
-    url: "docs/guide/"
-  info: "Start with Go and a C compiler. You only need CUDA for GPU kernels."
+    btnText: "Explore examples"
+    url: "docs/examples/"
+  info: "Trux checks the types you write and translates your code to C. Add a GPU kernel and it generates CUDA instead."
 
 featureGrid:
   enable: true
   weight: 20
   template: feature grid
-  title: "What do you want to build?"
-  subtitle: "Start with a working example, then follow the code from Trux to C or CUDA."
   items:
-    - title: Getting started
-      icon: rocket_launch
-      description: Build Trux from source and check your setup with a program that adds two numbers.
-      ctaLink:
-        text: Install and build
-        url: docs/getting-started/install/
-    - title: Language guide
-      icon: menu_book
-      description: Learn how to declare variables, write loops, and pass collections to functions.
-      ctaLink:
-        text: Read the guide
-        url: docs/guide/
-    - title: GPU programming
-      icon: developer_board
-      description: Write a kernel that doubles eight numbers, then copy the results back to the CPU.
-      ctaLink:
-        text: GPU guide
-        url: docs/guide/gpu/
-    - title: Standard library
-      icon: inventory_2
-      description: Read files, parse JSON, store records in SQLite, or serve HTTP on Linux.
-      ctaLink:
-        text: Packages
-        url: docs/stdlib/
-    - title: Examples
-      icon: code
-      description: Try a scorebook, an HTTP server, or a neural network. Each example includes the source.
-      ctaLink:
-        text: See examples
-        url: docs/examples/
-    - title: CLI reference
-      icon: terminal
-      description: Run a file, build an executable, format code, or test a package.
-      ctaLink:
-        text: Commands
-        url: docs/cli/
-    - title: How it works
-      icon: settings
-      description: Follow a program through the lexer, parser, type checker, typed IR, and the C/CUDA backend.
-      ctaLink:
-        text: Internals
-        url: docs/internals/
-    - title: CPU and GPU timings
-      icon: speed
-      description: Compare the same calculation on both processors and check every result before you compare times.
-      ctaLink:
-        text: Run the benchmarks
-        url: docs/examples/performance-gpu/
-    - title: FAQ
-      icon: help
-      description: What Trux does not have yet, and what common error messages mean.
-      ctaLink:
-        text: Troubleshooting
-        url: docs/faq/
+    - title: Process a CSV file
+      description: Read a roster, add a row and write the result to disk.
+      url: docs/examples/projects-io/#csv_roster
+    - title: Serve an HTTP request
+      description: Run a Linux server with a health check and an echo endpoint.
+      url: docs/examples/http-server/
+    - title: Write a GPU kernel
+      description: Double eight numbers on an NVIDIA GPU and copy them back.
+      url: docs/guide/gpu/
+    - title: Test a package
+      description: Check a scorebook calculation and see how a failed assertion looks.
+      url: docs/examples/testing/
+    - title: Learn the syntax
+      description: Follow variables, loops, functions and collections through working examples.
+      url: docs/guide/
+    - title: Inspect the compiler
+      description: Trace a .tx file through type checking and read the C it generates.
+      url: docs/internals/compilation/
 
-# The theme ships an "image compare" demo block; it is not used here.
 imageCompare:
   enable: false

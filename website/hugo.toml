@@ -151,10 +151,20 @@ disableKinds = ["taxonomy", "term"]
     identifier = "examples"
     weight = 20
   [[menu.primary]]
+    name = "For agents"
+    url = "docs/agents/"
+    identifier = "agents"
+    weight = 22
+  [[menu.primary]]
     name = "Benchmarks"
     url = "docs/benchmarks/"
     identifier = "benchmarks"
     weight = 25
+  [[menu.primary]]
+    name = "$12 Server Challenge"
+    url = "docs/benchmarks/server-challenge/"
+    parent = "benchmarks"
+    weight = 5
   [[menu.primary]]
     name = "HTTP"
     url = "docs/benchmarks/http/"
