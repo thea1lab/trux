@@ -240,8 +240,16 @@ static RT_UNUSED void rt_print_int(int64_t value) {
     printf("%" PRId64, value);
 }
 
+static RT_UNUSED void rt_print_int32(int32_t value) {
+    printf("%" PRId32, value);
+}
+
 static RT_UNUSED void rt_print_float(double value) {
     printf("%.15g", value);
+}
+
+static RT_UNUSED void rt_print_float32(float value) {
+    printf("%.7g", (double)value);
 }
 
 static RT_UNUSED void rt_print_string(rt_string value) {

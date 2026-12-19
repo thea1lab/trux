@@ -260,6 +260,106 @@ static RT_UNUSED int64_t rt_rem_i64_at(int64_t left, int64_t right, const char* 
     return left % right;
 }
 
+static RT_UNUSED int32_t rt_add_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    int64_t result = (int64_t)left + (int64_t)right;
+    if (__builtin_expect(result < INT32_MIN || result > INT32_MAX, 0)) {
+        rt_arithmetic_fail("overflow in +", file, line);
+    }
+    return (int32_t)result;
+}
+
+static RT_UNUSED int32_t rt_sub_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    int64_t result = (int64_t)left - (int64_t)right;
+    if (__builtin_expect(result < INT32_MIN || result > INT32_MAX, 0)) {
+        rt_arithmetic_fail("overflow in -", file, line);
+    }
+    return (int32_t)result;
+}
+
+static RT_UNUSED int32_t rt_mul_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    int64_t result = (int64_t)left * (int64_t)right;
+    if (__builtin_expect(result < INT32_MIN || result > INT32_MAX, 0)) {
+        rt_arithmetic_fail("overflow in *", file, line);
+    }
+    return (int32_t)result;
+}
+
+static RT_UNUSED int32_t rt_div_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("division by zero", file, line);
+    }
+    if (__builtin_expect(left == INT32_MIN && right == -1, 0)) {
+        rt_arithmetic_fail("overflow in /", file, line);
+    }
+    return left / right;
+}
+
+static RT_UNUSED int32_t rt_rem_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("remainder by zero", file, line);
+    }
+    if (__builtin_expect(left == INT32_MIN && right == -1, 0)) {
+        rt_arithmetic_fail("overflow in %", file, line);
+    }
+    return left % right;
+}
+
+static RT_UNUSED int32_t rt_int_to_int32_at(int64_t value, const char* file, int line) {
+    if (__builtin_expect(value < INT32_MIN || value > INT32_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: int-to-int32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int32_t)value;
+}
+
+static RT_UNUSED int64_t rt_float_to_int_at(double value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-int conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= -9223372036854775808.0 && value < 9223372036854775808.0), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-int conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int64_t)value;
+}
+
+static RT_UNUSED int64_t rt_float32_to_int_at(float value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-int conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= -9223372036854775808.0f && value < 9223372036854775808.0f), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-int conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int64_t)value;
+}
+
+static RT_UNUSED int32_t rt_float_to_int32_at(double value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-int32 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value > -2147483649.0 && value < 2147483648.0), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-int32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int32_t)value;
+}
+
+static RT_UNUSED int32_t rt_float32_to_int32_at(float value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-int32 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= -2147483648.0f && value < 2147483648.0f), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-int32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int32_t)value;
+}
+
 #ifdef TRUX_RUNTIME_CUDA
 __device__ static int64_t rt_add_i64_device(int64_t left, int64_t right) {
     int64_t res = (int64_t)((uint64_t)left + (uint64_t)right);
@@ -299,6 +399,79 @@ __device__ static int64_t rt_rem_i64_device(int64_t left, int64_t right) {
     }
     return left % right;
 }
+
+__device__ static int32_t rt_add_i32_device(int32_t left, int32_t right) {
+    int64_t res = (int64_t)left + (int64_t)right;
+    if (res < INT32_MIN || res > INT32_MAX) {
+        asm("trap;");
+    }
+    return (int32_t)res;
+}
+
+__device__ static int32_t rt_sub_i32_device(int32_t left, int32_t right) {
+    int64_t res = (int64_t)left - (int64_t)right;
+    if (res < INT32_MIN || res > INT32_MAX) {
+        asm("trap;");
+    }
+    return (int32_t)res;
+}
+
+__device__ static int32_t rt_mul_i32_device(int32_t left, int32_t right) {
+    int64_t res = (int64_t)left * (int64_t)right;
+    if (res < INT32_MIN || res > INT32_MAX) {
+        asm("trap;");
+    }
+    return (int32_t)res;
+}
+
+__device__ static int32_t rt_div_i32_device(int32_t left, int32_t right) {
+    if (right == 0 || (left == INT32_MIN && right == -1)) {
+        asm("trap;");
+    }
+    return left / right;
+}
+
+__device__ static int32_t rt_rem_i32_device(int32_t left, int32_t right) {
+    if (right == 0 || (left == INT32_MIN && right == -1)) {
+        asm("trap;");
+    }
+    return left % right;
+}
+
+__device__ static int32_t rt_int_to_int32_device(int64_t value) {
+    if (value < INT32_MIN || value > INT32_MAX) {
+        asm("trap;");
+    }
+    return (int32_t)value;
+}
+
+__device__ static int64_t rt_float_to_int_device(double value) {
+    if (isnan(value) || !(value >= -9223372036854775808.0 && value < 9223372036854775808.0)) {
+        asm("trap;");
+    }
+    return (int64_t)value;
+}
+
+__device__ static int64_t rt_float32_to_int_device(float value) {
+    if (isnan(value) || !(value >= -9223372036854775808.0f && value < 9223372036854775808.0f)) {
+        asm("trap;");
+    }
+    return (int64_t)value;
+}
+
+__device__ static int32_t rt_float_to_int32_device(double value) {
+    if (isnan(value) || !(value > -2147483649.0 && value < 2147483648.0)) {
+        asm("trap;");
+    }
+    return (int32_t)value;
+}
+
+__device__ static int32_t rt_float32_to_int32_device(float value) {
+    if (isnan(value) || !(value >= -2147483648.0f && value < 2147483648.0f)) {
+        asm("trap;");
+    }
+    return (int32_t)value;
+}
 #endif
 
 #if defined(TRUX_RUNTIME_CUDA) && defined(__CUDA_ARCH__)
@@ -307,12 +480,32 @@ __device__ static int64_t rt_rem_i64_device(int64_t left, int64_t right) {
 #define rt_mul_i64(LEFT, RIGHT) rt_mul_i64_device((LEFT), (RIGHT))
 #define rt_div_i64(LEFT, RIGHT) rt_div_i64_device((LEFT), (RIGHT))
 #define rt_rem_i64(LEFT, RIGHT) rt_rem_i64_device((LEFT), (RIGHT))
+#define rt_add_i32(LEFT, RIGHT) rt_add_i32_device((LEFT), (RIGHT))
+#define rt_sub_i32(LEFT, RIGHT) rt_sub_i32_device((LEFT), (RIGHT))
+#define rt_mul_i32(LEFT, RIGHT) rt_mul_i32_device((LEFT), (RIGHT))
+#define rt_div_i32(LEFT, RIGHT) rt_div_i32_device((LEFT), (RIGHT))
+#define rt_rem_i32(LEFT, RIGHT) rt_rem_i32_device((LEFT), (RIGHT))
+#define rt_int_to_int32(VALUE) rt_int_to_int32_device((VALUE))
+#define rt_float_to_int(VALUE) rt_float_to_int_device((VALUE))
+#define rt_float32_to_int(VALUE) rt_float32_to_int_device((VALUE))
+#define rt_float_to_int32(VALUE) rt_float_to_int32_device((VALUE))
+#define rt_float32_to_int32(VALUE) rt_float32_to_int32_device((VALUE))
 #else
 #define rt_add_i64(LEFT, RIGHT) rt_add_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_sub_i64(LEFT, RIGHT) rt_sub_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_mul_i64(LEFT, RIGHT) rt_mul_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_div_i64(LEFT, RIGHT) rt_div_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_rem_i64(LEFT, RIGHT) rt_rem_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_add_i32(LEFT, RIGHT) rt_add_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_sub_i32(LEFT, RIGHT) rt_sub_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_mul_i32(LEFT, RIGHT) rt_mul_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_div_i32(LEFT, RIGHT) rt_div_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_rem_i32(LEFT, RIGHT) rt_rem_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_int_to_int32(VALUE) rt_int_to_int32_at((VALUE), __FILE__, __LINE__)
+#define rt_float_to_int(VALUE) rt_float_to_int_at((VALUE), __FILE__, __LINE__)
+#define rt_float32_to_int(VALUE) rt_float32_to_int_at((VALUE), __FILE__, __LINE__)
+#define rt_float_to_int32(VALUE) rt_float_to_int32_at((VALUE), __FILE__, __LINE__)
+#define rt_float32_to_int32(VALUE) rt_float32_to_int32_at((VALUE), __FILE__, __LINE__)
 #endif
 
 static RT_UNUSED size_t rt_arena_align_up(size_t size) {

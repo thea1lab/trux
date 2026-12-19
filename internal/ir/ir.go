@@ -1009,6 +1009,19 @@ func (e *HTTPRequestStringExpr) Ownership() types.Origin { return e.Origin }
 
 func (*HTTPRequestStringExpr) exprNode() {}
 
+type ConvertExpr struct {
+	TargetType ast.Type
+	Value      Expr
+	Pos        token.Position
+	Origin     types.Origin
+}
+
+func (e *ConvertExpr) Type() ast.Type { return e.TargetType }
+
+func (e *ConvertExpr) Ownership() types.Origin { return e.Origin }
+
+func (*ConvertExpr) exprNode() {}
+
 type UnaryExpr struct {
 	Operator string
 	Operand  Expr
@@ -1876,7 +1889,18 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 			b.callers[sig.Name] = append(b.callers[sig.Name], b.current)
 		}
 		return &CallExpr{Callee: sig.Name, ReturnType: sig.ReturnType, Args: args, Origin: origin}, nil
+	case *ast.ConvertExpr:
+		val, err := b.buildExpr(expr.Value)
+		if err != nil {
+			return nil, err
+		}
+		return &ConvertExpr{TargetType: expr.TargetType, Value: val, Pos: expr.Start, Origin: origin}, nil
 	case *ast.UnaryExpr:
+		if expr.Operator == "-" && ast.TypeEqual(typ, ast.Int32Type) {
+			if lit, ok := expr.Operand.(*ast.IntLiteral); ok && lit.Value == "2147483648" {
+				return &IntLiteral{Value: "-2147483648", Typ: ast.Int32Type, Origin: origin}, nil
+			}
+		}
 		operand, err := b.buildExpr(expr.Operand)
 		if err != nil {
 			return nil, err

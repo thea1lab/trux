@@ -1524,8 +1524,8 @@ func main() int {
     let bad float = 1.5 % 2.0
     return 0
 }`))
-	if err == nil || !strings.Contains(err.Error(), "requires int operands") {
-		t.Fatalf("error = %v, want int operands", err)
+	if err == nil || !strings.Contains(err.Error(), "requires matching integer operands") {
+		t.Fatalf("error = %v, want matching integer operands", err)
 	}
 }
 
@@ -1560,7 +1560,7 @@ func main() int {
     let bad int = -true
     return 0
 }`))
-	if err == nil || !strings.Contains(err.Error(), "requires an int or float operand") {
+	if err == nil || !strings.Contains(err.Error(), "requires a numeric operand") {
 		t.Fatalf("error = %v, want numeric operand", err)
 	}
 }

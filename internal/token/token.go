@@ -24,8 +24,10 @@ const (
 	For        Type = "FOR"
 	Break      Type = "BREAK"
 	Continue   Type = "CONTINUE"
-	IntType    Type = "INT_TYPE"
-	FloatType  Type = "FLOAT_TYPE"
+	IntType     Type = "INT_TYPE"
+	Int32Type   Type = "INT32_TYPE"
+	FloatType   Type = "FLOAT_TYPE"
+	Float32Type Type = "FLOAT32_TYPE"
 	StringType Type = "STRING_TYPE"
 	BoolType   Type = "BOOL_TYPE"
 	ErrorType  Type = "ERROR_TYPE"
@@ -96,7 +98,9 @@ var keywords = map[string]Type{
 	"break":    Break,
 	"continue": Continue,
 	"int":      IntType,
+	"int32":    Int32Type,
 	"float":    FloatType,
+	"float32":  Float32Type,
 	"string":   StringType,
 	"bool":     BoolType,
 	"error":    ErrorType,

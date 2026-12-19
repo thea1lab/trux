@@ -52,13 +52,15 @@ Supported scalar types:
 
 ```text
 int
+int32
 float
+float32
 string
 bool
 error
 ```
 
-An `int` is a signed 64-bit integer. Integer literals are decimal, including those with leading zeros.
+An `int` is a signed 64-bit integer (`int64_t`) and an `int32` is a signed 32-bit integer (`int32_t`). A `float` is a 64-bit IEEE 754 float (`double`) and a `float32` is a 32-bit IEEE 754 float (`float`). Integer literals are decimal, including those with leading zeros. Untyped integer literals adapt to `int32` when a typed context expects `int32` and the value fits in `[-2147483648, 2147483647]`, and untyped float literals adapt to `float32` when a typed context expects `float32`. Integer literals never implicitly become floats, and typed variables never implicitly convert across numeric types.
 
 Supported multiple return types:
 
@@ -79,15 +81,17 @@ list[T]
 map[K]V
 ```
 
-Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a key of type `int`, `string`, `bool`, or `*T` and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
+Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a key of type `int`, `int32`, `string`, `bool`, or `*T` and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
 
-Collection element types may be scalars, structs, pointers, or further collections. Nested lists, slices, and arrays are supported. `examples/jagged_lists.tx` and `examples/nested_slices.tx` cover that shape. `gpu.Buffer` elements stay `int` or `float`.
+Collection element types may be scalars, structs, pointers, or further collections. Nested lists, slices, and arrays are supported. `examples/jagged_lists.tx` and `examples/nested_slices.tx` cover that shape. `gpu.Buffer` elements may be `int`, `int32`, `float`, or `float32`.
 
 Supported GPU device buffer types:
 
 ```text
 gpu.Buffer[int]
+gpu.Buffer[int32]
 gpu.Buffer[float]
+gpu.Buffer[float32]
 ```
 
 GPU buffers require `import "gpu"` for operations. They are device memory handles, not host collections.
@@ -96,7 +100,9 @@ Current C mappings:
 
 ```text
 int            -> int64_t
+int32          -> int32_t
 float          -> double
+float32        -> float
 bool           -> bool
 string         -> rt_string
 error          -> rt_error (rt_error_data*)
@@ -228,9 +234,31 @@ Arithmetic operators:
 + - * / %
 ```
 
-Arithmetic requires matching numeric operands. Remainder (`%`) requires two integers and traps on a zero divisor. The compiler does not implicitly promote `int` to `float`.
+Arithmetic requires matching numeric operands (`int`, `int32`, `float`, or `float32`). Remainder (`%`) requires two matching integers and traps on a zero divisor. The compiler does not implicitly convert between numeric types.
 
-Integer `+`, `-`, `*`, and `/` trap on signed overflow. Integer `/` also traps on division by zero. Both failures are Trux runtime errors on the host. Float arithmetic follows IEEE 754. Float division by zero produces an infinity rather than a Trux runtime error.
+Integer `+`, `-`, `*`, and `/` trap on signed overflow for both `int` and `int32`. Integer `/` also traps on division by zero, and `%` traps on a zero divisor. Both failures are Trux runtime errors on the host and device traps inside GPU kernels. Float arithmetic follows IEEE 754 for both `float` and `float32`. Float division by zero produces an infinity rather than a Trux runtime error.
+
+### Explicit Numeric Conversions
+
+Convert explicitly between numeric types using type-call syntax on both the host and inside GPU kernels:
+
+```trux
+int(expr)
+int32(expr)
+float(expr)
+float32(expr)
+```
+
+Conversions accept exactly one numeric operand (`int`, `int32`, `float`, or `float32`). Converting `string`, `bool`, or any non-numeric type is a compile-time error.
+
+- Integer to float (`float(i)`, `float32(i)`) and float narrowing (`float32(f)`) use IEEE 754 round-to-nearest-even. For example, `float(9007199254740993)` (`2^53 + 1`) rounds to `9007199254740992.0`, and `float(9007199254740995)` (`2^53 + 3`) rounds to `9007199254740996.0`.
+- Widening (`int(i32)`, `float(f32)`) is exact.
+- Narrowing `int32(i)` checks that `i` is in `[-2147483648, 2147483647]`. Out-of-range values fail at runtime on the host (`trux runtime error: int32 conversion out of range`) and trap on the GPU (`asm("trap;")`).
+- Float to integer (`int(f)`, `int32(f)`) truncates the fractional part toward zero after checking finiteness and range:
+  - `int(float)` and `int(float32)` accept finite values in `[-9223372036854775808.0, 9223372036854775808.0)` (`[-2^63, 2^63)`). The largest representable `float` accepted is `9223372036854774784.0` (`2^63 - 1024`), and `-9223372036854775808.0` (`-2^63`) maps to `INT64_MIN`.
+  - `int32(float)` accepts finite values in `(-2147483649.0, 2147483648.0)` so values whose truncated integer is in `[-2147483648, 2147483647]` succeed.
+  - `int32(float32)` accepts finite values in `[-2147483648.0f, 2147483648.0f)`.
+  - `NaN`, `+Inf`, `-Inf`, and out-of-range values fail with a `trux runtime error` on the host and trap on the GPU with identical boundary checks.
 
 Comparison operators:
 
@@ -315,11 +343,13 @@ print("count: ", 3, " ", true)
 The typed IR decides which runtime function each argument needs:
 
 ```text
-print(int)    -> rt_print_int
-print(float)  -> rt_print_float
-print(string) -> rt_print_string
-print(bool)   -> rt_print_bool
-print(error)  -> rt_print_error
+print(int)     -> rt_print_int
+print(int32)   -> rt_print_int32
+print(float)   -> rt_print_float
+print(float32) -> rt_print_float32
+print(string)  -> rt_print_string
+print(bool)    -> rt_print_bool
+print(error)   -> rt_print_error
 ```
 
 `assert` is statement-only. It requires a `bool` condition and a `string` message. If the condition is false at runtime, the generated app writes a runtime assertion error to stderr and exits with status `1`:

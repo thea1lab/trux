@@ -209,8 +209,13 @@ Added `--memory-stats` to [`trux run`](../cmd/trux/run.go) and [`trux build`](..
 
 ### Phase 2. Numeric types and everyday programs
 
-- [ ] LANG-01. Add explicit numeric conversions. Specify rounding, truncation, range errors and CPU/GPU behavior for boundary values.
-- [ ] LANG-02. Add `float32` and `int32` on the host and GPU. Preserve existing `float` and `int` semantics. Test arithmetic, literals, buffer transfers and precision.
+- [x] LANG-01. Add explicit numeric conversions. Specify rounding, truncation, range errors and CPU/GPU behavior for boundary values.
+
+We added explicit type-call conversions (`int(x)`, `int32(x)`, `float(x)`, `float32(x)`) across the parser, formatter, type checker, typed IR, C/CUDA codegen, runtime, and LSP, and specified their exact rounding, truncation, and boundary rules in [SPECS.md](SPECS.md#explicit-numeric-conversions). Integer-to-float and float narrowing use IEEE 754 round-to-nearest-even; float-to-integer truncates toward zero with checked finite bounds on both host and GPU; and narrowing `int32(i)` checks `[-2147483648, 2147483647]` on both host and GPU. Verified on host and GTX 1660 in [convert_test.go](../cmd/trux/convert_test.go).
+
+- [x] LANG-02. Add `float32` and `int32` on the host and GPU. Preserve existing `float` and `int` semantics. Test arithmetic, literals, buffer transfers and precision.
+
+We added `int32` (`int32_t`) and `float32` (`float`) as first-class scalar, collection, map key (`int32`), and `gpu.Buffer` element types while keeping `int` (`int64_t`) and `float` (`double`) unchanged. Untyped numeric literals adapt in typed contexts with range checks for `int32`, checked 32-bit integer arithmetic traps on signed overflow and division by zero on both host and GPU, and GPU `exp`/`sqrt` dispatch to `expf`/`sqrtf` for `float32`. Verified across host arithmetic, collections, precision boundaries, and CUDA buffer transfers/kernels in [`TestInt32AndFloat32HostAndGPU`](../cmd/trux/convert_test.go).
 - [ ] LANG-03. Add `uint8` for bytes, `uint32` for binary operations and explicit `int64` and `float64` spellings. Evaluate `float16` after measuring `float32` workloads.
 - [ ] LANG-04. Add constants and local type inference while keeping conversions explicit.
 - [ ] LANG-05. Add compound assignments and range loops. Test evaluation order and collection mutation during iteration.

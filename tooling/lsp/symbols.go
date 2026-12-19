@@ -473,6 +473,8 @@ func stdlibMemberCallInExpr(expr ast.Expression, imports map[string]struct{}, cu
 		return stdlibMemberCallInExpr(expr.Len, imports, cursor)
 	case *ast.FieldExpr:
 		return stdlibMemberCallInExpr(expr.Object, imports, cursor)
+	case *ast.ConvertExpr:
+		return stdlibMemberCallInExpr(expr.Value, imports, cursor)
 	case *ast.UnaryExpr:
 		return stdlibMemberCallInExpr(expr.Operand, imports, cursor)
 	case *ast.BinaryExpr:
@@ -772,6 +774,8 @@ func packageQualifierInExpr(expr ast.Expression, packageName string, cursor toke
 		return packageQualifierInExpr(expr.Len, packageName, cursor)
 	case *ast.FieldExpr:
 		return packageQualifierInExpr(expr.Object, packageName, cursor)
+	case *ast.ConvertExpr:
+		return packageQualifierInExpr(expr.Value, packageName, cursor)
 	case *ast.UnaryExpr:
 		return packageQualifierInExpr(expr.Operand, packageName, cursor)
 	case *ast.BinaryExpr:
@@ -2164,6 +2168,8 @@ func collectFunctionReferencesInExpr(uri string, expr ast.Expression, name strin
 		collectFunctionReferencesInExpr(uri, expr.Len, name, locations)
 	case *ast.FieldExpr:
 		collectFunctionReferencesInExpr(uri, expr.Object, name, locations)
+	case *ast.ConvertExpr:
+		collectFunctionReferencesInExpr(uri, expr.Value, name, locations)
 	case *ast.UnaryExpr:
 		collectFunctionReferencesInExpr(uri, expr.Operand, name, locations)
 	case *ast.CallExpr:
@@ -2350,6 +2356,8 @@ func collectLocalReferencesInExpr(uri string, expr ast.Expression, name string, 
 		collectLocalReferencesInExpr(uri, expr.Len, name, locations)
 	case *ast.FieldExpr:
 		collectLocalReferencesInExpr(uri, expr.Object, name, locations)
+	case *ast.ConvertExpr:
+		collectLocalReferencesInExpr(uri, expr.Value, name, locations)
 	case *ast.UnaryExpr:
 		collectLocalReferencesInExpr(uri, expr.Operand, name, locations)
 	case *ast.CallExpr:

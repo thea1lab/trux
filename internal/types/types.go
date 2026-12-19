@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -768,7 +769,7 @@ func (c *checker) checkKernelFunc(fn *ast.FuncDecl) error {
 		if _, exists := c.info.Locals[fn][param.Name]; exists {
 			return typeError(fn.Pos, "duplicate parameter %q", param.Name)
 		}
-		if _, ok := param.Type.(*ast.GPUBufferType); !ok && !ast.TypeEqual(param.Type, ast.IntType) && !ast.TypeEqual(param.Type, ast.FloatType) && !ast.TypeEqual(param.Type, ast.BoolType) {
+		if _, ok := param.Type.(*ast.GPUBufferType); !ok && !kernelLocalType(param.Type) {
 			return typeError(param.Pos, "kernel parameter %q has unsupported type %s", param.Name, param.Type)
 		}
 		c.info.Locals[fn][param.Name] = param.Type
@@ -916,6 +917,40 @@ func (c *checker) coerceNil(expr ast.Expression, got ast.Type, want ast.Type) as
 		if _, isPtr := want.(*ast.PointerType); isPtr {
 			c.setExpr(expr, want, OriginOwned)
 			return want
+		}
+	}
+	if ast.TypeEqual(want, ast.Int32Type) && ast.TypeEqual(got, ast.IntType) {
+		switch lit := expr.(type) {
+		case *ast.IntLiteral:
+			if _, err := strconv.ParseInt(lit.Value, 10, 32); err == nil {
+				c.setExpr(expr, ast.Int32Type, OriginOwned)
+				return ast.Int32Type
+			}
+		case *ast.UnaryExpr:
+			if lit.Operator == "-" {
+				if inner, ok := lit.Operand.(*ast.IntLiteral); ok {
+					if _, err := strconv.ParseInt("-"+inner.Value, 10, 32); err == nil {
+						c.setExpr(inner, ast.Int32Type, OriginOwned)
+						c.setExpr(lit, ast.Int32Type, OriginOwned)
+						return ast.Int32Type
+					}
+				}
+			}
+		}
+	}
+	if ast.TypeEqual(want, ast.Float32Type) && ast.TypeEqual(got, ast.FloatType) {
+		switch lit := expr.(type) {
+		case *ast.FloatLiteral:
+			c.setExpr(expr, ast.Float32Type, OriginOwned)
+			return ast.Float32Type
+		case *ast.UnaryExpr:
+			if lit.Operator == "-" {
+				if inner, ok := lit.Operand.(*ast.FloatLiteral); ok {
+					c.setExpr(inner, ast.Float32Type, OriginOwned)
+					c.setExpr(lit, ast.Float32Type, OriginOwned)
+					return ast.Float32Type
+				}
+			}
 		}
 	}
 	return got
@@ -1418,6 +1453,7 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if err != nil {
 			return err
 		}
+		valueType = c.coerceNil(stmt.Value, valueType, stmt.Type)
 		if !ast.TypeEqual(valueType, stmt.Type) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, stmt.Type)
 		}
@@ -1436,6 +1472,7 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if err != nil {
 			return err
 		}
+		valueType = c.coerceNil(stmt.Value, valueType, local.typ)
 		if !ast.TypeEqual(valueType, local.typ) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, local.typ)
 		}
@@ -1460,6 +1497,7 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if err != nil {
 			return err
 		}
+		valueType = c.coerceNil(stmt.Value, valueType, buf.Elem)
 		if !ast.TypeEqual(valueType, buf.Elem) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, buf.Elem)
 		}
@@ -1563,6 +1601,17 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		}
 		c.setExpr(expr, local.typ, local.origin)
 		return local.typ, nil
+	case *ast.ConvertExpr:
+		valType, err := c.checkKernelExpr(locals, expr.Value)
+		if err != nil {
+			return nil, err
+		}
+		typ, err := numericConversionType(expr.Start, expr.TargetType, valType)
+		if err != nil {
+			return nil, err
+		}
+		c.setExpr(expr, typ, OriginOwned)
+		return typ, nil
 	case *ast.UnaryExpr:
 		operandType, err := c.checkKernelExpr(locals, expr.Operand)
 		if err != nil {
@@ -1583,6 +1632,8 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		if err != nil {
 			return nil, err
 		}
+		leftType = c.coerceNil(expr.Left, leftType, rightType)
+		rightType = c.coerceNil(expr.Right, rightType, leftType)
 		typ, err := binaryType(expr.Start, expr.Operator, leftType, rightType)
 		if err != nil {
 			return nil, err
@@ -1616,16 +1667,16 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 			if err != nil {
 				return nil, err
 			}
-			if !ast.TypeEqual(argType, ast.FloatType) {
-				return nil, typeError(expr.Args[0].Pos(), "%s argument has type %s, want float", expr.Callee, argType)
+			if !ast.IsFloatType(argType) {
+				return nil, typeError(expr.Args[0].Pos(), "%s argument has type %s, want float or float32", expr.Callee, argType)
 			}
 			kind := GPUCallExp
 			if expr.Callee == "sqrt" {
 				kind = GPUCallSqrt
 			}
 			c.info.GPUCalls[expr] = GPUCallSig{Kind: kind}
-			c.setExpr(expr, ast.FloatType, OriginOwned)
-			return ast.FloatType, nil
+			c.setExpr(expr, argType, OriginOwned)
+			return argType, nil
 		}
 		if expr.Package != "gpu" {
 			return nil, typeError(expr.Start, "kernel cannot call %q", expr.SourceName())
@@ -1651,7 +1702,7 @@ func (c *checker) checkLetValue(locals *scope, declared ast.Type, value ast.Expr
 			return nil, typeError(call.Start, "gpu.alloc result must be assigned to gpu.Buffer, got %s", declared)
 		}
 		if !gpuScalarType(buf.Elem) {
-			return nil, typeError(call.Start, "gpu.Buffer element type must be int or float, got %s", buf.Elem)
+			return nil, typeError(call.Start, "gpu.Buffer element type must be int, int32, float, or float32, got %s", buf.Elem)
 		}
 		if len(call.Args) != 1 {
 			return nil, typeError(call.Start, "gpu.alloc expects 1 argument, got %d", len(call.Args))
@@ -1898,6 +1949,17 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		}
 		c.setExpr(expr, fieldType, origin)
 		return fieldType, nil
+	case *ast.ConvertExpr:
+		valType, err := c.checkExpr(locals, expr.Value, false)
+		if err != nil {
+			return nil, err
+		}
+		typ, err := numericConversionType(expr.Start, expr.TargetType, valType)
+		if err != nil {
+			return nil, err
+		}
+		c.setExpr(expr, typ, OriginOwned)
+		return typ, nil
 	case *ast.UnaryExpr:
 		operandType, err := c.checkExpr(locals, expr.Operand, false)
 		if err != nil {
@@ -1944,10 +2006,8 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		if err != nil {
 			return nil, err
 		}
-		if expr.Operator == "==" || expr.Operator == "!=" {
-			leftType = c.coerceNil(expr.Left, leftType, rightType)
-			rightType = c.coerceNil(expr.Right, rightType, leftType)
-		}
+		leftType = c.coerceNil(expr.Left, leftType, rightType)
+		rightType = c.coerceNil(expr.Right, rightType, leftType)
 		typ, err := binaryType(expr.Start, expr.Operator, leftType, rightType)
 		if err != nil {
 			return nil, err
@@ -2896,7 +2956,7 @@ func (c *checker) checkGPUFrom(locals *scope, expr *ast.CallExpr) (ast.Type, Ori
 		return nil, "", typeError(expr.Args[0].Pos(), "gpu.from expects a slice, got %s", hostType)
 	}
 	if !gpuScalarType(hostSlice.Elem) {
-		return nil, "", typeError(expr.Args[0].Pos(), "gpu.from element type must be int or float, got %s", hostSlice.Elem)
+		return nil, "", typeError(expr.Args[0].Pos(), "gpu.from element type must be int, int32, float, or float32, got %s", hostSlice.Elem)
 	}
 	bufferType := &ast.GPUBufferType{Elem: hostSlice.Elem}
 	c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallFrom, BufferType: bufferType}
@@ -2964,6 +3024,7 @@ func (c *checker) checkGPULaunch(locals *scope, expr *ast.CallExpr, allowStateme
 			return nil, "", err
 		}
 		want := wantParams[i].Type
+		argType = c.coerceNil(arg, argType, want)
 		if !ast.TypeEqual(argType, want) {
 			return nil, "", typeError(arg.Pos(), "argument %d to kernel %s has type %s, want %s", i+1, kernel.Name, argType, want)
 		}
@@ -3027,6 +3088,20 @@ func originForStdlibResult(origin stdlib.ResultOrigin) Origin {
 	}
 }
 
+func isNumericType(typ ast.Type) bool {
+	return ast.IsNumericType(typ)
+}
+
+func numericConversionType(pos token.Position, target ast.Type, value ast.Type) (ast.Type, error) {
+	if !isNumericType(target) {
+		return nil, typeError(pos, "cannot convert to non-numeric type %s", target)
+	}
+	if !isNumericType(value) {
+		return nil, typeError(pos, "cannot convert %s to %s", value, target)
+	}
+	return target, nil
+}
+
 func unaryType(pos token.Position, operator string, operand ast.Type) (ast.Type, error) {
 	switch operator {
 	case "!":
@@ -3035,10 +3110,10 @@ func unaryType(pos token.Position, operator string, operand ast.Type) (ast.Type,
 		}
 		return nil, typeError(pos, "operator %q requires a bool operand, got %s", operator, operand)
 	case "-":
-		if ast.TypeEqual(operand, ast.IntType) || ast.TypeEqual(operand, ast.FloatType) {
+		if ast.IsNumericType(operand) {
 			return operand, nil
 		}
-		return nil, typeError(pos, "operator %q requires an int or float operand, got %s", operator, operand)
+		return nil, typeError(pos, "operator %q requires a numeric operand, got %s", operator, operand)
 	default:
 		return nil, typeError(pos, "unsupported operator %q", operator)
 	}
@@ -3050,11 +3125,8 @@ func binaryType(pos token.Position, operator string, leftType ast.Type, rightTyp
 		if ast.TypeEqual(leftType, ast.StringType) && ast.TypeEqual(rightType, ast.StringType) {
 			return ast.StringType, nil
 		}
-		if ast.TypeEqual(leftType, ast.IntType) && ast.TypeEqual(rightType, ast.IntType) {
-			return ast.IntType, nil
-		}
-		if ast.TypeEqual(leftType, ast.FloatType) && ast.TypeEqual(rightType, ast.FloatType) {
-			return ast.FloatType, nil
+		if ast.TypeEqual(leftType, rightType) && ast.IsNumericType(leftType) {
+			return leftType, nil
 		}
 		return nil, typeError(pos, "operator %q requires matching numeric operands or string operands, got %s and %s", operator, leftType, rightType)
 	case "&&", "||":
@@ -3063,16 +3135,13 @@ func binaryType(pos token.Position, operator string, leftType ast.Type, rightTyp
 		}
 		return nil, typeError(pos, "operator %q requires bool operands, got %s and %s", operator, leftType, rightType)
 	case "%":
-		if ast.TypeEqual(leftType, ast.IntType) && ast.TypeEqual(rightType, ast.IntType) {
-			return ast.IntType, nil
+		if ast.TypeEqual(leftType, rightType) && ast.IsIntType(leftType) {
+			return leftType, nil
 		}
-		return nil, typeError(pos, "operator %q requires int operands, got %s and %s", operator, leftType, rightType)
+		return nil, typeError(pos, "operator %q requires matching integer operands, got %s and %s", operator, leftType, rightType)
 	case "-", "*", "/":
-		if ast.TypeEqual(leftType, ast.IntType) && ast.TypeEqual(rightType, ast.IntType) {
-			return ast.IntType, nil
-		}
-		if ast.TypeEqual(leftType, ast.FloatType) && ast.TypeEqual(rightType, ast.FloatType) {
-			return ast.FloatType, nil
+		if ast.TypeEqual(leftType, rightType) && ast.IsNumericType(leftType) {
+			return leftType, nil
 		}
 		return nil, typeError(pos, "operator %q requires matching numeric operands, got %s and %s", operator, leftType, rightType)
 	case "==", "!=":
@@ -3081,7 +3150,7 @@ func binaryType(pos token.Position, operator string, leftType ast.Type, rightTyp
 		}
 		return nil, typeError(pos, "operator %q requires matching comparable operands, got %s and %s", operator, leftType, rightType)
 	case "<", "<=", ">", ">=":
-		if ast.TypeEqual(leftType, rightType) && (ast.TypeEqual(leftType, ast.IntType) || ast.TypeEqual(leftType, ast.FloatType)) {
+		if ast.TypeEqual(leftType, rightType) && ast.IsNumericType(leftType) {
 			return ast.BoolType, nil
 		}
 		return nil, typeError(pos, "operator %q requires matching numeric operands, got %s and %s", operator, leftType, rightType)
@@ -3103,8 +3172,7 @@ func comparableType(typ ast.Type) bool {
 }
 
 func printableType(typ ast.Type) bool {
-	return ast.TypeEqual(typ, ast.IntType) ||
-		ast.TypeEqual(typ, ast.FloatType) ||
+	return ast.IsNumericType(typ) ||
 		ast.TypeEqual(typ, ast.StringType) ||
 		ast.TypeEqual(typ, ast.BoolType) ||
 		ast.TypeEqual(typ, ast.ErrorType)
@@ -3330,7 +3398,7 @@ func (c *checker) checkMutableArgument(param ast.Param, arg ast.Expression) erro
 }
 
 func validMapKeyType(typ ast.Type) bool {
-	if ast.TypeEqual(typ, ast.IntType) || ast.TypeEqual(typ, ast.StringType) || ast.TypeEqual(typ, ast.BoolType) {
+	if ast.IsIntType(typ) || ast.TypeEqual(typ, ast.StringType) || ast.TypeEqual(typ, ast.BoolType) {
 		return true
 	}
 	_, isPtr := typ.(*ast.PointerType)
@@ -3403,7 +3471,7 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 			c.firstGPUUse = &pos
 		}
 		if !gpuScalarType(typ.Elem) {
-			return typeError(pos, "gpu.Buffer element type must be int or float, got %s", typ.Elem)
+			return typeError(pos, "gpu.Buffer element type must be int, int32, float, or float32, got %s", typ.Elem)
 		}
 		return nil
 	case *ast.TupleType:
@@ -3435,11 +3503,11 @@ func (c *checker) validateReturnType(pos token.Position, typ ast.Type) error {
 }
 
 func gpuScalarType(typ ast.Type) bool {
-	return ast.TypeEqual(typ, ast.IntType) || ast.TypeEqual(typ, ast.FloatType)
+	return ast.IsNumericType(typ)
 }
 
 func kernelLocalType(typ ast.Type) bool {
-	return ast.TypeEqual(typ, ast.IntType) || ast.TypeEqual(typ, ast.FloatType) || ast.TypeEqual(typ, ast.BoolType)
+	return ast.IsNumericType(typ) || ast.TypeEqual(typ, ast.BoolType)
 }
 
 func typeError(pos token.Position, format string, args ...any) error {

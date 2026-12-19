@@ -602,6 +602,16 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			return emittedExpr{}, err
 		}
 		return emittedExpr{prelude: arg.prelude, value: fmt.Sprintf("%s(%s)", mathFuncName(expr.Kind), arg.value)}, nil
+	case *ir.ConvertExpr:
+		val, err := e.emitOrderedOperand(expr.Value, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		converted, err := emitConvertValue(expr.TargetType, expr.Value.Type(), val.value)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: val.prelude, value: converted}, nil
 	case *ir.UnaryExpr:
 		if expr.Operator == "&" {
 			if _, ok := expr.Operand.(*ir.StructLiteral); ok {
@@ -929,6 +939,13 @@ func exprHasSideEffect(expr ir.Expr) bool {
 		return exprHasSideEffect(expr.Len)
 	case *ir.CloneExpr:
 		return exprHasSideEffect(expr.Value)
+	case *ir.ConvertExpr:
+		if ast.IsIntType(expr.TargetType) && !ast.TypeEqual(expr.TargetType, expr.Value.Type()) {
+			if ast.IsFloatType(expr.Value.Type()) || ast.TypeEqual(expr.TargetType, ast.Int32Type) {
+				return true
+			}
+		}
+		return exprHasSideEffect(expr.Value)
 	case *ir.UnaryExpr:
 		if expr.Operator == "*" || expr.Operator == "&" {
 			return true
@@ -951,8 +968,14 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	case *ir.IdentExpr:
 		return localValue(expr.Name, expr.Local), nil
 	case *ir.IntLiteral:
+		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
+			return int32Literal(expr.Value), nil
+		}
 		return intLiteral(expr.Value), nil
 	case *ir.FloatLiteral:
+		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
+			return float32Literal(expr.Value), nil
+		}
 		return expr.Value, nil
 	case *ir.StringLiteral:
 		return fmt.Sprintf("RT_LIT(rt_string, (const uint8_t*)%s, %d)", cStringLiteral(expr.Value), len(expr.Value)), nil
@@ -1310,6 +1333,12 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("%s(%s)", mathFuncName(expr.Kind), arg), nil
+	case *ir.ConvertExpr:
+		val, err := emitExpr(expr.Value, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return emitConvertValue(expr.TargetType, expr.Value.Type(), val)
 	case *ir.UnaryExpr:
 		operand, err := emitExpr(expr.Operand, targetArena)
 		if err != nil {
@@ -1381,6 +1410,37 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	}
 }
 
+func emitConvertValue(targetType ast.Type, sourceType ast.Type, value string) (string, error) {
+	if ast.TypeEqual(targetType, sourceType) {
+		return value, nil
+	}
+	switch {
+	case ast.TypeEqual(targetType, ast.FloatType):
+		return fmt.Sprintf("((double)(%s))", value), nil
+	case ast.TypeEqual(targetType, ast.Float32Type):
+		return fmt.Sprintf("((float)(%s))", value), nil
+	case ast.TypeEqual(targetType, ast.IntType):
+		switch {
+		case ast.TypeEqual(sourceType, ast.Int32Type):
+			return fmt.Sprintf("((int64_t)(%s))", value), nil
+		case ast.TypeEqual(sourceType, ast.FloatType):
+			return fmt.Sprintf("rt_float_to_int(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Float32Type):
+			return fmt.Sprintf("rt_float32_to_int(%s)", value), nil
+		}
+	case ast.TypeEqual(targetType, ast.Int32Type):
+		switch {
+		case ast.TypeEqual(sourceType, ast.IntType):
+			return fmt.Sprintf("rt_int_to_int32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.FloatType):
+			return fmt.Sprintf("rt_float_to_int32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Float32Type):
+			return fmt.Sprintf("rt_float32_to_int32(%s)", value), nil
+		}
+	}
+	return "", fmt.Errorf("unsupported conversion from %s to %s", sourceType, targetType)
+}
+
 func emitUnaryValue(operator string, typ ast.Type, operand string) string {
 	switch operator {
 	case "!":
@@ -1388,6 +1448,9 @@ func emitUnaryValue(operator string, typ ast.Type, operand string) string {
 	case "-":
 		if ast.TypeEqual(typ, ast.IntType) {
 			return fmt.Sprintf("rt_sub_i64(0, %s)", operand)
+		}
+		if ast.TypeEqual(typ, ast.Int32Type) {
+			return fmt.Sprintf("rt_sub_i32(0, %s)", operand)
 		}
 		return fmt.Sprintf("-(%s)", operand)
 	default:
@@ -1411,6 +1474,11 @@ func emitBinaryExprValue(expr *ir.BinaryExpr, targetArena string, left string, r
 	}
 	if ast.TypeEqual(expr.Type(), ast.IntType) {
 		if helper, ok := checkedArithmeticHelper(expr.Operator); ok {
+			return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
+		}
+	}
+	if ast.TypeEqual(expr.Type(), ast.Int32Type) {
+		if helper, ok := checkedArithmeticHelper32(expr.Operator); ok {
 			return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
 		}
 	}
@@ -1477,6 +1545,23 @@ func checkedArithmeticHelper(operator string) (string, bool) {
 		return "rt_div_i64", true
 	case "%":
 		return "rt_rem_i64", true
+	default:
+		return "", false
+	}
+}
+
+func checkedArithmeticHelper32(operator string) (string, bool) {
+	switch operator {
+	case "+":
+		return "rt_add_i32", true
+	case "-":
+		return "rt_sub_i32", true
+	case "*":
+		return "rt_mul_i32", true
+	case "/":
+		return "rt_div_i32", true
+	case "%":
+		return "rt_rem_i32", true
 	default:
 		return "", false
 	}

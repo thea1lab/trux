@@ -29,8 +29,12 @@ func emitDefaultValueForProgram(program *ir.Program, typ ast.Type, targetArena s
 		switch {
 		case ast.TypeEqual(t, ast.IntType):
 			return "0", nil
+		case ast.TypeEqual(t, ast.Int32Type):
+			return "((int32_t)0)", nil
 		case ast.TypeEqual(t, ast.FloatType):
 			return "0.0", nil
+		case ast.TypeEqual(t, ast.Float32Type):
+			return "0.0f", nil
 		case ast.TypeEqual(t, ast.BoolType):
 			return "false", nil
 		case ast.TypeEqual(t, ast.StringType):
@@ -102,8 +106,12 @@ func emitType(typ ast.Type) (string, error) {
 		switch {
 		case ast.TypeEqual(typ, ast.IntType):
 			return "int64_t", nil
+		case ast.TypeEqual(typ, ast.Int32Type):
+			return "int32_t", nil
 		case ast.TypeEqual(typ, ast.FloatType):
 			return "double", nil
+		case ast.TypeEqual(typ, ast.Float32Type):
+			return "float", nil
 		case ast.TypeEqual(typ, ast.StringType):
 			return "rt_string", nil
 		case ast.TypeEqual(typ, ast.BoolType):
@@ -297,8 +305,12 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 		switch {
 		case ast.TypeEqual(typ, ast.IntType):
 			return "int", nil
+		case ast.TypeEqual(typ, ast.Int32Type):
+			return "int32", nil
 		case ast.TypeEqual(typ, ast.FloatType):
 			return "float", nil
+		case ast.TypeEqual(typ, ast.Float32Type):
+			return "float32", nil
 		case ast.TypeEqual(typ, ast.BoolType):
 			return "bool", nil
 		case ast.TypeEqual(typ, ast.StringType):
@@ -354,7 +366,9 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 
 func isBuiltinCollectionElem(typ ast.Type) bool {
 	return ast.TypeEqual(typ, ast.IntType) ||
+		ast.TypeEqual(typ, ast.Int32Type) ||
 		ast.TypeEqual(typ, ast.FloatType) ||
+		ast.TypeEqual(typ, ast.Float32Type) ||
 		ast.TypeEqual(typ, ast.BoolType) ||
 		ast.TypeEqual(typ, ast.StringType)
 }
@@ -375,6 +389,8 @@ func mapKeyHelpers(keyType ast.Type) (string, string, error) {
 	switch {
 	case ast.TypeEqual(keyType, ast.IntType):
 		return "rt_eq_int", "rt_hash_int", nil
+	case ast.TypeEqual(keyType, ast.Int32Type):
+		return "rt_eq_int32", "rt_hash_int32", nil
 	case ast.TypeEqual(keyType, ast.BoolType):
 		return "rt_eq_bool", "rt_hash_bool", nil
 	case ast.TypeEqual(keyType, ast.StringType):
@@ -397,8 +413,12 @@ func emitStaticZeroValue(program *ir.Program, typ ast.Type) (string, error) {
 		switch {
 		case ast.TypeEqual(t, ast.IntType):
 			return "0", nil
+		case ast.TypeEqual(t, ast.Int32Type):
+			return "((int32_t)0)", nil
 		case ast.TypeEqual(t, ast.FloatType):
 			return "0.0", nil
+		case ast.TypeEqual(t, ast.Float32Type):
+			return "0.0f", nil
 		case ast.TypeEqual(t, ast.BoolType):
 			return "false", nil
 		case ast.TypeEqual(t, ast.StringType):
@@ -445,7 +465,7 @@ func emitStaticZeroValue(program *ir.Program, typ ast.Type) (string, error) {
 func emitCloneValueExpr(typ ast.Type, arenaExpr string, valueExpr string) (string, error) {
 	switch t := typ.(type) {
 	case ast.ScalarType:
-		if ast.TypeEqual(typ, ast.IntType) || ast.TypeEqual(typ, ast.FloatType) || ast.TypeEqual(typ, ast.BoolType) {
+		if ast.IsNumericType(typ) || ast.TypeEqual(typ, ast.BoolType) {
 			return valueExpr, nil
 		}
 	case *ast.GPUBufferType:

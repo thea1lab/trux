@@ -433,6 +433,11 @@ func (k *kernelAccesses) parseAffine(fn *Func, expr Expr, depth int) (affineInde
 			return affineIndex{offset: paramUniform(e.Name)}, "", true
 		}
 		return k.parseAffine(fn, def, depth+1)
+	case *ConvertExpr:
+		if ast.TypeEqual(e.TargetType, ast.IntType) && ast.TypeEqual(e.Value.Type(), ast.IntType) {
+			return k.parseAffine(fn, e.Value, depth+1)
+		}
+		return affineIndex{}, fmt.Sprintf("uses numeric conversion to %s", e.TargetType), false
 	case *UnaryExpr:
 		inner, reason, ok := k.parseAffine(fn, e.Operand, depth+1)
 		if !ok {

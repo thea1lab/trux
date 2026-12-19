@@ -493,6 +493,8 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 			}
 		}
 		return true
+	case *ConvertExpr:
+		return exprNeedsFrame(expr.Value)
 	case *UnaryExpr:
 		if expr.Operator == "&" {
 			if lit, ok := expr.Operand.(*StructLiteral); ok {
@@ -953,6 +955,8 @@ func exprNeedsFrame(expr Expr) bool {
 			return true
 		}
 		return exprNeedsFrame(expr.Left) || exprNeedsFrame(expr.Right)
+	case *ConvertExpr:
+		return exprNeedsFrame(expr.Value)
 	case *UnaryExpr:
 		if expr.Operator == "&" {
 			return true
@@ -1325,6 +1329,8 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			return reason
 		}
 		return exprPublishReason(program, expr.Right, declared, tainted)
+	case *ConvertExpr:
+		return exprPublishReason(program, expr.Value, declared, tainted)
 	case *UnaryExpr:
 		return exprPublishReason(program, expr.Operand, declared, tainted)
 	case *LenExpr:
@@ -1436,6 +1442,8 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
 		}
+		return false
+	case *ConvertExpr:
 		return false
 	case *UnaryExpr:
 		return expr.Operator == "&" || IsDynamicType(expr.Type())

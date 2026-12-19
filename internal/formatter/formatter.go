@@ -198,7 +198,7 @@ func needsSpace(tokens []token.Token, index int, prevprev token.Token, prev toke
 		return false
 	}
 
-	if curr.Type == token.LParen && prev.Type == token.Ident {
+	if curr.Type == token.LParen && (prev.Type == token.Ident || isTypeToken(prev.Type)) {
 		return false
 	}
 
@@ -442,7 +442,7 @@ func isCollectionLiteralOpenBrace(tokens []token.Token, lbrace int) bool {
 	switch prev := tokens[lbrace-1]; prev.Type {
 	case token.RBracket:
 		return true
-	case token.IntType, token.FloatType, token.StringType, token.BoolType, token.ErrorType:
+	case token.IntType, token.Int32Type, token.FloatType, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
 		return lbrace >= 2 && (tokens[lbrace-2].Type == token.RBracket || tokens[lbrace-2].Type == token.Asterisk)
 	case token.Ident:
 		if lbrace >= 2 && (tokens[lbrace-2].Type == token.RBracket || tokens[lbrace-2].Type == token.Asterisk || tokens[lbrace-2].Type == token.Dot) {
@@ -580,7 +580,7 @@ func isOperator(typ token.Type) bool {
 
 func isTypeToken(typ token.Type) bool {
 	switch typ {
-	case token.IntType, token.FloatType, token.StringType, token.BoolType, token.ErrorType:
+	case token.IntType, token.Int32Type, token.FloatType, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
 		return true
 	default:
 		return false

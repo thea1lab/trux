@@ -67,12 +67,26 @@ type Type interface {
 type ScalarType string
 
 const (
-	IntType    ScalarType = "int"
-	FloatType  ScalarType = "float"
-	StringType ScalarType = "string"
-	BoolType   ScalarType = "bool"
-	ErrorType  ScalarType = "error"
+	IntType     ScalarType = "int"
+	Int32Type   ScalarType = "int32"
+	FloatType   ScalarType = "float"
+	Float32Type ScalarType = "float32"
+	StringType  ScalarType = "string"
+	BoolType    ScalarType = "bool"
+	ErrorType   ScalarType = "error"
 )
+
+func IsIntType(t Type) bool {
+	return TypeEqual(t, IntType) || TypeEqual(t, Int32Type)
+}
+
+func IsFloatType(t Type) bool {
+	return TypeEqual(t, FloatType) || TypeEqual(t, Float32Type)
+}
+
+func IsNumericType(t Type) bool {
+	return IsIntType(t) || IsFloatType(t)
+}
 
 func (t ScalarType) String() string { return string(t) }
 
@@ -543,6 +557,16 @@ func (e *CallExpr) TargetName() string {
 
 	return e.Callee
 }
+
+type ConvertExpr struct {
+	Start      token.Position
+	TargetType Type
+	Value      Expression
+}
+
+func (e *ConvertExpr) Pos() token.Position { return e.Start }
+
+func (*ConvertExpr) expressionNode() {}
 
 type UnaryExpr struct {
 	Start    token.Position

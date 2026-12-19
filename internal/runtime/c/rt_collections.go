@@ -1,7 +1,9 @@
 package c
 
 const rtCollectionsSource = `#define RT_CLONE_VALUE_int(ARENA, VALUE) (VALUE)
+#define RT_CLONE_VALUE_int32(ARENA, VALUE) (VALUE)
 #define RT_CLONE_VALUE_float(ARENA, VALUE) (VALUE)
+#define RT_CLONE_VALUE_float32(ARENA, VALUE) (VALUE)
 #define RT_CLONE_VALUE_bool(ARENA, VALUE) (VALUE)
 #define RT_CLONE_VALUE_string(ARENA, VALUE) rt_string_clone((ARENA), (VALUE))
 #define RT_CLONE_VALUE_error(ARENA, VALUE) rt_error_clone((ARENA), (VALUE))
@@ -199,7 +201,9 @@ static RT_UNUSED void rt_list_##NAME##_append(rt_list_##NAME* list, CTYPE elem) 
 }
 
 RT_DEFINE_COLLECTIONS(int, int64_t)
+RT_DEFINE_COLLECTIONS(int32, int32_t)
 RT_DEFINE_COLLECTIONS(float, double)
+RT_DEFINE_COLLECTIONS(float32, float)
 RT_DEFINE_COLLECTIONS(bool, bool)
 RT_DEFINE_COLLECTIONS(string, rt_string)
 
@@ -211,6 +215,14 @@ static RT_UNUSED uint64_t rt_hash_int(int64_t key) {
 }
 
 static RT_UNUSED bool rt_eq_int(int64_t a, int64_t b) {
+    return a == b;
+}
+
+static RT_UNUSED uint64_t rt_hash_int32(int32_t key) {
+    return rt_hash_int((int64_t)key);
+}
+
+static RT_UNUSED bool rt_eq_int32(int32_t a, int32_t b) {
     return a == b;
 }
 

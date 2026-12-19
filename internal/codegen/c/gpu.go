@@ -352,14 +352,26 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 	case *ir.IdentExpr:
 		return mangleIdent(expr.Name), nil
 	case *ir.IntLiteral:
+		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
+			return int32Literal(expr.Value), nil
+		}
 		return intLiteral(expr.Value), nil
 	case *ir.FloatLiteral:
+		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
+			return float32Literal(expr.Value), nil
+		}
 		return expr.Value, nil
 	case *ir.BoolLiteral:
 		if expr.Value {
 			return "true", nil
 		}
 		return "false", nil
+	case *ir.ConvertExpr:
+		val, err := emitKernelExpr(expr.Value)
+		if err != nil {
+			return "", err
+		}
+		return emitConvertValue(expr.TargetType, expr.Value.Type(), val)
 	case *ir.UnaryExpr:
 		operand, err := emitKernelExpr(expr.Operand)
 		if err != nil {
@@ -380,6 +392,11 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 				return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
 			}
 		}
+		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
+			if helper, ok := checkedArithmeticHelper32(expr.Operator); ok {
+				return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
+			}
+		}
 		return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
 	case *ir.IndexExpr:
 		return emitKernelIndex(expr, false)
@@ -390,11 +407,17 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
+			return fmt.Sprintf("expf(%s)", arg), nil
+		}
 		return fmt.Sprintf("exp(%s)", arg), nil
 	case *ir.GPUSqrtExpr:
 		arg, err := emitKernelExpr(expr.Arg)
 		if err != nil {
 			return "", err
+		}
+		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
+			return fmt.Sprintf("sqrtf(%s)", arg), nil
 		}
 		return fmt.Sprintf("sqrt(%s)", arg), nil
 	default:
@@ -493,8 +516,12 @@ func gpuElemName(typ ast.Type) (string, error) {
 	switch {
 	case ast.TypeEqual(typ, ast.IntType):
 		return "int", nil
+	case ast.TypeEqual(typ, ast.Int32Type):
+		return "int32", nil
 	case ast.TypeEqual(typ, ast.FloatType):
 		return "float", nil
+	case ast.TypeEqual(typ, ast.Float32Type):
+		return "float32", nil
 	default:
 		return "", fmt.Errorf("unsupported gpu buffer element type %s", typ)
 	}

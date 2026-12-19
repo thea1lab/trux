@@ -35,6 +35,17 @@ func intLiteral(value string) string {
 	return value
 }
 
+func int32Literal(value string) string {
+	if value == "-2147483648" {
+		return "INT32_MIN"
+	}
+	return fmt.Sprintf("((int32_t)%s)", value)
+}
+
+func float32Literal(value string) string {
+	return value + "f"
+}
+
 type funcEmitter struct {
 	gpuAllocation bool
 	program       *ir.Program
@@ -817,8 +828,12 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			switch {
 			case ast.TypeEqual(stmt.Types[i], ast.IntType):
 				fmt.Fprintf(out, "%srt_print_int(%s);\n", indent, arg.value)
+			case ast.TypeEqual(stmt.Types[i], ast.Int32Type):
+				fmt.Fprintf(out, "%srt_print_int32(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.FloatType):
 				fmt.Fprintf(out, "%srt_print_float(%s);\n", indent, arg.value)
+			case ast.TypeEqual(stmt.Types[i], ast.Float32Type):
+				fmt.Fprintf(out, "%srt_print_float32(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.StringType):
 				fmt.Fprintf(out, "%srt_print_string(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.BoolType):

@@ -362,8 +362,12 @@ func (p *Parser) parseType() (ast.Type, error) {
 		return &ast.StructType{Name: first.Lexeme}, nil
 	case p.match(token.IntType):
 		return ast.IntType, nil
+	case p.match(token.Int32Type):
+		return ast.Int32Type, nil
 	case p.match(token.FloatType):
 		return ast.FloatType, nil
+	case p.match(token.Float32Type):
+		return ast.Float32Type, nil
 	case p.match(token.StringType):
 		return ast.StringType, nil
 	case p.match(token.BoolType):
@@ -937,6 +941,40 @@ func (p *Parser) parsePrimary() (ast.Expression, error) {
 	case p.check(token.Nil):
 		tok := p.advance()
 		return &ast.NilLiteral{Start: tok.Pos}, nil
+	case p.check(token.IntType), p.check(token.Int32Type), p.check(token.FloatType), p.check(token.Float32Type):
+		tok := p.advance()
+		var targetType ast.Type
+		switch tok.Type {
+		case token.IntType:
+			targetType = ast.IntType
+		case token.Int32Type:
+			targetType = ast.Int32Type
+		case token.FloatType:
+			targetType = ast.FloatType
+		case token.Float32Type:
+			targetType = ast.Float32Type
+		}
+		if _, err := p.expect(token.LParen); err != nil {
+			return nil, err
+		}
+		prevCond := p.inConditionHeader
+		p.inConditionHeader = false
+		if p.check(token.RParen) {
+			p.inConditionHeader = prevCond
+			return nil, p.errorf(p.current(), "conversion to %s expects 1 argument, got 0", targetType)
+		}
+		value, err := p.parseExpression(0)
+		p.inConditionHeader = prevCond
+		if err != nil {
+			return nil, err
+		}
+		if p.check(token.Comma) {
+			return nil, p.errorf(p.current(), "conversion to %s expects 1 argument", targetType)
+		}
+		if _, err := p.expect(token.RParen); err != nil {
+			return nil, err
+		}
+		return &ast.ConvertExpr{Start: tok.Pos, TargetType: targetType, Value: value}, nil
 	case p.check(token.Ident):
 		ident := p.advance()
 		if ident.Lexeme == "new" && p.match(token.LParen) {
