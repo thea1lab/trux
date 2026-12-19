@@ -586,6 +586,29 @@ func (p *Parser) parseType() (ast.Type, error) {
 		return ast.BoolType, nil
 	case p.match(token.ErrorType):
 		return ast.ErrorType, nil
+	case p.match(token.Func):
+		if _, err := p.expect(token.LParen); err != nil {
+			return nil, err
+		}
+		var params []ast.Type
+		for !p.check(token.RParen) {
+			arg, err := p.parseType()
+			if err != nil {
+				return nil, err
+			}
+			params = append(params, arg)
+			if !p.match(token.Comma) {
+				break
+			}
+		}
+		if _, err := p.expect(token.RParen); err != nil {
+			return nil, err
+		}
+		result, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.FunctionType{Params: params, Result: result}, nil
 	case p.match(token.LParen):
 		var types []ast.Type
 		for !p.check(token.RParen) && !p.check(token.EOF) {

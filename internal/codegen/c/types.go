@@ -112,6 +112,12 @@ func emitDefaultValueForProgram(program *ir.Program, typ ast.Type, targetArena s
 
 func emitType(typ ast.Type) (string, error) {
 	switch typ := typ.(type) {
+	case *ast.FunctionType:
+		name := "trux_callback_" + typ.Result.String()
+		for _, arg := range typ.Params {
+			name += "_" + arg.String()
+		}
+		return name, nil
 	case ast.ScalarType:
 		switch {
 		case ast.TypeEqual(typ, ast.IntType):
@@ -532,6 +538,24 @@ func emitCloneValueExpr(typ ast.Type, arenaExpr string, valueExpr string) (strin
 }
 
 func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
+	for _, typ := range program.UsedTypes {
+		if callback, ok := typ.(*ast.FunctionType); ok {
+			name, _ := emitType(callback)
+			result, err := emitType(callback.Result)
+			if err != nil {
+				return err
+			}
+			args := []string{"rt_context*", "rt_arena*"}
+			for _, param := range callback.Params {
+				arg, err := emitType(param)
+				if err != nil {
+					return err
+				}
+				args = append(args, arg)
+			}
+			fmt.Fprintf(out, "typedef %s (*%s)(%s);\n", result, name, strings.Join(args, ", "))
+		}
+	}
 	seenStructs := map[string]bool{}
 	var structOrder []semtypes.StructSig
 	seenPtrs := map[string]bool{}

@@ -277,6 +277,9 @@ func (c *checker) run() {
 }
 
 func (c *checker) domain(t ast.Type, id int) value {
+	if _, ok := t.(*ast.FunctionType); ok {
+		return value{lo: 1, hi: int64(len(c.input.Functions)), source: id}
+	}
 	if record, ok := t.(*ast.StructType); ok {
 		return c.recordDomain(record, id)
 	}
@@ -881,6 +884,13 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return truth(x.Value)
 	case *ir.EnumLiteral:
 		return point(x.Ordinal)
+	case *ir.FunctionRef:
+		for i, fn := range c.input.Functions {
+			if fn.Name == x.Name {
+				return point(int64(i + 1))
+			}
+		}
+		c.stop("unknown callback " + x.Name)
 	case *ir.IdentExpr:
 		i := s.find(x.Name)
 		c.charge(len(s) - i)
@@ -998,6 +1008,44 @@ func (c *checker) identify(v value, op string, a, b value) value {
 }
 
 func (c *checker) call(s scope, x *ir.CallExpr) value {
+	if x.Callback != nil {
+		return c.callback(s, x)
+	}
+	return c.directCall(s, x, nil)
+}
+
+// Function values are indices into the closed program. An unknown parameter
+// ranges over every address-taken function of the same signature.
+func (c *checker) callback(s scope, x *ir.CallExpr) value {
+	target := c.eval(s, x.Callback)
+	args := make([]value, len(x.Args))
+	for i, arg := range x.Args {
+		args[i] = c.eval(s, arg)
+	}
+	var result value
+	found := false
+	for i, fn := range c.input.Functions {
+		c.charge(1)
+		slot := int64(i + 1)
+		if slot < target.lo || slot > target.hi || c.input.Callbacks[fn.Name] == nil || !ast.TypeEqual(x.Callback.Type(), c.input.Callbacks[fn.Name]) {
+			continue
+		}
+		call := *x
+		call.Callee, call.Callback = fn.Name, nil
+		v := c.directCall(s, &call, args)
+		if found {
+			result = join(result, v)
+		} else {
+			result, found = v, true
+		}
+	}
+	if !found {
+		c.stop("no matching callback target")
+	}
+	return result
+}
+
+func (c *checker) directCall(s scope, x *ir.CallExpr, values []value) value {
 	if c.roles[x.Callee] != 0 || x.Callee == "main" {
 		c.stop("direct callback or entry call")
 	}
@@ -1010,7 +1058,9 @@ func (c *checker) call(s scope, x *ir.CallExpr) value {
 	}
 	args := make(scope, len(x.Args), len(x.Args)+1)
 	for i, a := range x.Args {
-		if g := c.readGrid(s, a, false); g != nil && tables(f) {
+		if values != nil {
+			args[i] = binding{f.Params[i].Name, values[i]}
+		} else if g := c.readGrid(s, a, false); g != nil && tables(f) {
 			args[i] = binding{f.Params[i].Name, value{grid: &grid{op: "table", w: g.length(), h: 1, elem: g.elem}}}
 		} else {
 			args[i] = binding{f.Params[i].Name, c.eval(s, a)}

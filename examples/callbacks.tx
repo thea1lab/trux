@@ -1,0 +1,37 @@
+package main
+
+func passing(score int) bool
+  ensures result == (score >= 60)
+{
+  return score >= 60
+}
+
+func honors(score int) bool
+  ensures result == (score >= 90)
+{
+  return score >= 90
+}
+
+func countScores(scores list[int], accept func(int) bool) int
+  requires len(scores) <= 10
+  ensures result >= 0 && result <= len(scores)
+{
+  let count int = 0
+  for let i int = 0; i < len(scores); i = i + 1 {
+    if accept(scores[i]) {
+      count = count + 1
+    }
+  }
+  return count
+}
+
+func main() int
+  ensures result == 0
+{
+  let scores list[int] = list[int]{49, 60, 89, 95}
+  let rule func(int) bool = passing
+  print(countScores(scores, rule))
+  rule = honors
+  print(countScores(scores, rule))
+  return 0
+}

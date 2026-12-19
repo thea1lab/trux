@@ -551,7 +551,15 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			prelude = append(prelude, arg.prelude...)
 			values = append(values, arg.value)
 		}
-		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", mangleFunc(expr.Callee), strings.Join(values, ", "))}, nil
+		target := mangleFunc(expr.Callee)
+		if expr.Callback != nil {
+			var err error
+			target, err = emitExpr(expr.Callback, callResultArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", target, strings.Join(values, ", "))}, nil
 	case *ir.SQLiteCallExpr:
 		args := make([]emittedExpr, 0, len(expr.Args))
 		callResultArena := e.scratch
@@ -1347,6 +1355,8 @@ func exprHasSideEffect(expr ir.Expr) bool {
 
 func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	switch expr := expr.(type) {
+	case *ir.FunctionRef:
+		return mangleFunc(expr.Name), nil
 	case *ir.IdentExpr:
 		return localValue(expr.Name, expr.Local), nil
 	case *ir.DeferArgExpr:
@@ -1658,7 +1668,15 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			}
 			args = append(args, emitArg)
 		}
-		return fmt.Sprintf("%s(%s)", mangleFunc(expr.Callee), strings.Join(args, ", ")), nil
+		target := mangleFunc(expr.Callee)
+		if expr.Callback != nil {
+			var err error
+			target, err = emitExpr(expr.Callback, callResultArena)
+			if err != nil {
+				return "", err
+			}
+		}
+		return fmt.Sprintf("%s(%s)", target, strings.Join(args, ", ")), nil
 	case *ir.SQLiteCallExpr:
 		callResultArena := frameArena
 		if isDynamicType(expr.Type()) {

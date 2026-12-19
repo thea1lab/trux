@@ -15,6 +15,7 @@ import (
 )
 
 type Program struct {
+	Callbacks map[string]*ast.FunctionType `json:",omitempty"`
 	NativeHeaders []string `json:",omitempty"`
 	GPUFunctions map[string]bool `json:",omitempty"`
 	PackageName  string
@@ -725,7 +726,17 @@ func (e *MakeExpr) Ownership() types.Origin { return e.Origin }
 
 func (*MakeExpr) exprNode() {}
 
+type FunctionRef struct {
+	Name string
+	Typ  *ast.FunctionType
+}
+
+func (e *FunctionRef) Type() ast.Type         { return e.Typ }
+func (*FunctionRef) Ownership() types.Origin { return types.OriginOwned }
+func (*FunctionRef) exprNode()               {}
+
 type CallExpr struct {
+	Callback   Expr `json:",omitempty"`
 	Callee     string
 	ReturnType ast.Type
 	Args       []Expr
@@ -1570,6 +1581,10 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
 	b.nativeHeaders = &out.NativeHeaders
+	out.Callbacks = make(map[string]*ast.FunctionType)
+	for ref, name := range b.info.FunctionRefs {
+		out.Callbacks[name] = b.info.ExprTypes[ref].(*ast.FunctionType)
+	}
 	out.UsesGPULibrary = b.info.UsesGPULibrary
 	if out.UsesHTTP && (len(b.info.Kernels) > 0 || out.UsesGPULibrary) {
 		b.callers = make(map[string][]string)
@@ -2184,6 +2199,9 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		origin = types.OriginUnknown
 	}
 	b.used.note(typ)
+	if name := b.info.FunctionRefs[expr]; name != "" {
+		return &FunctionRef{Name: name, Typ: typ.(*ast.FunctionType)}, nil
+	}
 
 	switch expr := expr.(type) {
 	case *ast.IntLiteral:
@@ -2510,6 +2528,21 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &ValuesExpr{Map: arg, MapType: mt, Typ: typ, Origin: origin}, nil
+		}
+		if callback := b.info.CallbackCalls[expr]; callback != nil {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			if b.callers != nil {
+				for ref, name := range b.info.FunctionRefs {
+					if ast.TypeEqual(callback, b.info.ExprTypes[ref]) {
+						b.callers[name] = append(b.callers[name], b.current)
+					}
+				}
+			}
+			target := &IdentExpr{Local: b.locals[expr.Callee], Name: expr.Callee, Typ: callback, Origin: types.OriginOwned}
+			return &CallExpr{Callback: target, ReturnType: typ, Args: args, Origin: origin}, nil
 		}
 		sig, ok := b.info.ResolvedCalls[expr]
 		if !ok {

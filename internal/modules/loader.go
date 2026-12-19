@@ -735,7 +735,7 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 
 func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, ctx resolutionContext) error {
 	switch typ := typ.(type) {
-	case nil, ast.ScalarType, ast.TypeParam:
+	case nil, ast.ScalarType, ast.TypeParam, *ast.FunctionType:
 		return nil
 	case *ast.ArrayType:
 		return l.rewriteType(unit, pos, typ.Elem, ctx)

@@ -217,6 +217,10 @@ func needsSpace(tokens []token.Token, index int, prevprev token.Token, prev toke
 		return false
 	}
 
+	if curr.Type == token.LParen && prev.Type == token.Func && prevprev.Type == token.Ident {
+		return false
+	}
+
 	if curr.Type == token.LParen && (prev.Type == token.Ident || prev.Type == token.RBracket || isTypeToken(prev.Type)) {
 		return false
 	}

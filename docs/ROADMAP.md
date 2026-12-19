@@ -336,7 +336,10 @@ The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value an
 
 **Interface decision.** The [scorebook](../examples/projects/scorebook/scores.tx) needs one concrete summary type. Its grading policy can vary through a function argument. A string builder and a SQLite statement both accumulate state, but only the statement requires explicit resource cleanup. Treating them as interchangeable would hide a lifetime requirement. Defer runtime interfaces until two concrete implementations need the same operations and ownership rules at a common call site.
 
-- [ ] APP-04. Add function values for callbacks and reusable algorithms.
+- [x] APP-04. Add function values for callbacks and reusable algorithms.
+
+[Function values](SPECS.md#function-values) let one [score counter](../examples/callbacks.tx) apply two grading policies. [Tests](../cmd/trux/callback_test.go) cover imported functions, deferred calls, signature mismatches and callback preconditions.
+
 - [ ] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.
 - [ ] APP-06. Define package manifests, dependency resolution and recursive directory packages.
 - [ ] APP-07. Add separate compilation and test incremental rebuilds across packages.

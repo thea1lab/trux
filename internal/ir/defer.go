@@ -89,6 +89,7 @@ func extractDeferArgs(action Stmt) ([]Expr, error) {
 	case *ExprStmt:
 		switch e := s.Expr.(type) {
 		case *CallExpr:
+			take(&e.Callback)
 			takeSlice(e.Args)
 		case *ListRemoveExpr:
 			take(&e.List)

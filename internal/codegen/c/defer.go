@@ -110,6 +110,7 @@ func setDeferArgIDs(stmt ir.Stmt, id int) {
 	case *ir.ExprStmt:
 		switch e := s.Expr.(type) {
 		case *ir.CallExpr:
+			mark(e.Callback)
 			markSlice(e.Args)
 		case *ir.ListRemoveExpr:
 			mark(e.List)

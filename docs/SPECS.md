@@ -259,6 +259,23 @@ arguments. Resolution uses its static type. Methods use function contracts,
 including conditions on receiver fields. Only `pub func` methods are
 available to direct imports. Method declarations cannot add type parameters.
 
+### Function values
+
+A parameter or local of type `func(int) bool` holds a named host function
+that takes one integer and returns a boolean. Write `func(int, int) int` for
+two inputs. Argument and result types must match exactly. Each must be
+numeric or boolean. A callback has one result and takes no mutable arguments.
+
+Use the function name without parentheses to pass it, including a public
+name such as `scores.passing`. Call a local or parameter with ordinary call
+syntax. Reassignment changes subsequent calls. A deferred call captures
+both the selected function and its arguments when the defer executes.
+
+The verifier checks the preconditions of every possible target. For a
+callback parameter it considers all functions of that signature used as
+values in the program. Function values have no captured environment.
+Entry points, kernels, device functions and methods cannot serve as callbacks.
+
 ### Generic functions
 
 An ordinary host function may declare one or more distinct type parameters

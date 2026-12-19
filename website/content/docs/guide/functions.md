@@ -65,6 +65,18 @@ Declare methods in the same package as their struct. Use `pub func` to
 make a method available to importers. A pointer receiver needs a pointer
 at the call site. See the [method rules](/docs/design-notes/specs/#struct-methods).
 
+## Function values
+
+Count scores with a rule supplied by the caller. The function name
+`passing` selects the rule. The expression `accept(scores[i])` applies it.
+
+{{< include "examples/callbacks.tx" "trux" >}}
+
+Three scores pass. After `rule = honors`, only 95 qualifies. Both rules
+have type `func(int) bool`. Callbacks take numeric or boolean arguments
+and return one numeric or boolean value. See the
+[verification rules](/docs/design-notes/specs/#function-values).
+
 ## Generic functions
 
 Put type parameters in brackets after the function name. `first[int]`

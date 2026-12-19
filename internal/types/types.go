@@ -33,6 +33,8 @@ type StructSig struct {
 }
 
 type Info struct {
+	FunctionRefs  map[ast.Expression]string
+	CallbackCalls map[*ast.CallExpr]*ast.FunctionType
 	TupleCopies   map[*ast.ReturnStmt][]bool
 	Funcs         map[string]FuncSig
 	Kernels       map[string]FuncSig
@@ -571,6 +573,8 @@ func Check(program *ast.Program) (*Info, error) {
 			Locals:        map[*ast.FuncDecl]map[string]ast.Type{},
 			ExprTypes:     map[ast.Expression]ast.Type{},
 			ExprOrigins:   map[ast.Expression]Origin{},
+			FunctionRefs: map[ast.Expression]string{},
+			CallbackCalls: map[*ast.CallExpr]*ast.FunctionType{},
 			ResolvedCalls: map[*ast.CallExpr]FuncSig{},
 			PrintCalls:    map[*ast.CallExpr][]ast.Type{},
 			AssertCalls:   map[*ast.CallExpr]struct{}{},
@@ -844,7 +848,7 @@ func (c *checker) collectFunctions(program *ast.Program) error {
 			}
 		}
 		for _, param := range fn.Params {
-			if err := c.validateType(param.Pos, param.Type); err != nil {
+			if err := c.validateBindingType(param.Pos, param.Type); err != nil {
 				return err
 			}
 			if err := validateMutableParam(fn, param); err != nil {
@@ -1232,7 +1236,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return err
 			}
 			if stmt.Type != nil {
-				if err := c.validateType(stmt.Start, stmt.Type); err != nil {
+				if err := c.validateBindingType(stmt.Start, stmt.Type); err != nil {
 					return err
 				}
 				valType = c.coerceNil(stmt.Value, valType, stmt.Type)
@@ -1246,7 +1250,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
 		}
 		if stmt.Type != nil {
-			if err := c.validateType(stmt.Start, stmt.Type); err != nil {
+			if err := c.validateBindingType(stmt.Start, stmt.Type); err != nil {
 				return err
 			}
 		} else if _, isNil := stmt.Value.(*ast.NilLiteral); isNil {
@@ -2489,8 +2493,14 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			c.setExpr(expr, val.Type, OriginOwned)
 			return val.Type, nil
 		}
+		if fn := c.functions[expr.Name]; fn != nil {
+			return c.functionRef(expr, fn)
+		}
 		return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
 	case *ast.FieldExpr:
+		if fn := c.functions[expr.ResolvedIdent]; fn != nil {
+			return c.functionRef(expr, fn)
+		}
 		if ref, isEnum, err := c.resolveEnumVariant(locals, expr); isEnum || err != nil {
 			if err != nil {
 				return nil, err
@@ -2730,6 +2740,14 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 			return nil, err
 		}
 		argTypes = append(argTypes, argType)
+	}
+
+	if expr.Package == "" {
+		if local, ok := locals.lookup(expr.Callee); ok {
+			if callback, ok := local.typ.(*ast.FunctionType); ok {
+				return c.checkCallback(expr, callback, argTypes)
+			}
+		}
 	}
 
 	if len(expr.MethodTargets)>0 {
@@ -4240,6 +4258,8 @@ func validMapKeyType(typ ast.Type) bool {
 
 func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 	switch typ := typ.(type) {
+	case *ast.FunctionType:
+		return typeError(pos, "function values are supported only as parameters and locals")
 	case ast.ScalarType:
 		return nil
 	case *ast.EnumType:

@@ -200,6 +200,18 @@ func (t *GPUBufferType) String() string {
 
 func (*GPUBufferType) typeNode() {}
 
+type FunctionType struct {
+	Params []Type
+	Result Type
+}
+
+func (*FunctionType) typeNode() {}
+
+func (t *FunctionType) String() string {
+	args := (&TupleType{Types: t.Params}).String()
+	return "func" + args + " " + t.Result.String()
+}
+
 type TupleType struct {
 	Types []Type
 }
@@ -314,6 +326,10 @@ func TypeEqual(left Type, right Type) bool {
 	case *MapType:
 		right, ok := right.(*MapType)
 		return ok && TypeEqual(left.Key, right.Key) && TypeEqual(left.Value, right.Value)
+	case *FunctionType:
+		right, ok := right.(*FunctionType)
+		return ok && TypeEqual(left.Result, right.Result) &&
+			TypeEqual(&TupleType{Types: left.Params}, &TupleType{Types: right.Params})
 	case *TupleType:
 		right, ok := right.(*TupleType)
 		if !ok || len(left.Types) != len(right.Types) {
