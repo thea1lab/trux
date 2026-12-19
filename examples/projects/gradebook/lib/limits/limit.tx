@@ -1,0 +1,7 @@
+package limits
+
+pub func passing(mark int) bool
+  ensures result == (mark >= 60)
+{
+  return mark >= 60
+}

@@ -37,13 +37,15 @@ Every source file starts with a package declaration:
 package main
 ```
 
-The compiler accepts an entry file plus transitive relative `.tx` imports. A runnable program must define:
+The compiler accepts an entry file plus transitive source file, directory and manifest imports. A runnable program must define:
 
 ```trux
 func main() int
 ```
 
 The generated C program contains a real `main` function that creates the runtime context, calls the Trux `main`, and returns its integer exit code.
+
+A `trux.mod` file names a module and its local dependencies. Use `import "gradebook/policy"` to load a package by module path or `import "./policy"` to load a relative directory. Directory imports require one package name across all production files and exclude tests. See [module resolution](MODULES.md).
 
 Importing a source file also loads same-directory sibling `.tx` files that declare the same package. The entry file does not auto-load siblings. Functions without `pub` are package-private inside that same-directory package group and are called unqualified. `pub func` is required for external package-qualified calls.
 
@@ -1267,5 +1269,4 @@ trux emit-c main.tx
 
 These ideas are not implemented and should not drive current language usage:
 
-- recursive directory-based packages
 - multi-file C output

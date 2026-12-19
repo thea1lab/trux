@@ -1,0 +1,9 @@
+package policy
+
+import "limits"
+
+func passes(mark int) bool
+  ensures result == (mark >= 60)
+{
+  return limits.passing(mark)
+}

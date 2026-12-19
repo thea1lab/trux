@@ -1,0 +1,10 @@
+package main
+
+import "gradebook/policy"
+
+func main() int
+  ensures result == 0
+{
+  print(policy.grade(82))
+  return 0
+}

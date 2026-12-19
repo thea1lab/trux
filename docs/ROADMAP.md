@@ -344,7 +344,10 @@ The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value an
 
 [Explicit propagation](SPECS.md#propagating-an-error) handles both fallible values and error-only calls. The [score example](../examples/try.tx) verifies its failure result. [Tests](../cmd/trux/try_test.go) check early returns, cleanup order and invalid contracts.
 
-- [ ] APP-06. Define package manifests, dependency resolution and recursive directory packages.
+- [x] APP-06. Define package manifests, dependency resolution and recursive directory packages.
+
+[Local manifests](MODULES.md) resolve direct dependencies and directory imports recursively. The [gradebook](../examples/projects/gradebook/main.tx) loads a split package and a second module. [Tests](../internal/modules/manifest_test.go) cover cycles, boundary errors and unsaved sources.
+
 - [ ] APP-07. Add separate compilation and test incremental rebuilds across packages.
 
 We can defer garbage collection, reference counting, a user-facing borrow checker, an LLVM migration, custom CPU or GPU compilers, a general concurrency scheduler and additional GPU backends. Revisit these choices when a measured workload or a language requirement justifies the added complexity.

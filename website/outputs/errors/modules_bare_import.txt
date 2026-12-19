@@ -1,4 +1,4 @@
-examples/errors/modules_bare_import.tx:3:1: unknown standard package "calc"
+examples/errors/modules_bare_import.tx:3:1: unknown standard package "calc" or undeclared module
 1 | package main
 2 | 
 3 | import "calc"

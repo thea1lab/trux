@@ -11,6 +11,7 @@ import (
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/lexer"
+	"github.com/claudioscheer/trux/internal/modules"
 	"github.com/claudioscheer/trux/internal/parser"
 	"github.com/claudioscheer/trux/internal/stdlib"
 	"github.com/claudioscheer/trux/internal/token"
@@ -541,9 +542,8 @@ func (s *Server) resolveImportPath(uri string, pos Position) (LocationLink, bool
 		return LocationLink{}, false, nil
 	}
 
-	importPath := normalizePath(filepath.Join(filepath.Dir(normalizePath(pathFromURI(uri))), ref.path))
-	info, err := os.Stat(importPath)
-	if err != nil || info.IsDir() {
+	importPath, err := modules.ResolveSourceImport(normalizePath(pathFromURI(uri)), ref.path, documentSources(s.documents))
+	if err != nil {
 		return LocationLink{}, false, nil
 	}
 
@@ -577,7 +577,7 @@ func (s *Server) importPathAt(uri string, pos Position) (importPathReference, bo
 		if !containsStringToken(cursor, importToken) {
 			continue
 		}
-		if !stdlib.IsPackage(importToken.Lexeme) && (filepath.IsAbs(importToken.Lexeme) || filepath.Ext(importToken.Lexeme) != ".tx") {
+		if filepath.IsAbs(importToken.Lexeme) {
 			return importPathReference{}, false, nil
 		}
 
@@ -632,11 +632,10 @@ func directImportTokenForPackage(file *sourceFile, graph *sourceGraph, packageNa
 			}
 			continue
 		}
-		if filepath.IsAbs(importDecl.Path) || filepath.Ext(importDecl.Path) != ".tx" {
+		importPath, err := modules.ResolveSourceImport(file.path, importDecl.Path, nil)
+		if err != nil {
 			continue
 		}
-
-		importPath := normalizePath(filepath.Join(normalizePath(filepath.Dir(file.path)), importDecl.Path))
 		importedFile := graph.files[importPath]
 		if importedFile == nil || importedFile.program.PackageName != packageName {
 			continue
@@ -1119,10 +1118,12 @@ func loadSourceGraph(activePath string, activeText string, documents map[string]
 		graph.order = append(graph.order, file)
 
 		for _, importDecl := range program.Imports {
-			if filepath.IsAbs(importDecl.Path) || filepath.Ext(importDecl.Path) != ".tx" {
+			if stdlib.IsPackage(importDecl.Path) {
 				continue
 			}
-			load(filepath.Join(normalizePath(filepath.Dir(path)), importDecl.Path), true)
+			if target, err := modules.ResolveSourceImport(path, importDecl.Path, openDocuments); err == nil {
+				load(target, true)
+			}
 		}
 
 		if includeSiblings || !hasMain(program) {
@@ -1154,11 +1155,10 @@ func directImportedPackages(activePath string, activeText string, documents map[
 			imports = append(imports, importedPackage{name: pkg.Name, stdlib: true})
 			continue
 		}
-		if filepath.IsAbs(importDecl.Path) || filepath.Ext(importDecl.Path) != ".tx" {
+		path, err := modules.ResolveSourceImport(activePath, importDecl.Path, openDocuments)
+		if err != nil {
 			continue
 		}
-
-		path := normalizePath(filepath.Join(normalizePath(filepath.Dir(activePath)), importDecl.Path))
 		if _, ok := seenPaths[path]; ok {
 			continue
 		}
@@ -1243,7 +1243,7 @@ func samePackageSiblingPaths(file *sourceFile, openDocuments map[string]string, 
 	entries, err := os.ReadDir(dir)
 	if err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() || filepath.Ext(entry.Name()) != ".tx" {
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".tx" || strings.HasSuffix(entry.Name(), ".test.tx") {
 				continue
 			}
 			path := normalizePath(filepath.Join(dir, entry.Name()))
@@ -1252,7 +1252,7 @@ func samePackageSiblingPaths(file *sourceFile, openDocuments map[string]string, 
 	}
 
 	for path := range openDocuments {
-		if filepath.Dir(path) == dir && filepath.Ext(path) == ".tx" {
+		if filepath.Dir(path) == dir && filepath.Ext(path) == ".tx" && !strings.HasSuffix(path, ".test.tx") {
 			candidates[path] = struct{}{}
 		}
 	}

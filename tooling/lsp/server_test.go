@@ -2696,3 +2696,22 @@ func main() int {
 	}
 	t.Fatalf("method completion missing: %v", result)
 }
+
+func TestManifestSourceGraph(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tx")
+	source := "package main\nimport \"demo/rules\"\nfunc main() int { return rules.minimum() }"
+	file := filepath.Join(dir, "rules", "limits.tx")
+	docs := map[string]string{
+		uriFromPath(filepath.Join(dir, "trux.mod")): "module demo",
+		uriFromPath(file): "package rules\npub func minimum() int { return 60 }",
+	}
+	graph := loadSourceGraph(path, source, docs)
+	if graph.files[file] == nil {
+		t.Fatal("missing unsaved dependency")
+	}
+	imports := directImportedPackages(path, source, docs)
+	if len(imports) != 1 || imports[0].name != "rules" || len(imports[0].files) != 1 {
+		t.Fatalf("imports %v", imports)
+	}
+}

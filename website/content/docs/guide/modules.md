@@ -5,6 +5,25 @@ icon: "folder_open"
 weight: 900
 ---
 
+## Package directories
+
+Put a `trux.mod` file in the project root to name the module and its local dependencies.
+
+{{< include "examples/projects/gradebook/trux.mod" "text" >}}
+
+The entry file imports the `policy` directory by its module path.
+
+{{< include "examples/projects/gradebook/main.tx" "trux" >}}
+
+Both files in `policy` belong to one package. Its private helper uses a
+second module, `limits`, whose manifest declares `module limits`.
+
+{{< include "examples/projects/gradebook/policy/passes.tx" "trux" >}}
+
+Run `trux test examples/projects/gradebook` to check the passing threshold.
+For a nearby directory, `import "./policy"` also works without a manifest.
+Subdirectories load only when imported. The compiler skips test files.
+
 ## Source imports
 
 **What it is.** `import "file.tx"` loads another Trux file. The compiler follows imports from the entry file and
@@ -35,7 +54,7 @@ compiles everything into one program.
   (`math.add(...)`) and struct types (`math.Pair`).
 - Each file is loaded once, however many times it is imported. `.test.tx` files are skipped.
 
-**Common mistakes.** A bare name that isn't a standard package:
+**Common mistakes.** A bare name must identify a standard package or a declared module.
 
 {{< include "examples/errors/modules_bare_import.tx" "trux" >}}
 
@@ -151,5 +170,5 @@ types of all of them.
 
 ## Limits
 
-All files are merged into **one** generated C file. Directory packages, separate compilation, and reusable package
+All files are merged into **one** generated C file. Separate compilation and reusable package
 artifacts are not implemented. See [Modules design](/docs/design-notes/modules/).

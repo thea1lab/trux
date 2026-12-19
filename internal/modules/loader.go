@@ -109,6 +109,7 @@ type importSet struct {
 }
 
 type loader struct {
+	manifests map[string]*manifest
 	loaded             map[string]*fileUnit
 	sources            map[string]string
 	overlays           map[string]string
@@ -142,6 +143,9 @@ func load(entryPath string, sources map[string]string, includeTestEntries bool) 
 		sources:            map[string]string{},
 		overlays:           sources,
 		includeTestEntries: includeTestEntries,
+	}
+	if _, err := l.nearestManifest(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
 	entry, err := l.loadFile(path, token.Position{}, nil, false)
 	if err != nil {
@@ -357,38 +361,11 @@ func packageNameFromSource(path string, source string) string {
 }
 
 func (l *loader) resolveImport(unit *fileUnit, importDecl *ast.ImportDecl) (string, error) {
-	if filepath.IsAbs(importDecl.Path) {
-		return "", l.errorInUnit(unit, importDecl.Pos, "import path %q must be relative", importDecl.Path)
-	}
-	if filepath.Ext(importDecl.Path) != ".tx" {
-		if isBareImport(importDecl.Path) {
-			return "", l.errorInUnit(unit, importDecl.Pos, "unknown standard package %q", importDecl.Path)
-		}
-		return "", l.errorInUnit(unit, importDecl.Pos, "import path %q must end in .tx", importDecl.Path)
-	}
-
-	candidate := filepath.Clean(filepath.Join(filepath.Dir(unit.path), importDecl.Path))
-	if _, ok := l.overlays[candidate]; ok {
-		return candidate, nil
-	}
-
-	info, err := os.Stat(candidate)
+	path, err := l.sourceImport(unit.path, importDecl.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", l.errorInUnit(unit, importDecl.Pos, "cannot find module %q resolved to %s", importDecl.Path, candidate)
-		}
-		return "", l.errorInUnit(unit, importDecl.Pos, "cannot read module %q resolved to %s: %v", importDecl.Path, candidate, err)
+		return "", l.errorInUnit(unit, importDecl.Pos, "%v", err)
 	}
-	if info.IsDir() {
-		return "", l.errorInUnit(unit, importDecl.Pos, "module import %q resolved to directory %s; expected .tx file", importDecl.Path, candidate)
-	}
-
-	real, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", l.errorInUnit(unit, importDecl.Pos, "cannot resolve module %q resolved to %s: %v", importDecl.Path, candidate, err)
-	}
-
-	return filepath.Clean(real), nil
+	return path, nil
 }
 
 func (l *loader) validateAndMerge(entry *fileUnit) error {

@@ -1,0 +1,9 @@
+package main
+
+import "gradebook/policy"
+
+func testGradeBoundary()
+{
+  assert(policy.grade(59) == "fail", "below passing")
+  assert(policy.grade(60) == "pass", "minimum passing")
+}

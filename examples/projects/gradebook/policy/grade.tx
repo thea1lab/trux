@@ -1,0 +1,10 @@
+package policy
+
+pub func grade(mark int) string
+  ensures len(result) >= 4
+{
+  if passes(mark) {
+    return "pass"
+  }
+  return "fail"
+}
