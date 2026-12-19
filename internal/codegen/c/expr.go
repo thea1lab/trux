@@ -593,7 +593,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		return emittedExpr{prelude: jwtPrelude, value: fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtValues, ", "))}, nil
 	case *ir.StringsCallExpr:
 		callResultArena := e.scratch
-		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+		if stringsAllocatesInTarget(expr.Kind) {
 			callResultArena = targetArena
 		}
 		values := []string{callResultArena}
@@ -1376,7 +1376,7 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 		return fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtArgs, ", ")), nil
 	case *ir.StringsCallExpr:
 		callResultArena := frameArena
-		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+		if stringsAllocatesInTarget(expr.Kind) {
 			callResultArena = targetArena
 		}
 		strArgs := []string{callResultArena}
@@ -1918,6 +1918,20 @@ func jsonRuntimeFnName(kind semtypes.JSONCallKind) string {
 	}
 }
 
+func stringsAllocatesInTarget(kind semtypes.StringsCallKind) bool {
+	switch kind {
+	case semtypes.StringsCallBuilder, semtypes.StringsCallBuild,
+		semtypes.StringsCallSplit, semtypes.StringsCallJoin,
+		semtypes.StringsCallTrim, semtypes.StringsCallTrimLeft, semtypes.StringsCallTrimRight,
+		semtypes.StringsCallTrimChars, semtypes.StringsCallTrimPrefix, semtypes.StringsCallTrimSuffix,
+		semtypes.StringsCallReplace, semtypes.StringsCallReplaceAll,
+		semtypes.StringsCallToLower, semtypes.StringsCallToUpper, semtypes.StringsCallRepeat:
+		return true
+	default:
+		return false
+	}
+}
+
 func stringsRuntimeFnName(kind semtypes.StringsCallKind) string {
 	switch kind {
 	case semtypes.StringsCallBuilder:
@@ -1930,6 +1944,40 @@ func stringsRuntimeFnName(kind semtypes.StringsCallKind) string {
 		return "rt_string_builder_len"
 	case semtypes.StringsCallReset:
 		return "rt_string_builder_reset"
+	case semtypes.StringsCallSplit:
+		return "rt_strings_split"
+	case semtypes.StringsCallJoin:
+		return "rt_strings_join"
+	case semtypes.StringsCallTrim:
+		return "rt_strings_trim"
+	case semtypes.StringsCallTrimLeft:
+		return "rt_strings_trim_left"
+	case semtypes.StringsCallTrimRight:
+		return "rt_strings_trim_right"
+	case semtypes.StringsCallTrimChars:
+		return "rt_strings_trim_chars"
+	case semtypes.StringsCallTrimPrefix:
+		return "rt_strings_trim_prefix"
+	case semtypes.StringsCallTrimSuffix:
+		return "rt_strings_trim_suffix"
+	case semtypes.StringsCallReplace:
+		return "rt_strings_replace"
+	case semtypes.StringsCallReplaceAll:
+		return "rt_strings_replace_all"
+	case semtypes.StringsCallHasPrefix:
+		return "rt_strings_has_prefix"
+	case semtypes.StringsCallHasSuffix:
+		return "rt_strings_has_suffix"
+	case semtypes.StringsCallIndex:
+		return "rt_strings_index"
+	case semtypes.StringsCallCount:
+		return "rt_strings_count"
+	case semtypes.StringsCallToLower:
+		return "rt_strings_to_lower"
+	case semtypes.StringsCallToUpper:
+		return "rt_strings_to_upper"
+	case semtypes.StringsCallRepeat:
+		return "rt_strings_repeat"
 	default:
 		panic("unknown strings call kind: " + string(kind))
 	}

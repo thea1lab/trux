@@ -105,6 +105,12 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 			c.stop("unknown collection result")
 		}
 		return *v.mem
+	case *ir.StringsCallExpr:
+		v := c.builderResult(s, x)
+		if v.mem == nil {
+			c.stop("unknown collection result")
+		}
+		return *v.mem
 	case *ir.CloneExpr:
 		src := c.collection(s, x.Value)
 		c.charge(len(src.cells))

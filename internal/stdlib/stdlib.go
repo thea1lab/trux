@@ -163,6 +163,23 @@ const (
 	CallStringsBuild          CallKind = "stringsBuild"
 	CallStringsLen            CallKind = "stringsLen"
 	CallStringsReset          CallKind = "stringsReset"
+	CallStringsSplit          CallKind = "stringsSplit"
+	CallStringsJoin           CallKind = "stringsJoin"
+	CallStringsTrim           CallKind = "stringsTrim"
+	CallStringsTrimLeft       CallKind = "stringsTrimLeft"
+	CallStringsTrimRight      CallKind = "stringsTrimRight"
+	CallStringsTrimChars      CallKind = "stringsTrimChars"
+	CallStringsTrimPrefix     CallKind = "stringsTrimPrefix"
+	CallStringsTrimSuffix     CallKind = "stringsTrimSuffix"
+	CallStringsReplace        CallKind = "stringsReplace"
+	CallStringsReplaceAll     CallKind = "stringsReplaceAll"
+	CallStringsHasPrefix      CallKind = "stringsHasPrefix"
+	CallStringsHasSuffix      CallKind = "stringsHasSuffix"
+	CallStringsIndex          CallKind = "stringsIndex"
+	CallStringsCount          CallKind = "stringsCount"
+	CallStringsToLower        CallKind = "stringsToLower"
+	CallStringsToUpper        CallKind = "stringsToUpper"
+	CallStringsRepeat         CallKind = "stringsRepeat"
 )
 
 type ResultOrigin string
@@ -1009,6 +1026,23 @@ var packages = []Package{
 			{Package: "strings", Name: "build", Kind: CallStringsBuild, Params: []Param{{Name: "b", Type: StringsBuilderType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return the accumulated string from a builder"},
 			{Package: "strings", Name: "len", Kind: CallStringsLen, Params: []Param{{Name: "b", Type: StringsBuilderType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return the current byte length of a builder"},
 			{Package: "strings", Name: "reset", Kind: CallStringsReset, Params: []Param{{Name: "b", Type: StringsBuilderType}}, StatementOnly: true, Detail: "clear a builder while keeping its capacity"},
+			{Package: "strings", Name: "split", Kind: CallStringsSplit, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "sep", Type: ast.StringType}}, ReturnType: &ast.ListType{Elem: ast.StringType}, ResultOrigin: ResultFrameOwned, Detail: "split a string by a separator into a list of strings"},
+			{Package: "strings", Name: "join", Kind: CallStringsJoin, Params: []Param{{Name: "parts", Type: &ast.ListType{Elem: ast.StringType}}, {Name: "sep", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "join a list of strings with a separator"},
+			{Package: "strings", Name: "trim", Kind: CallStringsTrim, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "trim leading and trailing ASCII whitespace"},
+			{Package: "strings", Name: "trimLeft", Kind: CallStringsTrimLeft, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "trim leading ASCII whitespace"},
+			{Package: "strings", Name: "trimRight", Kind: CallStringsTrimRight, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "trim trailing ASCII whitespace"},
+			{Package: "strings", Name: "trimChars", Kind: CallStringsTrimChars, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "cutset", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "trim leading and trailing bytes found in cutset"},
+			{Package: "strings", Name: "trimPrefix", Kind: CallStringsTrimPrefix, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "prefix", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "remove a leading prefix if present"},
+			{Package: "strings", Name: "trimSuffix", Kind: CallStringsTrimSuffix, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "suffix", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "remove a trailing suffix if present"},
+			{Package: "strings", Name: "replace", Kind: CallStringsReplace, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "old", Type: ast.StringType}, {Name: "new", Type: ast.StringType}, {Name: "count", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "replace up to count non-overlapping occurrences (negative count replaces all)"},
+			{Package: "strings", Name: "replaceAll", Kind: CallStringsReplaceAll, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "old", Type: ast.StringType}, {Name: "new", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "replace all non-overlapping occurrences of old with new"},
+			{Package: "strings", Name: "hasPrefix", Kind: CallStringsHasPrefix, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "prefix", Type: ast.StringType}}, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "report whether s begins with prefix"},
+			{Package: "strings", Name: "hasSuffix", Kind: CallStringsHasSuffix, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "suffix", Type: ast.StringType}}, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "report whether s ends with suffix"},
+			{Package: "strings", Name: "index", Kind: CallStringsIndex, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "sub", Type: ast.StringType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return byte index of first occurrence of sub in s, or -1"},
+			{Package: "strings", Name: "count", Kind: CallStringsCount, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "sub", Type: ast.StringType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "count non-overlapping occurrences of sub in s"},
+			{Package: "strings", Name: "toLower", Kind: CallStringsToLower, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return an ASCII lowercase copy of s"},
+			{Package: "strings", Name: "toUpper", Kind: CallStringsToUpper, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return an ASCII uppercase copy of s"},
+			{Package: "strings", Name: "repeat", Kind: CallStringsRepeat, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "count", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "repeat s count times"},
 		},
 	},
 }

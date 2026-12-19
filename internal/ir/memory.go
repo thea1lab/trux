@@ -487,7 +487,16 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 		*ReadFileExpr, *ReadDirExpr, *ReadCSVExpr, *ReadPPMExpr:
 		return true
 	case *StringsCallExpr:
-		return expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild
+		switch expr.Kind {
+		case semtypes.StringsCallBuilder, semtypes.StringsCallBuild,
+			semtypes.StringsCallSplit, semtypes.StringsCallJoin,
+			semtypes.StringsCallTrim, semtypes.StringsCallTrimLeft, semtypes.StringsCallTrimRight,
+			semtypes.StringsCallTrimChars, semtypes.StringsCallTrimPrefix, semtypes.StringsCallTrimSuffix,
+			semtypes.StringsCallReplace, semtypes.StringsCallReplaceAll,
+			semtypes.StringsCallToLower, semtypes.StringsCallToUpper, semtypes.StringsCallRepeat:
+			return true
+		}
+		return false
 	case *BinaryExpr:
 		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
 	case *ErrorsNewExpr:

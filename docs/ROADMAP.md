@@ -238,7 +238,9 @@ We added `defer call(args...)` across the lexer, parser, module loader, type che
 
 ### Standard library
 
-- [ ] LIB-01. Add string splitting, joining, trimming, replacement and the builder from MEM-04.
+- [x] LIB-01. Add string splitting, joining, trimming, replacement and the builder from MEM-04.
+
+We expanded the `strings` package alongside the `MEM-04` builder (`builder`, `append`, `build`, `len`, `reset`) with `split`, `join`, `trim`, `trimLeft`, `trimRight`, `trimChars`, `trimPrefix`, `trimSuffix`, `replace`, `replaceAll`, `hasPrefix`, `hasSuffix`, `index`, `count`, `toLower`, `toUpper`, and `repeat` across `internal/stdlib`, `internal/types`, `internal/ir/memory.go`, `internal/runtime/c/rt_strings.go`, `internal/codegen/c`, and `internal/verify/builder.go`. All returned strings and split lists allocate directly into the target arena without quadratic copies, and the proof checker evaluates known-text calls exactly and preserves length bounds on symbolic inputs while rejecting negative `repeat` counts. Documented in [SPECS.md](SPECS.md#strings) and verified end-to-end in [strings_lib_test.go](../cmd/trux/strings_lib_test.go).
 - [ ] LIB-02. Add numeric parsing, conversion to strings and formatted output. Replace handwritten parsing and timing code in the examples.
 - [ ] LIB-03. Add command-line arguments, process exit codes and a consistent interface for environment access.
 - [ ] LIB-04. Add byte buffers, binary encoding, hexadecimal and Base64 conversion.

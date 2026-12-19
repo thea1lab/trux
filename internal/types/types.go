@@ -231,11 +231,28 @@ type JWTCallSig struct {
 type StringsCallKind string
 
 const (
-	StringsCallBuilder StringsCallKind = StringsCallKind(stdlib.CallStringsBuilder)
-	StringsCallAppend  StringsCallKind = StringsCallKind(stdlib.CallStringsAppend)
-	StringsCallBuild   StringsCallKind = StringsCallKind(stdlib.CallStringsBuild)
-	StringsCallLen     StringsCallKind = StringsCallKind(stdlib.CallStringsLen)
-	StringsCallReset   StringsCallKind = StringsCallKind(stdlib.CallStringsReset)
+	StringsCallBuilder    StringsCallKind = StringsCallKind(stdlib.CallStringsBuilder)
+	StringsCallAppend     StringsCallKind = StringsCallKind(stdlib.CallStringsAppend)
+	StringsCallBuild      StringsCallKind = StringsCallKind(stdlib.CallStringsBuild)
+	StringsCallLen        StringsCallKind = StringsCallKind(stdlib.CallStringsLen)
+	StringsCallReset      StringsCallKind = StringsCallKind(stdlib.CallStringsReset)
+	StringsCallSplit      StringsCallKind = StringsCallKind(stdlib.CallStringsSplit)
+	StringsCallJoin       StringsCallKind = StringsCallKind(stdlib.CallStringsJoin)
+	StringsCallTrim       StringsCallKind = StringsCallKind(stdlib.CallStringsTrim)
+	StringsCallTrimLeft   StringsCallKind = StringsCallKind(stdlib.CallStringsTrimLeft)
+	StringsCallTrimRight  StringsCallKind = StringsCallKind(stdlib.CallStringsTrimRight)
+	StringsCallTrimChars  StringsCallKind = StringsCallKind(stdlib.CallStringsTrimChars)
+	StringsCallTrimPrefix StringsCallKind = StringsCallKind(stdlib.CallStringsTrimPrefix)
+	StringsCallTrimSuffix StringsCallKind = StringsCallKind(stdlib.CallStringsTrimSuffix)
+	StringsCallReplace    StringsCallKind = StringsCallKind(stdlib.CallStringsReplace)
+	StringsCallReplaceAll StringsCallKind = StringsCallKind(stdlib.CallStringsReplaceAll)
+	StringsCallHasPrefix  StringsCallKind = StringsCallKind(stdlib.CallStringsHasPrefix)
+	StringsCallHasSuffix  StringsCallKind = StringsCallKind(stdlib.CallStringsHasSuffix)
+	StringsCallIndex      StringsCallKind = StringsCallKind(stdlib.CallStringsIndex)
+	StringsCallCount      StringsCallKind = StringsCallKind(stdlib.CallStringsCount)
+	StringsCallToLower    StringsCallKind = StringsCallKind(stdlib.CallStringsToLower)
+	StringsCallToUpper    StringsCallKind = StringsCallKind(stdlib.CallStringsToUpper)
+	StringsCallRepeat     StringsCallKind = StringsCallKind(stdlib.CallStringsRepeat)
 )
 
 type StringsCallSig struct {

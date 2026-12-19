@@ -680,6 +680,16 @@ CSV supports quoted fields and escaped quotes using doubled quotes.
 
 `image.readPpm` returns `([]int, error)` with flat RGB channel values from a P3 PPM image with max value `255`. `image.readPpmSized(path, width, height)` also checks the expected dimensions against the same header before allocating the pixels. A mismatch returns an error. `image.writePpm` writes a flat RGB `[]int` as P3 PPM, requiring `len(pixels) == width * height * 3`, and returns `error` (`nil` on success).
 
+## Strings
+
+String processing operations require `import "strings"`:
+
+- **Builder:** `strings.builder() *strings.Builder`, `strings.append(b, s)`, `strings.build(b) string`, `strings.len(b) int`, `strings.reset(b)` provide geometric-growth string construction.
+- **Splitting and joining:** `strings.split(s, sep) list[string]` splits `s` on `sep` (an empty separator splits into single-byte strings; splitting `""` by `""` returns an empty list), and `strings.join(parts, sep) string` joins `parts` with `sep` in a single allocation.
+- **Trimming:** `strings.trim(s)`, `strings.trimLeft(s)`, `strings.trimRight(s)` strip ASCII whitespace; `strings.trimChars(s, cutset)` strips bytes in `cutset` from both ends; `strings.trimPrefix(s, prefix)` and `strings.trimSuffix(s, suffix)` remove a matching prefix or suffix.
+- **Replacement:** `strings.replace(s, old, new, count)` replaces up to `count` non-overlapping occurrences (`count < 0` replaces all; `count == 0` returns a copy); `strings.replaceAll(s, old, new)` replaces all occurrences.
+- **Inspection and case:** `strings.hasPrefix(s, prefix)`, `strings.hasSuffix(s, suffix)`, `strings.index(s, sub)` (`-1` if missing), `strings.count(s, sub)`, `strings.toLower(s)`, `strings.toUpper(s)`, and `strings.repeat(s, count)` (`count >= 0`).
+
 ## Time
 
 Time operations require `import "time"`:
