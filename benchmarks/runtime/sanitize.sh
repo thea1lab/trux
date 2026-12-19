@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:halt_on_error=1
 export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-for source in examples/{arithmetic,collections,control_flow,jagged_lists,loops,nested_slices,mut_parameters,ownership_clone,return_paths,strings}.tx benchmarks/runtime/{map_churn,ownership,read_csv}.tx; do
+for source in examples/{arithmetic,collections,control_flow,jagged_lists,loops,nested_slices,mut_parameters,ownership_clone,return_paths,strings}.tx benchmarks/runtime/{map_churn,ownership,read_csv,loop_field,string_builder,mut_replace,nested_lifetimes}.tx; do
     name=$(basename "$source" .tx)
     ./bin/trux emit-c --out-dir "$work" "$source" >/dev/null
     "${CC:-cc}" -std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined \

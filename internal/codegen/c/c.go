@@ -38,15 +38,16 @@ func intLiteral(value string) string {
 }
 
 type funcEmitter struct {
-	gpuAllocation bool
-	program       *ir.Program
-	opts          Options
-	fn            *ir.Func
-	temp          int
-	loops         []string
-	loopID        int
-	marks         int
-	scratch       string
+	gpuAllocation      bool
+	program            *ir.Program
+	opts               Options
+	fn                 *ir.Func
+	temp               int
+	loops              []string
+	loopID             int
+	marks              int
+	scratch            string
+	directResultLocals map[string]bool
 }
 
 func (e *funcEmitter) pushLoop() string {
@@ -492,9 +493,16 @@ func exprPublishesFrame(program *ir.Program, expr ir.Expr, declared map[*ir.Bloc
 		}
 		return false
 	case *ir.CallExpr:
-		for _, arg := range expr.Args {
+		callee := findProgramFunc(program, expr.Callee)
+		for i, arg := range expr.Args {
 			if valueReferencesFrame(program, arg, tainted) || exprPublishesFrame(program, arg, declared, tainted) {
 				return true
+			}
+			if callee != nil && i < len(callee.Params) {
+				p := callee.Params[i]
+				if (p.Mutable || typeContainsPointer(program, p.Type, nil)) && typeCanStoreDynamicInCollectionArena(program, p.Type, nil) {
+					return true
+				}
 			}
 		}
 		return false
@@ -816,7 +824,7 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	fmt.Fprintln(&out, "    rt_stdio_binary();")
 	fmt.Fprintln(&out, "    rt_arena trux_arena;")
 	fmt.Fprintln(&out, "    rt_arena_init(&trux_arena);")
-	fmt.Fprintln(&out, "    rt_context trux_ctx = {&trux_arena, NULL};")
+	fmt.Fprintln(&out, "    rt_context trux_ctx = {&trux_arena, NULL, 0, 0};")
 	if program.UsesEnv {
 		fmt.Fprintln(&out, "    rt_env_load(&trux_arena);")
 		fmt.Fprintf(&out, "    trux_env_snapshot = rt_map_%s_new(&trux_arena, rt_env_len());\n", envMap)
@@ -882,7 +890,13 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 		scratch = frameArena
 	}
 	fmt.Fprintf(out, "    %s trux_return_value;\n", returnType)
-	emitter := &funcEmitter{program: program, opts: opts, fn: fn, scratch: scratch}
+	emitter := &funcEmitter{
+		program:            program,
+		opts:               opts,
+		fn:                 fn,
+		scratch:            scratch,
+		directResultLocals: findDirectResultLocals(program, fn),
+	}
 	var body bytes.Buffer
 	for _, stmt := range fn.Body {
 		if err := emitter.emitStmt(&body, stmt, 1, opts); err != nil {
@@ -1083,7 +1097,11 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if err != nil {
 			return err
 		}
-		value, err := e.emitOrderedExpr(stmt.Value, e.scratch)
+		letArena := e.scratch
+		if e.directResultLocals[stmt.Name] {
+			letArena = resultArena
+		}
+		value, err := e.emitOrderedExpr(stmt.Value, letArena)
 		if err != nil {
 			return err
 		}
@@ -1109,7 +1127,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		}
 		if len(stmt.Values) == 1 {
 			targetArena := e.scratch
-			directTarget := allocatesDirectlyInTargetArena(stmt.Values[0])
+			directTarget := e.allocatesDirectlyInResultArena(stmt.Values[0])
 			if directTarget {
 				targetArena = resultArena
 			} else if (ast.TypeEqual(stmt.Values[0].Type(), ast.StringType) || isDynamicType(stmt.Values[0].Type())) && !needsReturnCopyOut(stmt.Values[0]) {
@@ -1150,7 +1168,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		var fieldInits []string
 		for _, valExpr := range stmt.Values {
 			targetArena := e.scratch
-			directTarget := allocatesDirectlyInTargetArena(valExpr)
+			directTarget := e.allocatesDirectlyInResultArena(valExpr)
 			if directTarget {
 				targetArena = resultArena
 			} else if (ast.TypeEqual(valExpr.Type(), ast.StringType) || isDynamicType(valExpr.Type())) && !needsReturnCopyOut(valExpr) {
@@ -1241,8 +1259,40 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		valueArena := e.collectionValueArena(stmt.Target.Collection)
+		_, isMap := stmt.Target.Collection.Type().(*ast.MapType)
+		var dstArenaPrelude []string
+		if valueArena == durableArena && (needsDurableCopy(stmt.Value) || (isMap && needsDurableCopy(stmt.Target.Index))) {
+			var arenaFn string
+			switch colTyp := stmt.Target.Collection.Type().(type) {
+			case *ast.ListType:
+				arenaFn, err = listHelper("arena", colTyp)
+				if err != nil {
+					return err
+				}
+			case *ast.MapType:
+				mapName, err := mapRuntimeName(colTyp)
+				if err != nil {
+					return err
+				}
+				arenaFn = "rt_map_" + mapName + "_arena"
+			}
+			if arenaFn != "" {
+				if _, isIdent := stmt.Target.Collection.(*ir.IdentExpr); !isIdent {
+					tmp, err := e.newTemp(stmt.Target.Collection.Type(), collection.value)
+					if err != nil {
+						return err
+					}
+					collection.prelude = append(collection.prelude, tmp.decl)
+					collection.value = tmp.name
+				}
+				arenaTmp := fmt.Sprintf("trux_dst_arena_%d", e.temp)
+				e.temp++
+				dstArenaPrelude = append(dstArenaPrelude, fmt.Sprintf("rt_arena* %s = %s(%s, %s);", arenaTmp, arenaFn, collection.value, durableArena))
+				valueArena = arenaTmp
+			}
+		}
 		indexArena := e.scratch
-		if _, isMap := stmt.Target.Collection.Type().(*ast.MapType); isMap {
+		if isMap {
 			indexArena = valueArena
 		}
 		index, err := e.emitStoredOperand(stmt.Target.Index, indexArena)
@@ -1258,6 +1308,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		e.writePrelude(out, indent, collection.prelude)
+		e.writePrelude(out, indent, dstArenaPrelude)
 		e.writePrelude(out, indent, index.prelude)
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s(%s, %s, %s);\n", indent, setter, collection.value, index.value, value.value)
@@ -1494,6 +1545,25 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		valueArena := e.collectionValueArena(stmt.List)
+		var dstArenaPrelude []string
+		if valueArena == durableArena && needsDurableCopy(stmt.Value) {
+			arenaFn, err := listHelper("arena", stmt.ListType)
+			if err != nil {
+				return err
+			}
+			if _, isIdent := stmt.List.(*ir.IdentExpr); !isIdent {
+				tmp, err := e.newTemp(stmt.List.Type(), list.value)
+				if err != nil {
+					return err
+				}
+				list.prelude = append(list.prelude, tmp.decl)
+				list.value = tmp.name
+			}
+			arenaTmp := fmt.Sprintf("trux_dst_arena_%d", e.temp)
+			e.temp++
+			dstArenaPrelude = append(dstArenaPrelude, fmt.Sprintf("rt_arena* %s = %s(%s, %s);", arenaTmp, arenaFn, list.value, durableArena))
+			valueArena = arenaTmp
+		}
 		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
 			return err
@@ -1503,6 +1573,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		e.writePrelude(out, indent, list.prelude)
+		e.writePrelude(out, indent, dstArenaPrelude)
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s(%s, %s);\n", indent, appendFn, list.value, value.value)
 	case *ir.WriteFileStmt:
@@ -1975,15 +2046,339 @@ func isStringBuilderPointer(typ ast.Type) bool {
 	return ok && st.TargetName() == "trux_string_builder"
 }
 
+func exprSafeForDirectTarget(expr ir.Expr) bool {
+	if expr == nil {
+		return true
+	}
+	if !isDynamicType(expr.Type()) {
+		return true
+	}
+	switch expr.(type) {
+	case *ir.StringLiteral, *ir.NilLiteral:
+		return true
+	}
+	return allocatesDirectlyInTargetArena(expr)
+}
+
 func allocatesDirectlyInTargetArena(expr ir.Expr) bool {
 	switch expr := expr.(type) {
-	case *ir.CloneExpr:
+	case *ir.CloneExpr, *ir.MakeExpr, *ir.NewExpr, *ir.ReadLineExpr, *ir.EnvExpr,
+		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
+		*ir.ReadFileExpr, *ir.ReadDirExpr, *ir.ReadCSVExpr, *ir.ReadPPMExpr:
 		return true
 	case *ir.StringsCallExpr:
 		return expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild
+	case *ir.BinaryExpr:
+		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
+	case *ir.ErrorsNewExpr:
+		return exprSafeForDirectTarget(expr.Message)
+	case *ir.ArrayLiteral:
+		for _, elem := range expr.Elements {
+			if !exprSafeForDirectTarget(elem) {
+				return false
+			}
+		}
+		return true
+	case *ir.ListLiteral:
+		for _, elem := range expr.Elements {
+			if !exprSafeForDirectTarget(elem) {
+				return false
+			}
+		}
+		return true
+	case *ir.MapLiteral:
+		for _, entry := range expr.Entries {
+			if !exprSafeForDirectTarget(entry.Key) || !exprSafeForDirectTarget(entry.Value) {
+				return false
+			}
+		}
+		return true
+	case *ir.StructLiteral:
+		for _, f := range expr.Fields {
+			if !exprSafeForDirectTarget(f.Value) {
+				return false
+			}
+		}
+		return true
+	case *ir.UnaryExpr:
+		if expr.Operator == "&" {
+			if lit, ok := expr.Operand.(*ir.StructLiteral); ok {
+				return allocatesDirectlyInTargetArena(lit)
+			}
+		}
+		return false
+	case *ir.KeysExpr:
+		return !isDynamicType(expr.MapType.Key)
+	case *ir.ValuesExpr:
+		return !isDynamicType(expr.MapType.Value)
 	default:
 		return false
 	}
+}
+
+func (e *funcEmitter) allocatesDirectlyInResultArena(expr ir.Expr) bool {
+	if allocatesDirectlyInTargetArena(expr) {
+		return true
+	}
+	if ident, ok := expr.(*ir.IdentExpr); ok && e.directResultLocals[ident.Name] {
+		return true
+	}
+	return false
+}
+
+func findProgramFunc(program *ir.Program, name string) *ir.Func {
+	if program == nil {
+		return nil
+	}
+	for _, fn := range program.Functions {
+		if fn.Name == name {
+			return fn
+		}
+	}
+	return nil
+}
+
+func typeContainsPointer(program *ir.Program, typ ast.Type, visited map[string]bool) bool {
+	switch t := typ.(type) {
+	case *ast.PointerType:
+		return !isStringBuilderPointer(t) && !isOpaqueRuntimePointer(t)
+	case *ast.SliceType:
+		return typeContainsPointer(program, t.Elem, visited)
+	case *ast.ArrayType:
+		return typeContainsPointer(program, t.Elem, visited)
+	case *ast.ListType:
+		return typeContainsPointer(program, t.Elem, visited)
+	case *ast.MapType:
+		return typeContainsPointer(program, t.Key, visited) || typeContainsPointer(program, t.Value, visited)
+	case *ast.StructType:
+		if program == nil {
+			return true
+		}
+		name := t.TargetName()
+		if visited[name] {
+			return false
+		}
+		sig, ok := program.Structs[name]
+		if !ok {
+			return true
+		}
+		if visited == nil {
+			visited = make(map[string]bool)
+		}
+		visited[name] = true
+		for _, f := range sig.Fields {
+			if typeContainsPointer(program, f.Type, visited) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func typeCanStoreDynamicInCollectionArena(program *ir.Program, typ ast.Type, visited map[string]bool) bool {
+	switch t := typ.(type) {
+	case *ast.ListType:
+		return typeHasDynamicData(program, t.Elem) || typeCanStoreDynamicInCollectionArena(program, t.Elem, visited)
+	case *ast.MapType:
+		return typeHasDynamicData(program, t.Key) || typeHasDynamicData(program, t.Value) ||
+			typeCanStoreDynamicInCollectionArena(program, t.Key, visited) ||
+			typeCanStoreDynamicInCollectionArena(program, t.Value, visited)
+	case *ast.SliceType:
+		return typeCanStoreDynamicInCollectionArena(program, t.Elem, visited)
+	case *ast.ArrayType:
+		return typeCanStoreDynamicInCollectionArena(program, t.Elem, visited)
+	case *ast.PointerType:
+		if isStringBuilderPointer(t) || isOpaqueRuntimePointer(t) {
+			return false
+		}
+		return typeCanStoreDynamicInCollectionArena(program, t.Elem, visited)
+	case *ast.StructType:
+		if program == nil {
+			return true
+		}
+		name := t.TargetName()
+		if visited[name] {
+			return false
+		}
+		sig, ok := program.Structs[name]
+		if !ok {
+			return true
+		}
+		if visited == nil {
+			visited = make(map[string]bool)
+		}
+		visited[name] = true
+		for _, f := range sig.Fields {
+			if typeCanStoreDynamicInCollectionArena(program, f.Type, visited) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func typeHasDynamicData(program *ir.Program, typ ast.Type) bool {
+	if st, ok := typ.(*ast.StructType); ok && program != nil {
+		if sig, ok := program.Structs[st.TargetName()]; ok {
+			for _, f := range sig.Fields {
+				if typeHasDynamicData(program, f.Type) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return isDynamicType(typ)
+}
+
+func hasMutableDynamicInterior(program *ir.Program, typ ast.Type) bool {
+	switch t := typ.(type) {
+	case ast.ScalarType:
+		return false
+	case *ast.SliceType:
+		return typeHasDynamicData(program, t.Elem)
+	case *ast.ArrayType:
+		return typeHasDynamicData(program, t.Elem)
+	case *ast.ListType:
+		return typeHasDynamicData(program, t.Elem)
+	case *ast.MapType:
+		return typeHasDynamicData(program, t.Key) || typeHasDynamicData(program, t.Value)
+	case *ast.PointerType:
+		if isStringBuilderPointer(t) {
+			return false
+		}
+		if isOpaqueRuntimePointer(t) {
+			return true
+		}
+		return typeHasDynamicData(program, t.Elem)
+	case *ast.StructType:
+		return typeHasDynamicData(program, t)
+	default:
+		return true
+	}
+}
+
+func findDirectResultLocals(program *ir.Program, fn *ir.Func) map[string]bool {
+	if fn == nil || !isDynamicType(fn.ReturnType) {
+		return nil
+	}
+	params := make(map[string]bool, len(fn.Params))
+	for _, p := range fn.Params {
+		params[p.Name] = true
+	}
+	declCounts := make(map[string]int)
+	var countDecls func([]ir.Stmt)
+	countDecls = func(stmts []ir.Stmt) {
+		for _, stmt := range stmts {
+			switch s := stmt.(type) {
+			case *ir.LetStmt:
+				if len(s.Bindings) > 1 {
+					for _, b := range s.Bindings {
+						if b.Name != "_" {
+							declCounts[b.Name]++
+						}
+					}
+				} else if s.Name != "_" {
+					declCounts[s.Name]++
+				}
+			case *ir.IfStmt:
+				countDecls(s.Then)
+				countDecls(s.Else)
+			case *ir.ForStmt:
+				if s.Init != nil {
+					countDecls([]ir.Stmt{s.Init})
+				}
+				countDecls(s.Body)
+				if s.Post != nil {
+					countDecls([]ir.Stmt{s.Post})
+				}
+			}
+		}
+	}
+	countDecls(fn.Body)
+
+	var result map[string]bool
+	for i, stmt := range fn.Body {
+		letStmt, ok := stmt.(*ir.LetStmt)
+		if !ok || len(letStmt.Bindings) > 1 || letStmt.Name == "" || letStmt.Name == "_" {
+			continue
+		}
+		if params[letStmt.Name] || declCounts[letStmt.Name] != 1 {
+			continue
+		}
+		if letStmt.Local != nil && letStmt.Local.AddressTaken {
+			continue
+		}
+		if !isDynamicType(letStmt.Type) || hasMutableDynamicInterior(program, letStmt.Type) {
+			continue
+		}
+		if !allocatesDirectlyInTargetArena(letStmt.Value) {
+			continue
+		}
+		if localEligibleForResultArena(letStmt.Name, fn.Body[i+1:]) {
+			if result == nil {
+				result = make(map[string]bool)
+			}
+			result[letStmt.Name] = true
+		}
+	}
+	return result
+}
+
+func localEligibleForResultArena(name string, rest []ir.Stmt) bool {
+	returnsSeen := 0
+	ok := true
+	var walk func([]ir.Stmt)
+	walk = func(stmts []ir.Stmt) {
+		for _, stmt := range stmts {
+			if !ok || stmt == nil {
+				return
+			}
+			switch s := stmt.(type) {
+			case *ir.AssignStmt:
+				if len(s.Targets) > 1 {
+					for _, t := range s.Targets {
+						if t.Name == name {
+							ok = false
+							return
+						}
+					}
+				} else if s.Name == name {
+					ok = false
+					return
+				}
+			case *ir.ReturnStmt:
+				returnsSeen++
+				matches := 0
+				for _, val := range returnExprs(s) {
+					if ident, isIdent := val.(*ir.IdentExpr); isIdent && ident.Name == name {
+						matches++
+					}
+				}
+				if matches != 1 {
+					ok = false
+					return
+				}
+			case *ir.IfStmt:
+				walk(s.Then)
+				walk(s.Else)
+			case *ir.ForStmt:
+				if s.Init != nil {
+					walk([]ir.Stmt{s.Init})
+				}
+				walk(s.Body)
+				if s.Post != nil {
+					walk([]ir.Stmt{s.Post})
+				}
+			}
+		}
+	}
+	walk(rest)
+	return ok && returnsSeen > 0
 }
 
 func needsReturnCopyOut(expr ir.Expr) bool {
@@ -2220,12 +2615,7 @@ func (e *funcEmitter) emitStoredOperand(expr ir.Expr, arena string) (emittedExpr
 	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
 		return e.emitAggregateOperand(expr, arena)
 	}
-	if arena != durableArena || !needsDurableCopy(expr) {
-		return e.emitOrderedOperand(expr, arena)
-	}
-	switch expr.(type) {
-	case *ir.CloneExpr, *ir.NewExpr, *ir.MakeExpr, *ir.BinaryExpr:
-		// These construct their own backing storage directly in arena.
+	if arena == e.scratch || !needsDurableCopy(expr) {
 		return e.emitOrderedOperand(expr, arena)
 	}
 	if allocatesDirectlyInTargetArena(expr) {
@@ -2430,7 +2820,11 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			return emittedExpr{}, fmt.Errorf("unsupported path query expression %s", expr.Kind)
 		}
 	case *ir.ErrorsNewExpr:
-		msg, err := e.emitOrderedOperand(expr.Message, e.scratch)
+		msgArena := e.scratch
+		if exprSafeForDirectTarget(expr.Message) {
+			msgArena = targetArena
+		}
+		msg, err := e.emitOrderedOperand(expr.Message, msgArena)
 		if err != nil {
 			return emittedExpr{}, err
 		}
@@ -2835,11 +3229,11 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		if expr.Operator == "&&" || expr.Operator == "||" {
 			return e.emitShortCircuit(expr, targetArena)
 		}
-		left, err := e.emitOrderedOperand(expr.Left, targetArena)
+		left, err := e.emitOrderedOperand(expr.Left, e.scratch)
 		if err != nil {
 			return emittedExpr{}, err
 		}
-		right, err := e.emitOrderedOperand(expr.Right, targetArena)
+		right, err := e.emitOrderedOperand(expr.Right, e.scratch)
 		if err != nil {
 			return emittedExpr{}, err
 		}
@@ -4608,6 +5002,8 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 		if len(sig.Fields) == 0 {
 			fmt.Fprintf(out, "    return RT_LIT(%s, 0);\n", cType)
 		} else {
+			fmt.Fprintln(out, "    rt_clone_guard _cg;")
+			fmt.Fprintln(out, "    rt_clone_enter(&_cg);")
 			clonedFields := make([]string, 0, len(sig.Fields))
 			for _, f := range sig.Fields {
 				cf, err := emitCloneValueExpr(f.Type, "arena", "value."+mangleIdent(f.Name))
@@ -4616,7 +5012,9 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 				}
 				clonedFields = append(clonedFields, cf)
 			}
-			fmt.Fprintf(out, "    return RT_LIT(%s, %s);\n", cType, strings.Join(clonedFields, ", "))
+			fmt.Fprintf(out, "    %s _cloned = RT_LIT(%s, %s);\n", cType, cType, strings.Join(clonedFields, ", "))
+			fmt.Fprintln(out, "    rt_clone_leave(&_cg);")
+			fmt.Fprintln(out, "    return _cloned;")
 		}
 		fmt.Fprintln(out, "}")
 	}
@@ -4654,8 +5052,18 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 		fmt.Fprintln(out, "    if (value == NULL) {")
 		fmt.Fprintln(out, "        return NULL;")
 		fmt.Fprintln(out, "    }")
+		fmt.Fprintln(out, "    static const uint8_t trux_clone_tag = 0;")
+		fmt.Fprintln(out, "    rt_clone_guard _cg;")
+		fmt.Fprintln(out, "    rt_clone_enter(&_cg);")
+		fmt.Fprintf(out, "    %s existing = (%s)rt_clone_lookup(value, &trux_clone_tag);\n", cType, cType)
+		fmt.Fprintln(out, "    if (existing != NULL) {")
+		fmt.Fprintln(out, "        rt_clone_leave(&_cg);")
+		fmt.Fprintln(out, "        return existing;")
+		fmt.Fprintln(out, "    }")
 		fmt.Fprintf(out, "    %s copy = (%s)rt_arena_alloc(arena, sizeof(%s));\n", cType, cType, elemCType)
+		fmt.Fprintln(out, "    rt_clone_insert(value, &trux_clone_tag, copy);")
 		fmt.Fprintf(out, "    *copy = %s;\n", clonedElem)
+		fmt.Fprintln(out, "    rt_clone_leave(&_cg);")
 		fmt.Fprintln(out, "    return copy;")
 		fmt.Fprintln(out, "}")
 	}

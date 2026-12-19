@@ -58,7 +58,7 @@ func main() int {
 		"rt_print_newline();",
 		"int main(void) {",
 		"rt_arena_init(&trux_arena);",
-		"rt_context trux_ctx = {&trux_arena, NULL};",
+		"rt_context trux_ctx = {&trux_arena, NULL, 0, 0};",
 		"int64_t trux_exit_code = trux_f_4_main(&trux_ctx, &trux_arena);",
 		"rt_arena_deinit(&trux_arena);",
 		"return (int)trux_exit_code;",
@@ -629,7 +629,7 @@ func main() int {
 	wantParts := []string{
 		"#include \"trux_runtime.h\"",
 		"rt_string trux_f_5_greet(rt_context* trux_ctx, rt_arena* trux_result_arena, rt_string trux_v_4_name);",
-		"trux_return_value = rt_string_clone(trux_result_arena, rt_string_concat(&trux_frame, RT_LIT(rt_string, (const uint8_t*)\"hello \", 6), trux_v_4_name));",
+		"trux_return_value = rt_string_concat(trux_result_arena, RT_LIT(rt_string, (const uint8_t*)\"hello \", 6), trux_v_4_name);",
 		"rt_string trux_v_4_name = trux_f_5_greet(trux_ctx, &trux_frame, RT_LIT(rt_string, (const uint8_t*)\"trux\", 4));",
 		"rt_print_string(rt_string_concat(&trux_frame, trux_v_4_name, RT_LIT(rt_string, (const uint8_t*)\"!\", 1)));",
 	}
@@ -671,8 +671,8 @@ func main() int {
 
 	wantParts := []string{
 		"rt_string trux_f_4_bang(rt_context* trux_ctx, rt_arena* trux_result_arena, rt_string trux_v_4_name);",
-		"rt_string trux_v_1_s = rt_string_concat(&trux_frame, trux_v_4_name, RT_LIT(rt_string, (const uint8_t*)\"!\", 1));",
-		"trux_return_value = rt_string_clone(trux_result_arena, trux_v_1_s);",
+		"rt_string trux_v_1_s = rt_string_concat(trux_result_arena, trux_v_4_name, RT_LIT(rt_string, (const uint8_t*)\"!\", 1));",
+		"trux_return_value = trux_v_1_s;",
 		"rt_print_string(trux_f_4_bang(trux_ctx, &trux_frame, RT_LIT(rt_string, (const uint8_t*)\"a\", 1)));",
 		"rt_print_string(trux_f_4_bang(trux_ctx, &trux_frame, RT_LIT(rt_string, (const uint8_t*)\"b\", 1)));",
 	}
@@ -1610,7 +1610,7 @@ func main() int {
 	}
 }
 
-func TestGenerateLocalCloneUsesFrameArenaAndCopiesOutOnReturn(t *testing.T) {
+func TestGenerateLocalCloneUsesResultArenaDirectlyOnReturn(t *testing.T) {
 	cSource := mustGenerateC(t, `package main
 func ownedLocal() []int {
     let xs [3]int = [3]int{1, 2, 3}
@@ -1625,8 +1625,8 @@ func main() int {
 }`)
 
 	wantParts := []string{
-		"rt_slice_int trux_v_2_ys = rt_slice_int_clone(&trux_frame, rt_array_int_slice(trux_v_2_xs, false, 0, false, 0));",
-		"trux_return_value = rt_slice_int_clone(trux_result_arena, trux_v_2_ys);",
+		"rt_slice_int trux_v_2_ys = rt_slice_int_clone(trux_result_arena, rt_array_int_slice(trux_v_2_xs, false, 0, false, 0));",
+		"trux_return_value = trux_v_2_ys;",
 	}
 	for _, part := range wantParts {
 		if !strings.Contains(cSource, part) {
@@ -1635,7 +1635,7 @@ func main() int {
 	}
 }
 
-func TestGenerateCopiesMutatedFrameOwnedCloneOnReturn(t *testing.T) {
+func TestGenerateMutatedLocalCloneUsesResultArenaDirectlyOnReturn(t *testing.T) {
 	cSource := mustGenerateC(t, `package main
 func edit(xs []int) []int {
     let ys []int = clone(xs[:])
@@ -1651,9 +1651,9 @@ func main() int {
 }`)
 
 	wantParts := []string{
-		"rt_slice_int trux_v_2_ys = rt_slice_int_clone(&trux_frame, rt_slice_int_slice(trux_v_2_xs, false, 0, false, 0));",
+		"rt_slice_int trux_v_2_ys = rt_slice_int_clone(trux_result_arena, rt_slice_int_slice(trux_v_2_xs, false, 0, false, 0));",
 		"rt_slice_int_set(trux_v_2_ys, 0, 42);",
-		"trux_return_value = rt_slice_int_clone(trux_result_arena, trux_v_2_ys);",
+		"trux_return_value = trux_v_2_ys;",
 	}
 	for _, part := range wantParts {
 		if !strings.Contains(cSource, part) {
@@ -1734,9 +1734,14 @@ func main() int {
 }`)
 
 	addGreeting := generatedFunctionBody(t, cSource, "addGreeting")
-	want := `rt_list_string_append(trux_v_5_words, rt_string_concat(trux_ctx->arena, RT_LIT(rt_string, (const uint8_t*)"hello ", 6), trux_v_4_name));`
-	if !strings.Contains(addGreeting, want) {
-		t.Fatalf("generated C missing durable append %q:\n%s", want, addGreeting)
+	wantParts := []string{
+		`rt_arena* trux_dst_arena_0 = rt_list_string_arena(trux_v_5_words, trux_ctx->arena);`,
+		`rt_list_string_append(trux_v_5_words, rt_string_concat(trux_dst_arena_0, RT_LIT(rt_string, (const uint8_t*)"hello ", 6), trux_v_4_name));`,
+	}
+	for _, want := range wantParts {
+		if !strings.Contains(addGreeting, want) {
+			t.Fatalf("generated C missing destination-arena append %q:\n%s", want, addGreeting)
+		}
 	}
 	if strings.Contains(addGreeting, "rt_string_concat(&trux_frame") {
 		t.Fatalf("addGreeting should not append frame-owned string data:\n%s", addGreeting)
@@ -2382,5 +2387,326 @@ func main() int {
 	stdout, _ := compileAndRunGeneratedC(t, cSource)
 	if stdout != "400 hello hello world 11 next\n" {
 		t.Fatalf("stdout = %q, want %q", stdout, "400 hello hello world 11 next\n")
+	}
+}
+
+func TestDirectReturnConstructionEliminatesRedundantClones(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+import "errors"
+
+type Box struct {
+    label string
+    xs list[int]
+}
+
+func directSlice(n int) []int {
+    if n <= 0 {
+        return make([]int, 0)
+    }
+    let out []int = make([]int, n)
+    out[0] = 7
+    out[n-1] = 11
+    return out
+}
+
+func directList(n int) list[int] {
+    let out list[int] = list[int]{}
+    for let i int = 0; i < n; i = i + 1 {
+        append(out, i)
+    }
+    return out
+}
+
+func directBox() Box {
+    return Box{label: "ok", xs: list[int]{1, 2, 3}}
+}
+
+func directBoxPtr() *Box {
+    return &Box{label: "ptr", xs: list[int]{4, 5}}
+}
+
+func directErr(name string) error {
+    return errors.new("bad: " + name)
+}
+
+func localBoxWithFrameField(name string) Box {
+    let local string = "frame " + name
+    return Box{label: local, xs: list[int]{9}}
+}
+
+func duplicateReturn() ([]int, []int) {
+    let out []int = make([]int, 2)
+    out[0] = 5
+    return out, out
+}
+
+func main() int {
+    let s []int = directSlice(8)
+    let l list[int] = directList(4)
+    let b Box = directBox()
+    let bp *Box = directBoxPtr()
+    let e error = directErr("x")
+    let lf Box = localBoxWithFrameField("ok")
+    let a []int, c []int = duplicateReturn()
+    a[0] = 99
+    print(s[0], " ", s[7], " ", len(l), " ", b.label, " ", bp.xs[1], " ", errors.message(e), " ", lf.label, " ", a[0], " ", c[0])
+    return 0
+}`)
+
+	for _, fnName := range []string{"directSlice", "directList", "directBox", "directBoxPtr", "directErr"} {
+		body := generatedFunctionBody(t, cSource, fnName)
+		if strings.Contains(body, "_clone(") {
+			t.Fatalf("%s should construct directly into trux_result_arena without cloning:\n%s", fnName, body)
+		}
+	}
+	if body := generatedFunctionBody(t, cSource, "localBoxWithFrameField"); !strings.Contains(body, "_clone(trux_result_arena,") {
+		t.Fatalf("localBoxWithFrameField must still clone frame-local field on return:\n%s", body)
+	}
+	if body := generatedFunctionBody(t, cSource, "duplicateReturn"); !strings.Contains(body, "rt_slice_int_clone(trux_result_arena,") {
+		t.Fatalf("duplicateReturn must clone duplicate local return values so they do not alias:\n%s", body)
+	}
+
+	stdout, _ := compileAndRunGeneratedC(t, cSource)
+	want := "7 11 4 ok 5 bad: x frame ok 99 5\n"
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestClonePreservesSharedPointersAndCycles(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type Pair struct {
+    first *int
+    second *int
+}
+
+type Node struct {
+    value int
+    label string
+    next *Node
+}
+
+type GraphNode struct {
+    id int
+    children list[*GraphNode]
+}
+
+func makeCycle() *Node {
+    let a *Node = &Node{value: 10, label: "a", next: nil}
+    let b *Node = &Node{value: 20, label: "b", next: a}
+    a.next = b
+    return a
+}
+
+func makeSharedPair() Pair {
+    let x int = 7
+    let p *int = &x
+    return Pair{first: p, second: p}
+}
+
+func makeRing(n int) *Node {
+    let head *Node = &Node{value: 0, label: "n", next: nil}
+    let cur *Node = head
+    for let i int = 1; i < n; i = i + 1 {
+        let next *Node = &Node{value: i, label: "n", next: nil}
+        cur.next = next
+        cur = next
+    }
+    cur.next = head
+    return head
+}
+
+func main() int {
+    // 1. Shared pointer inside a struct preserves aliasing across clone and return.
+    let orig Pair = makeSharedPair()
+    let copied Pair = clone(orig)
+    *copied.first = 99
+    assert(*copied.second == 99, "shared pointer alias preserved in cloned struct")
+    assert(*orig.first == 7 && *orig.second == 7, "original unaffected by clone mutation")
+
+    // 2. Self-referential cycle clones without infinite recursion.
+    let selfNode *Node = &Node{value: 5, label: "self", next: nil}
+    selfNode.next = selfNode
+    let selfCopy *Node = clone(selfNode)
+    selfNode.value = 500
+    selfCopy.value = 55
+    assert(selfCopy.next.value == 55, "self cycle points to cloned node")
+    assert(selfNode.next.value == 500, "original self cycle independent")
+
+    // 3. Two-node cycle returned from function and cloned again.
+    let cyc *Node = makeCycle()
+    let cycCopy *Node = clone(cyc)
+    cyc.value = 100
+    cyc.next.value = 200
+    assert(cycCopy.value == 10 && cycCopy.next.value == 20, "two-node cycle values copied")
+    assert(cycCopy.next.next.value == 10, "two-node cycle closes back to cloned head")
+    cycCopy.value = 11
+    assert(cycCopy.next.next.value == 11, "two-node cycle alias preserved")
+
+    // 4. Shared pointers inside list and map preserve aliasing.
+    let shared *Node = &Node{value: 3, label: "s", next: nil}
+    let items list[*Node] = list[*Node]{shared, shared}
+    let itemsCopy list[*Node] = clone(items)
+    itemsCopy[0].value = 33
+    assert(itemsCopy[1].value == 33, "list clone preserves shared pointer alias")
+    assert(shared.value == 3, "original shared node unchanged")
+
+    let lookup map[string]*Node = map[string]*Node{"a": shared, "b": shared}
+    let lookupCopy map[string]*Node = clone(lookup)
+    lookupCopy["a"].value = 44
+    assert(lookupCopy["b"].value == 44, "map clone preserves shared pointer alias")
+
+    // 5. Cyclic list-of-pointers clones cleanly.
+    let g *GraphNode = &GraphNode{id: 1, children: list[*GraphNode]{}}
+    append(g.children, g)
+    let gCopy *GraphNode = clone(g)
+    gCopy.id = 2
+    assert(gCopy.children[0].id == 2 && g.id == 1, "cyclic list of pointers preserved")
+
+    // 6. Ring larger than inline clone table (64 nodes) exercises heap growth/rehash cleanly.
+    let ring *Node = makeRing(64)
+    let ringCopy *Node = clone(ring)
+    let cur *Node = ringCopy
+    let sum int = 0
+    for let i int = 0; i < 64; i = i + 1 {
+        sum = sum + cur.value
+        cur = cur.next
+    }
+    ringCopy.value = 999
+    assert(cur.value == 999, "64-node ring closes back to cloned head")
+    print(sum, " ", *copied.second, " ", cycCopy.next.next.value)
+    return 0
+}`)
+
+	stdout, _ := compileAndRunGeneratedC(t, cSource)
+	want := "2016 99 11\n"
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestMutableCollectionDestinationArenaAndAliasPreservation(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+
+type Box struct {
+    data []int
+}
+
+func replaceList(mut xs list[[]int], val int) int {
+    let buf []int = make([]int, 16384)
+    buf[0] = val
+    xs[0] = buf
+    return 0
+}
+
+func replaceMap(mut m map[string][]int, val int) int {
+    let buf []int = make([]int, 16384)
+    buf[0] = val
+    m["k"] = buf
+    return 0
+}
+
+func addWord(mut words list[string], suffix string) int {
+    let word string = "word-" + suffix
+    append(words, word)
+    return 0
+}
+
+func forwardAddWord(mut words list[string], suffix string) int {
+    let _ int = addWord(words, suffix)
+    return 0
+}
+
+func replaceBox(b *Box, val int) int {
+    let buf []int = make([]int, 64)
+    buf[0] = val
+    b.data = buf
+    return 0
+}
+
+func replaceSlice(mut rows [][]int, val int) int {
+    let buf []int = make([]int, 64)
+    buf[0] = val
+    rows[0] = buf
+    return 0
+}
+
+func worker(round int) int {
+    let xs list[[]int] = list[[]int]{make([]int, 4)}
+    xs[0][0] = 99
+    let oldListElem []int = xs[0]
+    let m map[string][]int = make(map[string][]int)
+    let initMap []int = make([]int, 4)
+    initMap[0] = 88
+    m["k"] = initMap
+    let oldMapVal []int = m["k"]
+    let words list[string] = list[string]{}
+    for let i int = 0; i < 4; i = i + 1 {
+        let scratch []int = make([]int, 1024)
+        scratch[0] = i
+        let _ int = replaceList(xs, round + i)
+        let _ int = replaceMap(m, round + i + 10)
+        let _ int = forwardAddWord(words, "ok")
+    }
+    assert(oldListElem[0] == 99, "alias to replaced list element stays valid")
+    assert(oldMapVal[0] == 88, "alias to replaced map value stays valid")
+    assert(words[0] == "word-ok" && words[3] == "word-ok", "multi-hop mut append survives loop and callee exit")
+    return xs[0][0] + m["k"][0]
+}
+
+func main() int {
+    let total int = 0
+    for let r int = 0; r < 16; r = r + 1 {
+        total = total + worker(r)
+    }
+    let b Box = Box{data: make([]int, 4)}
+    b.data[0] = 77
+    let oldBoxVal []int = b.data
+    let _ int = replaceBox(&b, 300)
+    assert(oldBoxVal[0] == 77 && b.data[0] == 300, "alias to replaced pointer field stays valid")
+
+    let rows [][]int = make([][]int, 1)
+    let initRow []int = make([]int, 4)
+    initRow[0] = 66
+    rows[0] = initRow
+    let oldRowVal []int = rows[0]
+    let _ int = replaceSlice(rows, 400)
+    assert(oldRowVal[0] == 66 && rows[0][0] == 400, "alias to replaced slice element stays valid")
+
+    print(total, " ", b.data[0], " ", rows[0][0])
+    return 0
+}`)
+
+	// Verify replaceList and replaceMap allocate in the destination collection's arena, not trux_ctx->arena directly.
+	if body := generatedFunctionBody(t, cSource, "replaceList"); !strings.Contains(body, "rt_list_slice_int_arena(") {
+		t.Fatalf("replaceList should use destination list arena:\n%s", body)
+	}
+	if body := generatedFunctionBody(t, cSource, "replaceMap"); !strings.Contains(body, "rt_map_string_slice_int_arena(") {
+		t.Fatalf("replaceMap should use destination map arena:\n%s", body)
+	}
+
+	// Verify durable trux_arena stays tiny (only the two 64-int pointer/slice replacements, NOT the 16*4*2*128 KiB list/map replacements!).
+	marker := "    rt_context_free_chunks(&trux_ctx);"
+	probe := `    {
+        size_t durable_bytes = 0;
+        for (rt_arena_chunk* c = trux_arena.chunks; c != NULL; c = c->next) {
+            durable_bytes += c->cap;
+        }
+        if (durable_bytes > 16384) {
+            fprintf(stderr, "durable arena grew to %zu bytes\n", durable_bytes);
+            return 99;
+        }
+    }
+` + marker
+	if !strings.Contains(cSource, marker) {
+		t.Fatalf("generated C missing %q", marker)
+	}
+	probed := strings.Replace(cSource, marker, probe, 1)
+	stdout, _ := compileAndRunGeneratedC(t, probed)
+	want := "496 300 400\n"
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
 	}
 }

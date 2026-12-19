@@ -20,7 +20,7 @@ def measure(work, name, runs):
     for _ in range(runs + 1):
         start = time.perf_counter_ns()
         subprocess.run(["/usr/bin/time", "-f", "%M", "-o", rss, exe],
-                       input=f"{work}/fixture.csv\n", text=True, check=True)
+                       input=f"{work}/fixture.csv\n", stdout=subprocess.DEVNULL, text=True, check=True)
         elapsed.append((time.perf_counter_ns() - start) / 1e6)
         peaks.append(int(rss.read_text()))
     return {"ms": round(statistics.median(elapsed[1:]), 3),
@@ -47,6 +47,13 @@ def measure_gpu(work, runs):
     return {k: statistics.median(values[1:]) for k, values in samples.items()}
 
 
+PEAK_MEMORY_BOUNDS_KIB = {
+    "loop_field": 16384,
+    "string_builder": 16384,
+    "mut_replace": 16384,
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", action="store_true", help="include CUDA matrix and worker benchmarks")
@@ -54,6 +61,7 @@ def main():
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--max-regression", type=float, default=0.25)
+    parser.add_argument("--check-bounds", action="store_true", help="fail if memory benchmarks exceed peak RSS bounds")
     args = parser.parse_args()
     if args.runs < 1 or args.max_regression < 0:
         parser.error("use a positive run count and nonnegative regression limit")
@@ -62,11 +70,16 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "fixture.csv").write_bytes(b"one,two,three,four\n" * 500000)
-        for name in ("map_churn", "read_csv"):
+        for name in ("map_churn", "read_csv", "loop_field", "string_builder", "mut_replace"):
             report["results"][name] = measure(work, name, args.runs)
         if args.gpu:
             report["results"]["gpu"] = measure_gpu(work, args.runs)
     print(json.dumps(report, indent=2))
+    if args.check_bounds:
+        for name, limit_kib in PEAK_MEMORY_BOUNDS_KIB.items():
+            peak = report["results"][name]["peak_kib"]
+            if peak > limit_kib:
+                raise SystemExit(f"{name} peak_kib {peak} exceeded bound {limit_kib}")
     if args.baseline:
         previous = json.loads(args.baseline.read_text())
         if previous["cpu"] != args.cpu:

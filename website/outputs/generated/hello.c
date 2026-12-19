@@ -38,7 +38,7 @@ int main(void) {
     rt_stdio_binary();
     rt_arena trux_arena;
     rt_arena_init(&trux_arena);
-    rt_context trux_ctx = {&trux_arena, NULL};
+    rt_context trux_ctx = {&trux_arena, NULL, 0, 0};
     int64_t trux_exit_code = trux_f_4_main(&trux_ctx, &trux_arena);
     rt_context_free_chunks(&trux_ctx);
     rt_arena_deinit(&trux_arena);

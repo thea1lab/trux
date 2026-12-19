@@ -1087,17 +1087,21 @@ static RT_UNUSED void rt_http_arm_gpu_timeout(struct io_uring* ring, bool* need_
 
 static RT_UNUSED void rt_http_trim_worker_pool(rt_context* ctx) {
     size_t kept = 0;
+    size_t kept_bytes = 0;
     rt_arena_chunk** link = &ctx->chunk_pool;
     while (*link != NULL) {
         rt_arena_chunk* c = *link;
         if (kept < 16 && c->cap <= 65536) {
             kept++;
+            kept_bytes += c->cap;
             link = &c->next;
         } else {
             *link = c->next;
             rt_arena_free_chunk(c);
         }
     }
+    ctx->chunk_pool_count = kept;
+    ctx->chunk_pool_bytes = kept_bytes;
 }
 
 static RT_UNUSED void rt_http_enqueue_ready(rt_http_conn* c) {
@@ -1404,13 +1408,14 @@ static RT_UNUSED void rt_http_gpu_release(bool* need_submit, int failed) {
     if (park->slot.arena != NULL && park->slot.ctx != NULL) {
         rt_arena_deinit(park->slot.arena);
         rt_arena_chunk* chunk = park->slot.ctx->chunk_pool;
+        park->slot.ctx->chunk_pool = NULL;
+        park->slot.ctx->chunk_pool_bytes = 0;
+        park->slot.ctx->chunk_pool_count = 0;
         while (chunk != NULL) {
             rt_arena_chunk* next = chunk->next;
-            chunk->next = g_rt_http_worker_ctx.chunk_pool;
-            g_rt_http_worker_ctx.chunk_pool = chunk;
+            rt_context_pool_put(&g_rt_http_worker_ctx, chunk);
             chunk = next;
         }
-        park->slot.ctx->chunk_pool = NULL;
         rt_http_trim_worker_pool(&g_rt_http_worker_ctx);
     }
     rt_gpu_clear_busy();

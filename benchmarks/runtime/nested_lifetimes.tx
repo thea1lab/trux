@@ -1,0 +1,112 @@
+package main
+
+import "errors"
+import "strings"
+
+type Node struct {
+  value int
+  label string
+  next *Node
+}
+
+type Pair struct {
+  first *int
+  second *int
+}
+
+type Outer struct {
+  items list[string]
+  saved []int
+}
+
+func buildDirectSlice(n int) []int {
+  let out []int = make([]int, n)
+  for let i int = 0; i < n; i = i + 1 {
+    out[i] = i * 2
+  }
+  return out
+}
+
+func buildCycle() *Node {
+  let a *Node = &Node{value: 10, label: "a" + "1", next: nil}
+  let b *Node = &Node{value: 20, label: "b" + "2", next: a}
+  a.next = b
+  return a
+}
+
+func buildSharedPair() Pair {
+  let v int = 42
+  let p *int = &v
+  return Pair{first: p, second: p}
+}
+
+func pushDeep(mut items list[string], tag string) int {
+  let s string = "item-" + tag
+  append(items, s)
+  return 0
+}
+
+func pushViaMiddle(mut items list[string], tag string) int {
+  let _ int = pushDeep(items, tag)
+  return 0
+}
+
+func replaceWithAliasCheck(mut m map[string]string, key string, nextVal string) int {
+  let fresh string = "next-" + nextVal
+  m[key] = fresh
+  return 0
+}
+
+func nestedScopes() Outer {
+  let out Outer = Outer{items: list[string]{}, saved: make([]int, 0)}
+  for let i int = 0; i < 4; i = i + 1 {
+    for let j int = 0; j < 3; j = j + 1 {
+      let scratch []int = make([]int, 256)
+      scratch[0] = i * 10 + j
+      if j == 2 {
+        let _ int = pushViaMiddle(out.items, "ok")
+      }
+      if i == 3 && j == 2 {
+        out.saved = buildDirectSlice(8)
+      }
+    }
+  }
+  return out
+}
+
+func main() int {
+  let out Outer = nestedScopes()
+  assert(len(out.items) == 4 && out.items[3] == "item-ok", "nested loop mut list append survives")
+  assert(len(out.saved) == 8 && out.saved[7] == 14, "nested loop direct returned slice survives")
+
+  let p Pair = buildSharedPair()
+  let pc Pair = clone(p)
+  *pc.first = 77
+  assert(*pc.second == 77 && *p.first == 42, "shared pointer clone in nested lifetime")
+
+  let cyc *Node = buildCycle()
+  let cycCopy *Node = clone(cyc)
+  cyc.value = 999
+  assert(cycCopy.value == 10 && cycCopy.next.value == 20 && cycCopy.next.next.value == 10, "cyclic clone survives callee return")
+
+  let m map[string]string = map[string]string{"k": "orig" + "-v1"}
+  let oldAlias string = m["k"]
+  let _ int = replaceWithAliasCheck(m, "k", "v2")
+  assert(oldAlias == "orig-v1" && m["k"] == "next-v2", "alias to replaced map value survives")
+
+  let sb *strings.Builder = strings.builder()
+  for let i int = 0; i < 16; i = i + 1 {
+    if i % 2 == 0 {
+      let tmp string = "e" + "v"
+      strings.append(sb, tmp)
+    } else {
+      let tmp string = "o" + "d"
+      strings.append(sb, tmp)
+    }
+  }
+  assert(strings.len(sb) == 32, "nested if inside loop with string builder")
+
+  let err error = errors.new("nested: " + m["k"])
+  assert(errors.message(err) == "nested: next-v2", "direct error return")
+  return 0
+}

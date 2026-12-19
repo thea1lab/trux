@@ -1,0 +1,18 @@
+package main
+
+import "strings"
+
+func buildText(chunks int) string {
+  let b *strings.Builder = strings.builder()
+  for let i int = 0; i < chunks; i = i + 1 {
+    strings.append(b, "abcd")
+  }
+  return strings.build(b)
+}
+
+func main() int {
+  let out string = buildText(64000)
+  assert(len(out) == 256000, "string builder output length")
+  print(len(out))
+  return 0
+}

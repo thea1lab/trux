@@ -414,17 +414,17 @@ func TestCollectionHelpersRejectInvalidNonEmptyContainers(t *testing.T) {
 		},
 		{
 			name: "list clone",
-			stmt: `rt_list_int bad = {NULL, 1, 1}; rt_list_int* ignored = rt_list_int_clone(&arena, &bad); (void)ignored;`,
+			stmt: `rt_list_int bad = {NULL, 1, 1, NULL}; rt_list_int* ignored = rt_list_int_clone(&arena, &bad); (void)ignored;`,
 			want: "trux runtime error: invalid list: non-zero length with NULL data",
 		},
 		{
 			name: "list get",
-			stmt: `rt_list_int bad = {NULL, 1, 1}; int64_t ignored = rt_list_int_get(&bad, 0); (void)ignored;`,
+			stmt: `rt_list_int bad = {NULL, 1, 1, NULL}; int64_t ignored = rt_list_int_get(&bad, 0); (void)ignored;`,
 			want: "trux runtime error: invalid list: non-zero length with NULL data",
 		},
 		{
 			name: "list slice",
-			stmt: `rt_list_int bad = {NULL, 1, 1}; rt_slice_int ignored = rt_list_int_slice(&bad, false, 0, false, 0); (void)ignored;`,
+			stmt: `rt_list_int bad = {NULL, 1, 1, NULL}; rt_slice_int ignored = rt_list_int_slice(&bad, false, 0, false, 0); (void)ignored;`,
 			want: "trux runtime error: invalid list: non-zero length with NULL data",
 		},
 	}
@@ -787,6 +787,113 @@ int main(void) {
     rt_context recursive = {0};
     if (!recurse(&recursive, 8)) return 4;
     rt_context_free_chunks(&recursive);
+    return 0;
+}
+`)
+}
+
+func TestContextChunkPoolBoundsRetentionAndUsesBestFit(t *testing.T) {
+	compileAndRunRuntimeC(t, countingRuntimeSource()+`
+static size_t sum_pool_bytes(const rt_context* ctx, size_t* out_count) {
+    size_t bytes = 0;
+    size_t count = 0;
+    for (rt_arena_chunk* c = ctx->chunk_pool; c != NULL; c = c->next) {
+        bytes += c->cap;
+        count++;
+    }
+    if (out_count != NULL) *out_count = count;
+    return bytes;
+}
+
+int main(void) {
+    rt_context ctx = {0};
+
+    // 1. One oversized 32 MiB spike is freed on frame exit rather than retained.
+    size_t frees_before = rt_test_free_calls;
+    rt_arena spike;
+    rt_arena_init_frame(&spike, &ctx);
+    if (rt_arena_alloc(&spike, 32 * 1024 * 1024) == NULL) return 1;
+    rt_arena_deinit(&spike);
+    if (rt_test_free_calls <= frees_before) {
+        fprintf(stderr, "expected oversized spike chunk to be freed\n");
+        return 2;
+    }
+    if (ctx.chunk_pool != NULL || ctx.chunk_pool_bytes != 0 || ctx.chunk_pool_count != 0) {
+        fprintf(stderr, "oversized chunk remained in pool: bytes=%zu count=%zu\n",
+            ctx.chunk_pool_bytes, ctx.chunk_pool_count);
+        return 3;
+    }
+
+    // Subsequent small calls retain only a default-sized chunk and reuse it.
+    for (int i = 0; i < 64; i++) {
+        rt_arena small;
+        rt_arena_init_frame(&small, &ctx);
+        if (rt_arena_alloc(&small, 128) == NULL) return 4;
+        rt_arena_deinit(&small);
+    }
+    size_t count = 0;
+    size_t bytes = sum_pool_bytes(&ctx, &count);
+    if (bytes != ctx.chunk_pool_bytes || count != ctx.chunk_pool_count) return 5;
+    if (bytes != RT_ARENA_DEFAULT_CHUNK_SIZE || count != 1) {
+        fprintf(stderr, "small calls retained bytes=%zu count=%zu\n", bytes, count);
+        return 6;
+    }
+
+    // 2. Best-fit picks the 4 KiB chunk over a 1 MiB chunk in the same pool.
+    rt_arena medium;
+    rt_arena_init_frame(&medium, &ctx);
+    if (rt_arena_alloc(&medium, 1024 * 1024) == NULL) return 7;
+    rt_arena_deinit(&medium);
+    if (ctx.chunk_pool_count != 2 || ctx.chunk_pool_bytes != RT_ARENA_DEFAULT_CHUNK_SIZE + 1024 * 1024) {
+        fprintf(stderr, "expected 4 KiB + 1 MiB pooled, got bytes=%zu count=%zu\n",
+            ctx.chunk_pool_bytes, ctx.chunk_pool_count);
+        return 8;
+    }
+    rt_arena probe;
+    rt_arena_init_frame(&probe, &ctx);
+    if (rt_arena_alloc(&probe, 64) == NULL) return 9;
+    if (probe.chunks == NULL || probe.chunks->cap != RT_ARENA_DEFAULT_CHUNK_SIZE) {
+        fprintf(stderr, "expected best-fit 4 KiB chunk, got %zu\n",
+            probe.chunks == NULL ? 0 : probe.chunks->cap);
+        return 10;
+    }
+    rt_arena_deinit(&probe);
+
+    // 3. Total pooled bytes never exceed RT_ARENA_POOL_MAX_BYTES across many 1 MiB frames.
+    rt_arena many[8];
+    for (int i = 0; i < 8; i++) {
+        rt_arena_init_frame(&many[i], &ctx);
+        if (rt_arena_alloc(&many[i], 1024 * 1024) == NULL) return 11;
+    }
+    for (int i = 0; i < 8; i++) {
+        rt_arena_deinit(&many[i]);
+    }
+    bytes = sum_pool_bytes(&ctx, &count);
+    if (bytes != ctx.chunk_pool_bytes || count != ctx.chunk_pool_count) return 12;
+    if (bytes > RT_ARENA_POOL_MAX_BYTES) {
+        fprintf(stderr, "pool bytes %zu exceeded cap %zu\n", bytes, RT_ARENA_POOL_MAX_BYTES);
+        return 13;
+    }
+
+    // 4. Total pooled chunk count never exceeds RT_ARENA_POOL_MAX_CHUNKS.
+    rt_context_free_chunks(&ctx);
+    rt_arena tiny[80];
+    for (int i = 0; i < 80; i++) {
+        rt_arena_init_frame(&tiny[i], &ctx);
+        if (rt_arena_alloc(&tiny[i], 32) == NULL) return 14;
+    }
+    for (int i = 0; i < 80; i++) {
+        rt_arena_deinit(&tiny[i]);
+    }
+    bytes = sum_pool_bytes(&ctx, &count);
+    if (bytes != ctx.chunk_pool_bytes || count != ctx.chunk_pool_count) return 15;
+    if (count > RT_ARENA_POOL_MAX_CHUNKS) {
+        fprintf(stderr, "pool count %zu exceeded cap %zu\n", count, RT_ARENA_POOL_MAX_CHUNKS);
+        return 16;
+    }
+
+    rt_context_free_chunks(&ctx);
+    if (ctx.chunk_pool != NULL || ctx.chunk_pool_bytes != 0 || ctx.chunk_pool_count != 0) return 17;
     return 0;
 }
 `)
@@ -1615,7 +1722,7 @@ func TestParkedRequestArenaIsFreedOnce(t *testing.T) {
 int main(void) {
     rt_arena arena;
     rt_arena_init(&arena);
-    rt_context ctx = {&arena, NULL};
+    rt_context ctx = {&arena, NULL, 0, 0};
     char* kept = (char*)rt_arena_alloc(&arena, 8);
     memcpy(kept, "parked!", 8);
     rt_http_park_slot slot;

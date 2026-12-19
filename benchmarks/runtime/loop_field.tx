@@ -1,0 +1,17 @@
+package main
+
+type State struct {
+  total int
+}
+
+func main() int {
+  let s State = State{total: 0}
+  for let i int = 0; i < 128; i = i + 1 {
+    let buf []int = make([]int, 131072)
+    buf[i] = i
+    s.total = s.total + buf[i]
+  }
+  assert(s.total == 8128, "scalar field loop sum")
+  print(s.total)
+  return 0
+}

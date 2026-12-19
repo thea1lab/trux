@@ -146,11 +146,25 @@ done
 
 These are follow-up investigations. Measure the impact before choosing limits or changing ownership rules.
 
-- [ ] MEM-05. Measure [frame chunk reuse](../internal/runtime/c/rt.go#L419) after one large request followed by many small ones. Bound how many bytes a context can retain in its pool.
-- [ ] MEM-06. Count copies on function returns. Allocate directly in the result arena when safe, and preserve borrowed views and explicit `clone` semantics.
-- [ ] MEM-07. Define how cloning handles shared pointers and cycles. Test two fields pointing to one object and a self-referential structure.
-- [ ] MEM-08. Measure repeated replacement of dynamic values through pointers and `mut` parameters. Use the destination's lifetime where possible and test aliases that still reference an older value.
-- [ ] MEM-09. Add peak memory and allocation regression tests to [the runtime benchmarks](../benchmarks/runtime/). Cover the loops and strings above, and extend [sanitizer coverage](../benchmarks/runtime/sanitize.sh) to nested lifetimes.
+- [x] MEM-05. Measure [frame chunk reuse](../internal/runtime/c/rt.go#L406) after one large request followed by many small ones. Bound how many bytes a context can retain in its pool.
+
+Before bounding the pool, one 32 MiB temporary frame allocation followed by 1,000 small 512-byte calls retained 32 MiB (`33,554,432` bytes) in `rt_context.chunk_pool` for the rest of the process. We added [`RT_ARENA_POOL_MAX_BYTES`](../internal/runtime/c/rt.go#L96) (4 MiB total, 2 MiB max single chunk, 64 chunks max) in [`rt_context_pool_put`](../internal/runtime/c/rt.go#L406) and best-fit chunk selection in `rt_arena_take_chunk`. With those bounds, the same spike-then-small workload retains 4 KiB (`4,096` bytes) while 1 MiB rewinding loops still reuse one chunk with one `malloc`, verified by [`TestContextChunkPoolBoundsRetentionAndUsesBestFit`](../internal/runtime/c/rt_test.go#L795).
+
+- [x] MEM-06. Count copies on function returns. Allocate directly in the result arena when safe, and preserve borrowed views and explicit `clone` semantics.
+
+Across six representative return patterns (`"hello " + name`, local string concat return, `make([]int, n)` local build, `list[int]` local build, `Box{...}` literal return, and `clone(xs[:])` edit-and-return), emitted C previously performed 7 `_clone` calls (6 redundant return copy-outs plus 1 explicit `clone`). We expanded [`allocatesDirectlyInTargetArena`](../internal/codegen/c/c.go#L2062) and added [`findDirectResultLocals`](../internal/codegen/c/c.go#L2264) for unshadowed, non-reassigned scalar-interior locals guaranteed to be returned. The same six functions now emit 1 `_clone` call (only the explicit `clone(xs[:])`, directly into `trux_result_arena`), while frame-local fields inside literals, duplicate tuple returns, borrowed views, and explicit `clone` keep their semantics, verified by [`TestDirectReturnConstructionEliminatesRedundantClones`](../internal/codegen/c/c_test.go#L2393).
+
+- [x] MEM-07. Define how cloning handles shared pointers and cycles. Test two fields pointing to one object and a self-referential structure.
+
+Cloning now preserves pointer, list, map, and `strings.Builder` sharing within a single clone traversal and terminates on cyclic graphs. We added a thread-local [`rt_clone_table`](../internal/runtime/c/rt.go#L577) (32 inline entries on the stack, growing on the heap for larger graphs, keyed by source pointer and per-type tag) and wired it into struct, pointer, collection, map, and builder clone helpers ([`c.go`](../internal/codegen/c/c.go#L5005)). Verified by [`TestClonePreservesSharedPointersAndCycles`](../internal/codegen/c/c_test.go#L2477) across shared struct/list/map pointers, self-referential nodes, two-node cycles, cyclic lists of pointers, and a 64-node ring.
+
+- [x] MEM-08. Measure repeated replacement of dynamic values through pointers and `mut` parameters. Use the destination's lifetime where possible and test aliases that still reference an older value.
+
+Repeatedly replacing 128 KiB slices through `mut list[[]int]` and `mut map[string][]int` across 64 rounds of a helper function previously peaked at 129.3 MiB (`132,388` KiB) because every write allocated in `trux_ctx->arena`. List and map headers now store their owning `rt_arena*` and expose [`rt_list_*_arena`](../internal/runtime/c/rt.go#L1525) and [`rt_map_*_arena`](../internal/runtime/c/rt.go#L1726), so writes through `mut` lists and maps allocate in the destination collection's arena and release when that owner returns. Peak RSS on the same workload dropped to 3.4 MiB (`3,496` KiB). Raw pointer parameters and `mut` slices have no header storing an owner arena and keep `trux_ctx->arena`; aliases held to older replaced values stay valid in all cases, verified by [`TestMutableCollectionDestinationArenaAndAliasPreservation`](../internal/codegen/c/c_test.go#L2590).
+
+- [x] MEM-09. Add peak memory and allocation regression tests to [the runtime benchmarks](../benchmarks/runtime/). Cover the loops and strings above, and extend [sanitizer coverage](../benchmarks/runtime/sanitize.sh) to nested lifetimes.
+
+We added [`loop_field.tx`](../benchmarks/runtime/loop_field.tx) (`2,212` KiB peak RSS), [`string_builder.tx`](../benchmarks/runtime/string_builder.tx) (`1,828` KiB peak RSS), [`mut_replace.tx`](../benchmarks/runtime/mut_replace.tx) (`3,496` KiB peak RSS), and [`nested_lifetimes.tx`](../benchmarks/runtime/nested_lifetimes.tx). [`measure.py`](../benchmarks/runtime/measure.py) now benchmarks all five runtime programs and supports `--check-bounds` for peak-RSS regression checks, and [`sanitize.sh`](../benchmarks/runtime/sanitize.sh) checks all 17 example and benchmark programs under AddressSanitizer (`detect_leaks=1:detect_stack_use_after_return=1`) and UndefinedBehaviorSanitizer.
 
 ## P1 GPU access tracking
 

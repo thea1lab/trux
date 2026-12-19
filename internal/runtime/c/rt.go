@@ -35,6 +35,16 @@ const Source = `#ifndef TRUX_RUNTIME_H
 #define RT_UNUSED
 #endif
 
+#if defined(__cplusplus)
+#define RT_THREAD_LOCAL thread_local
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+#define RT_THREAD_LOCAL _Thread_local
+#elif defined(__GNUC__) || defined(__clang__)
+#define RT_THREAD_LOCAL __thread
+#else
+#define RT_THREAD_LOCAL
+#endif
+
 #define RT_ASAN_ENABLED 0
 #if !defined(__CUDA_ARCH__)
 #if defined(__SANITIZE_ADDRESS__)
@@ -83,6 +93,9 @@ struct rt_c_array {
 #endif
 
 #define RT_ARENA_DEFAULT_CHUNK_SIZE ((size_t)4096)
+#define RT_ARENA_POOL_MAX_BYTES ((size_t)4 * 1024 * 1024)
+#define RT_ARENA_POOL_MAX_CHUNK_BYTES ((size_t)2 * 1024 * 1024)
+#define RT_ARENA_POOL_MAX_CHUNKS ((size_t)64)
 
 static RT_UNUSED void rt_stdio_binary(void) {
 }
@@ -138,6 +151,8 @@ static RT_UNUSED void rt_print_error(rt_error err);
 struct rt_context {
     rt_arena* arena;
     rt_arena_chunk* chunk_pool;
+    size_t chunk_pool_bytes;
+    size_t chunk_pool_count;
 };
 
 typedef struct {
@@ -384,22 +399,58 @@ static RT_UNUSED void rt_context_free_chunks(rt_context* ctx) {
         chunk = next;
     }
     ctx->chunk_pool = NULL;
+    ctx->chunk_pool_bytes = 0;
+    ctx->chunk_pool_count = 0;
+}
+
+static RT_UNUSED void rt_context_pool_put(rt_context* ctx, rt_arena_chunk* chunk) {
+    if (ctx != NULL &&
+        chunk->cap <= RT_ARENA_POOL_MAX_CHUNK_BYTES &&
+        ctx->chunk_pool_count < RT_ARENA_POOL_MAX_CHUNKS &&
+        ctx->chunk_pool_bytes <= RT_ARENA_POOL_MAX_BYTES &&
+        chunk->cap <= RT_ARENA_POOL_MAX_BYTES - ctx->chunk_pool_bytes) {
+        chunk->used = 0;
+        RT_ASAN_POISON(chunk->data, chunk->cap);
+        chunk->next = ctx->chunk_pool;
+        ctx->chunk_pool = chunk;
+        ctx->chunk_pool_bytes += chunk->cap;
+        ctx->chunk_pool_count++;
+        return;
+    }
+    rt_arena_free_chunk(chunk);
 }
 
 static RT_UNUSED rt_arena_chunk* rt_arena_take_chunk(rt_arena* arena, size_t min_cap) {
     if (arena->owner != NULL) {
+        rt_arena_chunk** best_link = NULL;
+        rt_arena_chunk* best = NULL;
         rt_arena_chunk** link = &arena->owner->chunk_pool;
         rt_arena_chunk* chunk = arena->owner->chunk_pool;
         while (chunk != NULL) {
-            if (chunk->cap >= min_cap) {
-                *link = chunk->next;
-                chunk->next = NULL;
-                chunk->used = 0;
-                RT_ASAN_POISON(chunk->data, chunk->cap);
-                return chunk;
+            if (chunk->cap >= min_cap && (best == NULL || chunk->cap < best->cap)) {
+                best_link = link;
+                best = chunk;
+                if (chunk->cap == min_cap) {
+                    break;
+                }
             }
             link = &chunk->next;
             chunk = chunk->next;
+        }
+        if (best != NULL) {
+            *best_link = best->next;
+            best->next = NULL;
+            best->used = 0;
+            if (arena->owner->chunk_pool_bytes >= best->cap) {
+                arena->owner->chunk_pool_bytes -= best->cap;
+            } else {
+                arena->owner->chunk_pool_bytes = 0;
+            }
+            if (arena->owner->chunk_pool_count > 0) {
+                arena->owner->chunk_pool_count--;
+            }
+            RT_ASAN_POISON(best->data, best->cap);
+            return best;
         }
     }
     return rt_arena_new_chunk(arena, min_cap);
@@ -423,13 +474,7 @@ static RT_UNUSED void rt_arena_deinit(rt_arena* arena) {
     while (chunk != NULL) {
         rt_arena_chunk* next = chunk->next;
         chunk->used = 0;
-        if (arena->owner != NULL) {
-            RT_ASAN_POISON(chunk->data, chunk->cap);
-            chunk->next = arena->owner->chunk_pool;
-            arena->owner->chunk_pool = chunk;
-        } else {
-            rt_arena_free_chunk(chunk);
-        }
+        rt_context_pool_put(arena->owner, chunk);
         chunk = next;
     }
     arena->chunks = NULL;
@@ -457,6 +502,8 @@ static RT_UNUSED int rt_http_park_begin(rt_http_park_slot* slot, rt_arena* stack
         slot->arena_storage.owner = &slot->ctx_storage;
     }
     stack_ctx->chunk_pool = NULL;
+    stack_ctx->chunk_pool_bytes = 0;
+    stack_ctx->chunk_pool_count = 0;
     slot->arena = &slot->arena_storage;
     slot->ctx = &slot->ctx_storage;
     slot->live = 1;
@@ -492,9 +539,7 @@ static RT_UNUSED void rt_arena_rewind(rt_arena* arena, rt_arena_mark mark) {
         while (chunk != NULL && chunk != mark.chunk) {
             rt_arena_chunk* next = chunk->next;
             chunk->used = 0;
-            RT_ASAN_POISON(chunk->data, chunk->cap);
-            chunk->next = arena->owner->chunk_pool;
-            arena->owner->chunk_pool = chunk;
+            rt_context_pool_put(arena->owner, chunk);
             chunk = next;
         }
         arena->chunks = mark.chunk;
@@ -516,6 +561,131 @@ static RT_UNUSED void rt_arena_track_list(rt_arena* arena, rt_list_allocation* n
     node->free_list = free_list;
     node->next = arena->lists;
     arena->lists = node;
+}
+
+typedef struct {
+    const void* src;
+    const void* tag;
+    void* dst;
+} rt_clone_entry;
+
+typedef struct {
+    rt_clone_entry inline_entries[32];
+    rt_clone_entry* entries;
+    size_t cap;
+    size_t len;
+} rt_clone_table;
+
+typedef struct {
+    rt_clone_table storage;
+    bool owns_table;
+} rt_clone_guard;
+
+static RT_THREAD_LOCAL rt_clone_table* g_rt_clone_table = NULL;
+static RT_THREAD_LOCAL size_t g_rt_clone_depth = 0;
+
+static RT_UNUSED void rt_clone_enter(rt_clone_guard* guard) {
+    if (g_rt_clone_depth == 0) {
+        guard->storage.entries = NULL;
+        guard->storage.cap = 0;
+        guard->storage.len = 0;
+        guard->owns_table = true;
+        g_rt_clone_table = &guard->storage;
+    } else {
+        guard->owns_table = false;
+    }
+    g_rt_clone_depth++;
+}
+
+static RT_UNUSED void rt_clone_leave(rt_clone_guard* guard) {
+    if (g_rt_clone_depth > 0) {
+        g_rt_clone_depth--;
+    }
+    if (guard->owns_table) {
+        if (guard->storage.entries != NULL && guard->storage.entries != guard->storage.inline_entries) {
+            free(guard->storage.entries);
+        }
+        guard->storage.entries = NULL;
+        guard->storage.cap = 0;
+        guard->storage.len = 0;
+        g_rt_clone_table = NULL;
+    }
+}
+
+static RT_UNUSED size_t rt_clone_hash(const void* src, const void* tag) {
+    uint64_t a = (uint64_t)(uintptr_t)src;
+    uint64_t b = (uint64_t)(uintptr_t)tag;
+    uint64_t h = (a * UINT64_C(11400714819323198485)) ^ (b * UINT64_C(14029467366897019727));
+    h ^= h >> 33;
+    h *= UINT64_C(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    return (size_t)h;
+}
+
+static RT_UNUSED void* rt_clone_lookup(const void* src, const void* tag) {
+    rt_clone_table* t = g_rt_clone_table;
+    if (t == NULL || t->len == 0 || src == NULL) {
+        return NULL;
+    }
+    size_t mask = t->cap - 1;
+    size_t idx = rt_clone_hash(src, tag) & mask;
+    while (t->entries[idx].src != NULL) {
+        if (t->entries[idx].src == src && t->entries[idx].tag == tag) {
+            return t->entries[idx].dst;
+        }
+        idx = (idx + 1) & mask;
+    }
+    return NULL;
+}
+
+static RT_UNUSED void rt_clone_insert(const void* src, const void* tag, void* dst) {
+    rt_clone_table* t = g_rt_clone_table;
+    if (t == NULL || src == NULL) {
+        return;
+    }
+    if (t->entries == NULL) {
+        memset(t->inline_entries, 0, sizeof(t->inline_entries));
+        t->entries = t->inline_entries;
+        t->cap = 32;
+        t->len = 0;
+    } else if (t->len * 2 >= t->cap) {
+        size_t new_cap = t->cap * 2;
+        if (new_cap < t->cap || new_cap > SIZE_MAX / sizeof(rt_clone_entry)) {
+            rt_runtime_fail("clone table overflow");
+        }
+        rt_clone_entry* next = (rt_clone_entry*)calloc(new_cap, sizeof(rt_clone_entry));
+        if (next == NULL) {
+            rt_runtime_fail("allocation failed");
+        }
+        size_t new_mask = new_cap - 1;
+        for (size_t i = 0; i < t->cap; i++) {
+            if (t->entries[i].src != NULL) {
+                size_t idx = rt_clone_hash(t->entries[i].src, t->entries[i].tag) & new_mask;
+                while (next[idx].src != NULL) {
+                    idx = (idx + 1) & new_mask;
+                }
+                next[idx] = t->entries[i];
+            }
+        }
+        if (t->entries != t->inline_entries) {
+            free(t->entries);
+        }
+        t->entries = next;
+        t->cap = new_cap;
+    }
+    size_t mask = t->cap - 1;
+    size_t idx = rt_clone_hash(src, tag) & mask;
+    while (t->entries[idx].src != NULL) {
+        if (t->entries[idx].src == src && t->entries[idx].tag == tag) {
+            t->entries[idx].dst = dst;
+            return;
+        }
+        idx = (idx + 1) & mask;
+    }
+    t->entries[idx].src = src;
+    t->entries[idx].tag = tag;
+    t->entries[idx].dst = dst;
+    t->len++;
 }
 
 static RT_UNUSED void* rt_arena_alloc(rt_arena* arena, size_t size) {
@@ -1111,12 +1281,22 @@ static RT_UNUSED trux_string_builder* rt_string_builder_clone(rt_arena* arena, t
     if (b == NULL) {
         return NULL;
     }
+    static const uint8_t trux_clone_tag = 0;
+    rt_clone_guard _cg;
+    rt_clone_enter(&_cg);
+    trux_string_builder* existing = (trux_string_builder*)rt_clone_lookup(b, &trux_clone_tag);
+    if (existing != NULL) {
+        rt_clone_leave(&_cg);
+        return existing;
+    }
     trux_string_builder* copy = rt_string_builder_new(arena);
+    rt_clone_insert(b, &trux_clone_tag, copy);
     if (b->len > 0) {
         rt_string_builder_reserve(copy, b->len);
         memcpy(copy->data, b->data, b->len);
         copy->len = b->len;
     }
+    rt_clone_leave(&_cg);
     return copy;
 }
 
@@ -1212,6 +1392,7 @@ typedef struct rt_list_##NAME { \
     CTYPE* data; \
     size_t len; \
     size_t cap; \
+    rt_arena* arena; \
 } rt_list_##NAME; \
 static RT_UNUSED rt_array_##NAME rt_array_##NAME##_from_values(rt_arena* arena, CTYPE const* values, size_t len) { \
     rt_check_array_like(values, len, "array values"); \
@@ -1223,10 +1404,13 @@ static RT_UNUSED rt_array_##NAME rt_array_##NAME##_from_values(rt_arena* arena, 
 } \
 static RT_UNUSED rt_array_##NAME rt_array_##NAME##_clone(rt_arena* arena, rt_array_##NAME value) { \
     rt_check_array_like(value.data, value.len, "array"); \
+    rt_clone_guard _cg; \
+    rt_clone_enter(&_cg); \
     CTYPE* data = (CTYPE*)rt_arena_alloc_count(arena, value.len, sizeof(CTYPE), false); \
     for (size_t i = 0; i < value.len; i++) { \
         data[i] = RT_CLONE_VALUE_##NAME(arena, value.data[i]); \
     } \
+    rt_clone_leave(&_cg); \
     return RT_LIT(rt_array_##NAME, data, value.len); \
 } \
 static RT_UNUSED rt_slice_##NAME rt_make_slice_##NAME(rt_arena* arena, int64_t count) { \
@@ -1236,10 +1420,13 @@ static RT_UNUSED rt_slice_##NAME rt_make_slice_##NAME(rt_arena* arena, int64_t c
 } \
 static RT_UNUSED rt_slice_##NAME rt_slice_##NAME##_clone(rt_arena* arena, rt_slice_##NAME value) { \
     rt_check_array_like(value.data, value.len, "slice"); \
+    rt_clone_guard _cg; \
+    rt_clone_enter(&_cg); \
     CTYPE* data = (CTYPE*)rt_arena_alloc_count(arena, value.len, sizeof(CTYPE), false); \
     for (size_t i = 0; i < value.len; i++) { \
         data[i] = RT_CLONE_VALUE_##NAME(arena, value.data[i]); \
     } \
+    rt_clone_leave(&_cg); \
     return RT_LIT(rt_slice_##NAME, data, value.len); \
 } \
 static RT_UNUSED CTYPE rt_array_##NAME##_get(rt_array_##NAME value, int64_t index) { \
@@ -1324,6 +1511,7 @@ static RT_UNUSED rt_list_##NAME* rt_list_##NAME##_new(rt_arena* arena, size_t ca
     list->data = NULL; \
     list->len = 0; \
     list->cap = cap; \
+    list->arena = arena; \
     if (cap > 0) { \
         list->data = (CTYPE*)malloc(rt_checked_bytes(cap, sizeof(CTYPE))); \
         if (list->data == NULL) { \
@@ -1333,6 +1521,9 @@ static RT_UNUSED rt_list_##NAME* rt_list_##NAME##_new(rt_arena* arena, size_t ca
     } \
     rt_arena_track_list(arena, node, list, rt_list_##NAME##_free); \
     return list; \
+} \
+static RT_UNUSED rt_arena* rt_list_##NAME##_arena(rt_list_##NAME* list, rt_arena* fallback) { \
+    return (list != NULL && list->arena != NULL) ? list->arena : fallback; \
 } \
 static RT_UNUSED rt_list_##NAME* rt_list_##NAME##_from_values(rt_arena* arena, CTYPE const* values, size_t len) { \
     rt_check_array_like(values, len, "list values"); \
@@ -1345,11 +1536,21 @@ static RT_UNUSED rt_list_##NAME* rt_list_##NAME##_from_values(rt_arena* arena, C
 } \
 static RT_UNUSED rt_list_##NAME* rt_list_##NAME##_clone(rt_arena* arena, rt_list_##NAME* value) { \
     rt_check_array_like(value->data, value->len, "list"); \
+    static const uint8_t trux_clone_tag = 0; \
+    rt_clone_guard _cg; \
+    rt_clone_enter(&_cg); \
+    rt_list_##NAME* existing = (rt_list_##NAME*)rt_clone_lookup(value, &trux_clone_tag); \
+    if (existing != NULL) { \
+        rt_clone_leave(&_cg); \
+        return existing; \
+    } \
     rt_list_##NAME* list = rt_list_##NAME##_new(arena, value->len); \
+    rt_clone_insert(value, &trux_clone_tag, list); \
     for (size_t i = 0; i < value->len; i++) { \
         list->data[i] = RT_CLONE_VALUE_##NAME(arena, value->data[i]); \
     } \
     list->len = value->len; \
+    rt_clone_leave(&_cg); \
     return list; \
 } \
 static RT_UNUSED void rt_list_##NAME##_append(rt_list_##NAME* list, CTYPE elem) { \
@@ -1433,6 +1634,7 @@ typedef struct rt_map_##NAME { \
     size_t entries_len; \
     size_t entries_cap; \
     size_t bucket_cap; \
+    rt_arena* arena; \
 } rt_map_##NAME; \
 static RT_UNUSED void rt_map_##NAME##_free(void* ptr) { \
     rt_map_##NAME* m = (rt_map_##NAME*)ptr; \
@@ -1506,6 +1708,7 @@ static RT_UNUSED rt_map_##NAME* rt_map_##NAME##_new(rt_arena* arena, int64_t ini
     m->entries_len = 0; \
     m->entries_cap = 0; \
     m->bucket_cap = 0; \
+    m->arena = arena; \
     rt_arena_track_list(arena, node, m, rt_map_##NAME##_free); \
     if (cap > 0) { \
         m->entries = (rt_map_entry_##NAME*)malloc(rt_checked_bytes(cap, sizeof(rt_map_entry_##NAME))); \
@@ -1519,6 +1722,9 @@ static RT_UNUSED rt_map_##NAME* rt_map_##NAME##_new(rt_arena* arena, int64_t ini
         rt_map_##NAME##_rehash(m, cap * 2); \
     } \
     return m; \
+} \
+static RT_UNUSED rt_arena* rt_map_##NAME##_arena(rt_map_##NAME* m, rt_arena* fallback) { \
+    return (m != NULL && m->arena != NULL) ? m->arena : fallback; \
 } \
 static RT_UNUSED bool rt_map_##NAME##_find_bucket(rt_map_##NAME* m, KEY_CTYPE key, uint64_t hash, size_t* out_bucket) { \
     if (m == NULL || m->bucket_cap == 0) { \
@@ -1629,7 +1835,16 @@ static RT_UNUSED rt_map_##NAME* rt_map_##NAME##_clone(rt_arena* arena, rt_map_##
     if (value == NULL) { \
         return rt_map_##NAME##_new(arena, 0); \
     } \
+    static const uint8_t trux_clone_tag = 0; \
+    rt_clone_guard _cg; \
+    rt_clone_enter(&_cg); \
+    rt_map_##NAME* existing = (rt_map_##NAME*)rt_clone_lookup(value, &trux_clone_tag); \
+    if (existing != NULL) { \
+        rt_clone_leave(&_cg); \
+        return existing; \
+    } \
     rt_map_##NAME* copy = rt_map_##NAME##_new(arena, rt_checked_len_i64(value->len)); \
+    rt_clone_insert(value, &trux_clone_tag, copy); \
     for (size_t i = 0; i < value->entries_len; i++) { \
         if (!value->entries[i].deleted) { \
             KEY_CTYPE k = RT_CLONE_VALUE_##KEY_NAME(arena, value->entries[i].key); \
@@ -1637,6 +1852,7 @@ static RT_UNUSED rt_map_##NAME* rt_map_##NAME##_clone(rt_arena* arena, rt_map_##
             rt_map_##NAME##_set(copy, k, v); \
         } \
     } \
+    rt_clone_leave(&_cg); \
     return copy; \
 }
 

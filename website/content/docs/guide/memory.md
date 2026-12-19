@@ -118,7 +118,7 @@ A variable declared in the loop initializer is shared across iterations.
 - A view of a **parameter** (`return xs[1:3]`) is returned as a borrowed view of the caller's data. It is free, and it
   sees later changes to that data.
 - Something built **locally** (a local array, a list or map literal, a struct containing dynamic fields, a joined string)
-  is copied into the caller's memory during `return`.
+  is constructed directly in the caller's result arena when safe, or copied into it during `return`.
 - You can return **`&x`** for a local variable. Trux copies the value of `x` into the caller's result arena before
   the function returns. The caller gets a pointer to that copy. You can also return `new(T)` or `&StructLiteral{...}`.
 
@@ -126,7 +126,9 @@ A variable declared in the loop initializer is shared across iterations.
 
 ## `clone` {#clone}
 
-**What it is.** `clone(x)` makes an independent deep copy of a string, array, slice, list, map, or struct.
+**What it is.** `clone(x)` makes an independent deep copy of a string, array, slice, list, map, pointer, or struct.
+Within a single `clone` call, shared pointers, lists, maps, and `strings.Builder` handles stay shared inside the copy,
+and cyclic pointer graphs clone cleanly without infinite recursion.
 
 **Why.** It gives you a value you own, which you can change without affecting, or being affected by, anyone else.
 
@@ -174,12 +176,15 @@ included, so avoid it in hot loops.
 
 The generated C uses a **durable arena** (`trux_ctx->arena`) for the whole program, a **frame arena** (`trux_frame`)
 per function that allocates, released on return, and a **result arena** (`trux_result_arena`) passed in by each caller,
-where returned values are copied. Lists and maps are heap-backed handles freed when their owning arena is reset or
-released.
+where returned values are constructed or copied. Lists and maps are heap-backed handles freed when their owning arena is
+reset or released, and each list or map records its owning arena. Reusable frame chunks are pooled per context up to a
+bounded size cap so one-off large allocations are returned to the OS instead of staying retained.
 
-When you store a dynamic value through a caller's pointer or `mut` collection, Trux copies it to durable storage so
-values from intermediate call frames cannot dangle. For example, if you build a local list and assign it to the
-caller's struct, the caller keeps the copy after the function returns. To keep editing that copy, use the field on the
-caller's struct.
+When you store a dynamic value into a `mut` list or `mut` map, Trux allocates or copies it into that destination
+collection's owning arena so it is released when the collection's owner finishes. When you store a dynamic value through
+a caller's raw pointer or `mut` slice, Trux copies it into durable storage so values from intermediate call frames
+cannot dangle. Existing aliases to older values remain valid in both cases. For example, if you build a local list and
+assign it to the caller's struct, the caller keeps the copy after the function returns. To keep editing that copy, use
+the field on the caller's struct.
 
 See [Compiling to C and CUDA](/docs/internals/compilation/#memory-in-generated-code).

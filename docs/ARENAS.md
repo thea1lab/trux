@@ -38,7 +38,8 @@ Mutable parameters are an ownership escape hatch:
 - `func push(mut xs list[int], value int) int` can append to the caller's list
 - `func setFirst(mut xs []int, value int) int` can write through a caller-backed slice
 - assigning a new collection to the parameter name itself is still local rebinding, not caller replacement
-- a dynamic value stored through a caller's pointer or a `mut` collection is copied into durable storage so values from intermediate frames cannot dangle
+- a dynamic value stored into a `mut` list or `mut` map is allocated in that destination collection's owning arena so it lives as long as the collection without pinning memory in the process-wide durable arena
+- a dynamic value stored through a caller's raw pointer or `mut` slice is copied into durable storage so values from intermediate frames cannot dangle; existing aliases to older values remain valid in both cases
 
 ## Pointers to locals
 
@@ -59,10 +60,12 @@ The caller receives a pointer to that copy.
 
 `clone(x)` creates an owned dynamic value in the selected ownership target for the expression context:
 
-- `return clone(xs[:])` allocates directly in `trux_result_arena`
-- `let ys []int = clone(xs[:])` allocates in the current function-frame arena
+- `return clone(xs[:])`, fresh `make(...)` / `new(...)` / string concatenations, and eligible single-return scalar-interior locals allocate directly in `trux_result_arena` without a second copy
+- `let ys []int = clone(xs[:])` allocates in the current function-frame arena unless `ys` is constructed directly into `trux_result_arena` for return
 - returning a frame-owned dynamic value copies it into `trux_result_arena`
 
-For collections containing strings, `clone` deep-copies each string element.
+For collections containing strings, `clone` deep-copies each string element. Within a single `clone` traversal, shared pointers, lists, maps, and `strings.Builder` handles preserve aliasing in the copy, and cyclic pointer graphs clone without infinite recursion.
+
+Frame chunks returned on function exit or loop rewind are pooled per context up to bounded byte, chunk-size, and chunk-count limits (`RT_ARENA_POOL_MAX_BYTES`, `RT_ARENA_POOL_MAX_CHUNK_BYTES`, `RT_ARENA_POOL_MAX_CHUNKS`), so temporary large spikes are freed back to the OS instead of staying retained for the life of the process.
 
 There is no per-object `free`. Arena memory is reclaimed by rewinding, resetting, or destroying the arena.
