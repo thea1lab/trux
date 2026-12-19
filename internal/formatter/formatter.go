@@ -412,7 +412,7 @@ func isTypeCloseBracket(tokens []token.Token, rbracket int) bool {
 				return true
 			}
 		}
-		return !lineHasToken(tokens, token.Assign) && tokens[0].Type == token.Ident
+		return !lineHasAssignToken(tokens) && tokens[0].Type == token.Ident
 	case token.RParen:
 		return isFunctionReturnType(tokens, lbracket)
 	default:
@@ -423,6 +423,15 @@ func isTypeCloseBracket(tokens []token.Token, rbracket int) bool {
 func lineHasToken(tokens []token.Token, typ token.Type) bool {
 	for _, tok := range tokens {
 		if tok.Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
+func lineHasAssignToken(tokens []token.Token) bool {
+	for _, tok := range tokens {
+		if token.IsAssignment(tok.Type) {
 			return true
 		}
 	}
@@ -527,10 +536,13 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 	if prev.Type != token.Asterisk {
 		return false
 	}
+	if token.IsAssignment(prevprev.Type) {
+		return true
+	}
 	switch prevprev.Type {
 	case token.RBracket:
 		return isTypeCloseBracket(tokens, asteriskIdx-1)
-	case "", token.Assign, token.LParen, token.LBrace, token.LBracket, token.Comma, token.Colon, token.Semicolon,
+	case "", token.LParen, token.LBrace, token.LBracket, token.Comma, token.Colon, token.Semicolon,
 		token.Return, token.If, token.For, token.Else,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
@@ -545,7 +557,7 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 				return true
 			}
 		}
-		return !lineHasToken(tokens, token.Assign) && tokens[0].Type == token.Ident
+		return !lineHasAssignToken(tokens) && tokens[0].Type == token.Ident
 	default:
 		return false
 	}
@@ -562,8 +574,11 @@ func isPrefixOperand(prevprev token.Token, prev token.Token, curr token.Token) b
 			return false
 		}
 	}
+	if token.IsAssignment(prevprev.Type) {
+		return true
+	}
 	switch prevprev.Type {
-	case "", token.Assign, token.LParen, token.LBrace, token.Comma, token.Colon, token.Semicolon, token.Return,
+	case "", token.LParen, token.LBrace, token.Comma, token.Colon, token.Semicolon, token.Return,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
 		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr,
@@ -575,8 +590,11 @@ func isPrefixOperand(prevprev token.Token, prev token.Token, curr token.Token) b
 }
 
 func isOperator(typ token.Type) bool {
+	if token.IsAssignment(typ) {
+		return true
+	}
 	switch typ {
-	case token.Assign, token.Equal, token.NotEqual, token.Not, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
+	case token.Equal, token.NotEqual, token.Not, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or,
 		token.Ampersand, token.Pipe, token.Caret, token.Shl, token.Shr, token.In:
 		return true

@@ -56,17 +56,17 @@ type StoreMemoryDecision struct {
 }
 
 type FuncMemoryPlan struct {
-	FuncName           string                             `json:"func"`
-	Pos                token.Position                     `json:"pos"`
-	NeedsFrame         bool                               `json:"needs_frame"`
-	DirectResultLocals map[string]bool                    `json:"direct_result_locals,omitempty"`
-	Locals             []LocalMemoryDecision              `json:"locals,omitempty"`
-	Loops              []LoopMemoryDecision               `json:"loops,omitempty"`
-	Returns            []ReturnMemoryDecision             `json:"returns,omitempty"`
-	Stores             []StoreMemoryDecision              `json:"stores,omitempty"`
-	LoopByStmt         map[*ForStmt]LoopMemoryDecision    `json:"-"`
+	FuncName           string                                 `json:"func"`
+	Pos                token.Position                         `json:"pos"`
+	NeedsFrame         bool                                   `json:"needs_frame"`
+	DirectResultLocals map[string]bool                        `json:"direct_result_locals,omitempty"`
+	Locals             []LocalMemoryDecision                  `json:"locals,omitempty"`
+	Loops              []LoopMemoryDecision                   `json:"loops,omitempty"`
+	Returns            []ReturnMemoryDecision                 `json:"returns,omitempty"`
+	Stores             []StoreMemoryDecision                  `json:"stores,omitempty"`
+	LoopByStmt         map[Stmt]LoopMemoryDecision            `json:"-"`
 	ReturnByStmt       map[*ReturnStmt][]ReturnMemoryDecision `json:"-"`
-	StoreByStmt        map[Stmt]StoreMemoryDecision       `json:"-"`
+	StoreByStmt        map[Stmt]StoreMemoryDecision           `json:"-"`
 }
 
 // AnalyzeMemory computes arena allocation, escape, copy, and loop-rewind
@@ -85,7 +85,7 @@ func analyzeFuncMemory(program *Program, fn *Func) *FuncMemoryPlan {
 		FuncName:     fn.Name,
 		Pos:          fn.Pos,
 		NeedsFrame:   functionNeedsFrame(fn),
-		LoopByStmt:   make(map[*ForStmt]LoopMemoryDecision),
+		LoopByStmt:   make(map[Stmt]LoopMemoryDecision),
 		ReturnByStmt: make(map[*ReturnStmt][]ReturnMemoryDecision),
 		StoreByStmt:  make(map[Stmt]StoreMemoryDecision),
 	}
@@ -138,6 +138,27 @@ func analyzeFuncMemory(program *Program, fn *Func) *FuncMemoryPlan {
 				if s.Post != nil {
 					walk([]Stmt{s.Post})
 				}
+			case *ForRangeStmt:
+				allocates := forRangeLoopAllocates(s)
+				var rewinds bool
+				var reason string
+				if !allocates {
+					reason = "no frame allocations in loop body"
+				} else if escapeReason := iterationRangePublishReason(program, s, map[*BlockLocal]bool{}); escapeReason != "" {
+					reason = escapeReason
+				} else {
+					rewinds = true
+					reason = "iteration allocations do not escape; rewinds frame arena each pass"
+				}
+				dec := LoopMemoryDecision{
+					Pos:       s.Pos,
+					Allocates: allocates,
+					Rewinds:   rewinds,
+					Reason:    reason,
+				}
+				plan.Loops = append(plan.Loops, dec)
+				plan.LoopByStmt[s] = dec
+				walk(s.Body)
 			case *IfStmt:
 				walk(s.Then)
 				walk(s.Else)
@@ -705,6 +726,13 @@ func findDirectResultLocals(program *Program, fn *Func) map[string]bool {
 				if s.Post != nil {
 					countDecls([]Stmt{s.Post})
 				}
+			case *ForRangeStmt:
+				for _, b := range s.Bindings {
+					if b.Name != "_" {
+						declCounts[b.Name]++
+					}
+				}
+				countDecls(s.Body)
 			}
 		}
 	}
@@ -783,6 +811,8 @@ func localEligibleForResultArena(name string, rest []Stmt) bool {
 				if s.Post != nil {
 					walk([]Stmt{s.Post})
 				}
+			case *ForRangeStmt:
+				walk(s.Body)
 			}
 		}
 	}
@@ -820,12 +850,21 @@ func stmtNeedsFrame(stmt Stmt) bool {
 		}
 		return false
 	case *AssignStmt:
+		if stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType) {
+			return true
+		}
 		return exprNeedsFrame(stmt.Value)
 	case *IndexAssignStmt, *AppendStmt:
 		return true
 	case *FieldAssignStmt:
+		if stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType) {
+			return true
+		}
 		return exprNeedsFrame(stmt.Target) || exprNeedsFrame(stmt.Value)
 	case *DerefAssignStmt:
+		if stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType) {
+			return true
+		}
 		return exprNeedsFrame(stmt.Target) || exprNeedsFrame(stmt.Value)
 	case *DeleteStmt:
 		return exprNeedsFrame(stmt.Map) || exprNeedsFrame(stmt.Key)
@@ -833,6 +872,16 @@ func stmtNeedsFrame(stmt Stmt) bool {
 		return exprNeedsFrame(stmt.Condition) || stmtsNeedFrame(stmt.Then) || stmtsNeedFrame(stmt.Else)
 	case *ForStmt:
 		return stmtNeedsFrame(stmt.Init) || exprNeedsFrame(stmt.Condition) || stmtsNeedFrame(stmt.Body) || stmtNeedsFrame(stmt.Post)
+	case *ForRangeStmt:
+		if _, isMap := stmt.Iterable.Type().(*ast.MapType); isMap {
+			return true
+		}
+		for _, b := range stmt.Bindings {
+			if b.Local != nil && b.Local.AddressTaken {
+				return true
+			}
+		}
+		return exprNeedsFrame(stmt.Iterable) || stmtsNeedFrame(stmt.Body)
 	case *BreakStmt, *ContinueStmt, *GPUSyncStmt:
 		return false
 	case *PrintStmt:
@@ -977,6 +1026,15 @@ func forLoopAllocates(stmt *ForStmt) bool {
 	return exprNeedsFrame(stmt.Condition) || stmtsAllocateInLoop(stmt.Body) || stmtAllocatesInLoop(stmt.Post)
 }
 
+func forRangeLoopAllocates(stmt *ForRangeStmt) bool {
+	for _, b := range stmt.Bindings {
+		if b.Local != nil && b.Local.AddressTaken {
+			return true
+		}
+	}
+	return stmtsAllocateInLoop(stmt.Body)
+}
+
 func stmtsAllocateInLoop(stmts []Stmt) bool {
 	for _, stmt := range stmts {
 		if stmt != nil && stmtAllocatesInLoop(stmt) {
@@ -994,9 +1052,17 @@ func stmtAllocatesInLoop(stmt Stmt) bool {
 	case *AppendStmt:
 		return exprNeedsFrame(stmt.Value) || exprNeedsFrame(stmt.List)
 	case *IndexAssignStmt:
+		if stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType) {
+			return true
+		}
 		return exprNeedsFrame(stmt.Value) || exprNeedsFrame(stmt.Target.Collection) || exprNeedsFrame(stmt.Target.Index)
 	case *ForStmt:
 		return stmtAllocatesInLoop(stmt.Init) || forLoopAllocates(stmt)
+	case *ForRangeStmt:
+		if _, isMap := stmt.Iterable.Type().(*ast.MapType); isMap {
+			return true
+		}
+		return exprNeedsFrame(stmt.Iterable) || forRangeLoopAllocates(stmt)
 	default:
 		return stmtNeedsFrame(stmt)
 	}
@@ -1016,6 +1082,20 @@ func iterationPublishReason(program *Program, stmt *ForStmt, tainted map[*BlockL
 		}
 	}
 	return ""
+}
+
+func iterationRangePublishReason(program *Program, stmt *ForRangeStmt, tainted map[*BlockLocal]bool) string {
+	declared := map[*BlockLocal]bool{}
+	iterRefs := valueReferencesFrame(program, stmt.Iterable, tainted)
+	for _, b := range stmt.Bindings {
+		if b.Local != nil {
+			declared[b.Local] = true
+			if iterRefs && (b.Type == nil || IsDynamicType(b.Type)) {
+				tainted[b.Local] = true
+			}
+		}
+	}
+	return stmtsPublishReason(program, stmt.Body, declared, tainted)
 }
 
 func stmtsPublishReason(program *Program, stmts []Stmt, declared map[*BlockLocal]bool, tainted map[*BlockLocal]bool) string {
@@ -1066,7 +1146,7 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		if reason := exprPublishReason(program, stmt.Value, declared, tainted); reason != "" {
 			return reason
 		}
-		refs := valueReferencesFrame(program, stmt.Value, tainted)
+		refs := valueReferencesFrame(program, stmt.Value, tainted) || (stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType))
 		tuple, isTuple := stmt.Value.Type().(*ast.TupleType)
 		for i, target := range stmt.Targets {
 			if target.Name == "_" {
@@ -1113,7 +1193,7 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		if _, isMap := stmt.Target.Collection.Type().(*ast.MapType); isMap && valueReferencesFrame(program, stmt.Target.Index, tainted) {
 			return "stores frame-backed map key"
 		}
-		if valueReferencesFrame(program, stmt.Value, tainted) {
+		if valueReferencesFrame(program, stmt.Value, tainted) || (stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType)) {
 			return "stores frame-backed value into collection element"
 		}
 		return ""
@@ -1124,7 +1204,7 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		if reason := exprPublishReason(program, stmt.Value, declared, tainted); reason != "" {
 			return reason
 		}
-		if !valueReferencesFrame(program, stmt.Value, tainted) {
+		if !valueReferencesFrame(program, stmt.Value, tainted) && !(stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType)) {
 			return ""
 		}
 		if local, ok := localStructFieldRoot(stmt.Target); ok && declared[local] {
@@ -1139,7 +1219,7 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		if reason := exprPublishReason(program, stmt.Value, declared, tainted); reason != "" {
 			return reason
 		}
-		if valueReferencesFrame(program, stmt.Value, tainted) {
+		if valueReferencesFrame(program, stmt.Value, tainted) || (stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType)) {
 			return "stores frame-backed value through pointer"
 		}
 		return ""
@@ -1177,6 +1257,11 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 			}
 		}
 		return iterationPublishReason(program, stmt, maps.Clone(tainted))
+	case *ForRangeStmt:
+		if reason := exprPublishReason(program, stmt.Iterable, declared, tainted); reason != "" {
+			return reason
+		}
+		return iterationRangePublishReason(program, stmt, maps.Clone(tainted))
 	case *ReturnStmt:
 		for _, val := range ReturnExprs(stmt) {
 			if reason := exprPublishReason(program, val, declared, tainted); reason != "" {
@@ -1624,6 +1709,8 @@ func FormatGPUReport(program *Program, sourceRoot string) string {
 				walkLaunches(fnName, s.Then)
 				walkLaunches(fnName, s.Else)
 			case *ForStmt:
+				walkLaunches(fnName, s.Body)
+			case *ForRangeStmt:
 				walkLaunches(fnName, s.Body)
 			}
 		}

@@ -350,10 +350,11 @@ type AssignTarget struct {
 }
 
 type AssignStmt struct {
-	Start   token.Position
-	Name    string
-	Targets []AssignTarget
-	Value   Expression
+	Start    token.Position
+	Name     string
+	Operator string
+	Targets  []AssignTarget
+	Value    Expression
 }
 
 func (s *AssignStmt) Pos() token.Position { return s.Start }
@@ -361,9 +362,10 @@ func (s *AssignStmt) Pos() token.Position { return s.Start }
 func (*AssignStmt) statementNode() {}
 
 type IndexAssignStmt struct {
-	Start  token.Position
-	Target *IndexExpr
-	Value  Expression
+	Start    token.Position
+	Operator string
+	Target   *IndexExpr
+	Value    Expression
 }
 
 func (s *IndexAssignStmt) Pos() token.Position { return s.Start }
@@ -371,9 +373,10 @@ func (s *IndexAssignStmt) Pos() token.Position { return s.Start }
 func (*IndexAssignStmt) statementNode() {}
 
 type FieldAssignStmt struct {
-	Start  token.Position
-	Target *FieldExpr
-	Value  Expression
+	Start    token.Position
+	Operator string
+	Target   *FieldExpr
+	Value    Expression
 }
 
 func (s *FieldAssignStmt) Pos() token.Position { return s.Start }
@@ -381,9 +384,10 @@ func (s *FieldAssignStmt) Pos() token.Position { return s.Start }
 func (*FieldAssignStmt) statementNode() {}
 
 type DerefAssignStmt struct {
-	Start  token.Position
-	Target *UnaryExpr
-	Value  Expression
+	Start    token.Position
+	Operator string
+	Target   *UnaryExpr
+	Value    Expression
 }
 
 func (s *DerefAssignStmt) Pos() token.Position { return s.Start }
@@ -412,6 +416,17 @@ type ForStmt struct {
 func (s *ForStmt) Pos() token.Position { return s.Start }
 
 func (*ForStmt) statementNode() {}
+
+type ForRangeStmt struct {
+	Start    token.Position
+	Bindings []LetBinding
+	Iterable Expression
+	Body     Block
+}
+
+func (s *ForRangeStmt) Pos() token.Position { return s.Start }
+
+func (*ForRangeStmt) statementNode() {}
 
 type ExprStmt struct {
 	Expr Expression

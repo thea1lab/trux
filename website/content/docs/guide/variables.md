@@ -89,13 +89,13 @@ a, ok = counts["hits"]
 
 The new value must have the target's type.
 
-**Common mistakes.** There are no compound operators such as `+=` or `++`:
+Use `i += 1` to increment a counter. Trux also supports `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
+Each operation follows the same type and overflow rules as its binary operator. For strings, `+=` concatenates.
 
-{{< include "examples/errors/variables_compound.tx" "trux" >}}
+In `xs[next()] += amount()`, Trux calls `next()` once and reads the element before calling `amount()`.
+It writes the sum back at the saved index. The same rule applies to fields, map entries and pointer targets.
 
-{{< include "website/outputs/errors/variables_compound.txt" "text" >}}
-
-Write `i = i + 1`. Strings cannot be changed by index; see
+Trux has no `++` or `--`. Strings cannot be changed by index. See
 [Strings as collections](/docs/guide/collections/#strings-as-collections).
 
 **When you don't need it.** A function's collection or map *parameters* cannot be mutated unless the parameter is `mut`.

@@ -698,6 +698,8 @@ func statementEnd(stmt ast.Statement) token.Position {
 		return ifEnd(stmt.Then, stmt.Else)
 	case *ast.ForStmt:
 		return stmt.Body.End
+	case *ast.ForRangeStmt:
+		return stmt.Body.End
 	default:
 		return stmt.Pos()
 	}
@@ -747,9 +749,22 @@ func (p *Parser) parseForStmt() (ast.Statement, error) {
 		}
 	default:
 		if p.check(token.Let) {
-			if _, err = p.parseLetStmt(); err != nil {
+			rangeStmt, isRange, err := p.parseForRangeHeader(start.Pos)
+			if err != nil {
 				p.inConditionHeader = prevCond
 				return nil, err
+			}
+			if isRange {
+				p.inConditionHeader = prevCond
+				body, err := p.parseBlock()
+				if err != nil {
+					return nil, err
+				}
+				if p.check(token.If) && p.current().Pos.Line == body.End.Line {
+					return nil, p.errorf(p.current(), `unexpected "if" after block on the same line; put the next if on a new line`)
+				}
+				rangeStmt.Body = body
+				return rangeStmt, nil
 			}
 			p.inConditionHeader = prevCond
 			return nil, p.errorf(p.current(), `expected %q after for init statement`, string(token.Semicolon))
@@ -771,6 +786,55 @@ func (p *Parser) parseForStmt() (ast.Statement, error) {
 	}
 
 	return &ast.ForStmt{Start: start.Pos, Init: init, Condition: condition, Post: post, Body: body}, nil
+}
+
+func (p *Parser) parseForRangeHeader(start token.Position) (*ast.ForRangeStmt, bool, error) {
+	if _, err := p.expect(token.Let); err != nil {
+		return nil, false, err
+	}
+	var bindings []ast.LetBinding
+	for {
+		name, err := p.expect(token.Ident)
+		if err != nil {
+			return nil, false, err
+		}
+		var typ ast.Type
+		if !p.check(token.Comma) && !p.check(token.In) && !p.check(token.Assign) {
+			typ, err = p.parseType()
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		bindings = append(bindings, ast.LetBinding{
+			Pos:  name.Pos,
+			Name: name.Lexeme,
+			Type: typ,
+		})
+		if !p.match(token.Comma) {
+			break
+		}
+	}
+	if p.match(token.Assign) {
+		if _, err := p.parseExpression(0); err != nil {
+			return nil, false, err
+		}
+		return nil, false, nil
+	}
+	if _, err := p.expect(token.In); err != nil {
+		return nil, false, err
+	}
+	if len(bindings) > 2 {
+		return nil, false, p.errorf(token.Token{Pos: bindings[2].Pos}, "range loop accepts at most 2 variables, got %d", len(bindings))
+	}
+	iterable, err := p.parseExpression(0)
+	if err != nil {
+		return nil, false, err
+	}
+	return &ast.ForRangeStmt{
+		Start:    start,
+		Bindings: bindings,
+		Iterable: iterable,
+	}, true, nil
 }
 
 func (p *Parser) forHeaderHasSemicolon() bool {
@@ -848,7 +912,7 @@ func (p *Parser) parseAssignOrExprStmt() (ast.Statement, error) {
 		}, nil
 	}
 
-	if p.match(token.Assign) {
+	if op, ok := p.matchAssignOp(); ok {
 		value, err := p.parseExpression(0)
 		if err != nil {
 			return nil, err
@@ -857,18 +921,19 @@ func (p *Parser) parseAssignOrExprStmt() (ast.Statement, error) {
 		switch target := expr.(type) {
 		case *ast.IdentExpr:
 			return &ast.AssignStmt{
-				Start:   target.Start,
-				Name:    target.Name,
-				Targets: []ast.AssignTarget{{Pos: target.Start, Name: target.Name}},
-				Value:   value,
+				Start:    target.Start,
+				Name:     target.Name,
+				Operator: op,
+				Targets:  []ast.AssignTarget{{Pos: target.Start, Name: target.Name}},
+				Value:    value,
 			}, nil
 		case *ast.IndexExpr:
-			return &ast.IndexAssignStmt{Start: target.Start, Target: target, Value: value}, nil
+			return &ast.IndexAssignStmt{Start: target.Start, Operator: op, Target: target, Value: value}, nil
 		case *ast.FieldExpr:
-			return &ast.FieldAssignStmt{Start: target.Start, Target: target, Value: value}, nil
+			return &ast.FieldAssignStmt{Start: target.Start, Operator: op, Target: target, Value: value}, nil
 		case *ast.UnaryExpr:
 			if target.Operator == "*" {
-				return &ast.DerefAssignStmt{Start: target.Start, Target: target, Value: value}, nil
+				return &ast.DerefAssignStmt{Start: target.Start, Operator: op, Target: target, Value: value}, nil
 			}
 			return nil, p.errorf(token.Token{Pos: expr.Pos()}, "invalid assignment target")
 		default:
@@ -877,6 +942,13 @@ func (p *Parser) parseAssignOrExprStmt() (ast.Statement, error) {
 	}
 
 	return &ast.ExprStmt{Expr: expr}, nil
+}
+
+func (p *Parser) matchAssignOp() (string, bool) {
+	if !token.IsAssignment(p.current().Type) {
+		return "", false
+	}
+	return strings.TrimSuffix(string(p.advance().Type), "="), true
 }
 
 func (p *Parser) parseExpression(minPrecedence int) (ast.Expression, error) {
@@ -1397,8 +1469,11 @@ func describe(tok token.Token) string {
 }
 
 func isLiteralToken(typ token.Type) bool {
+	if token.IsAssignment(typ) {
+		return true
+	}
 	switch typ {
-	case token.Assign, token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
+	case token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
 		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr,
 		token.Comma, token.Colon, token.Dot, token.Semicolon, token.LParen, token.RParen, token.LBrace, token.RBrace, token.LBracket, token.RBracket:

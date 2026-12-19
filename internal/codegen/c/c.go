@@ -568,12 +568,30 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			fmt.Fprintf(out, "%s(void)(%s);\n", indent, val.value)
 			return nil
 		}
+		dest := localValue(stmt.Name, stmt.Local)
+		if stmt.Operator != "" {
+			oldTmp, err := e.newTemp(stmt.Value.Type(), dest)
+			if err != nil {
+				return err
+			}
+			value, err := e.emitOrderedExpr(stmt.Value, e.scratch)
+			if err != nil {
+				return err
+			}
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, e.scratch, oldTmp.name, value.value)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s%s\n", indent, oldTmp.decl)
+			e.writePrelude(out, indent, value.prelude)
+			fmt.Fprintf(out, "%s%s = %s;\n", indent, dest, combined)
+			return nil
+		}
 		value, err := e.emitOrderedExpr(stmt.Value, e.scratch)
 		if err != nil {
 			return err
 		}
 		e.writePrelude(out, indent, value.prelude)
-		dest := localValue(stmt.Name, stmt.Local)
 		fmt.Fprintf(out, "%s%s = %s;\n", indent, dest, value.value)
 		retain(dest, stmt.Value.Type())
 	case *ir.IndexAssignStmt:
@@ -581,11 +599,20 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if err != nil {
 			return err
 		}
+		if stmt.Operator != "" {
+			tmp, err := e.newTemp(stmt.Target.Collection.Type(), collection.value)
+			if err != nil {
+				return err
+			}
+			collection.prelude = append(collection.prelude, tmp.decl)
+			collection.value = tmp.name
+		}
 		storeDec := e.memory.StoreByStmt[stmt]
 		_, isMap := stmt.Target.Collection.Type().(*ast.MapType)
+		isStringConcat := stmt.Operator == "+" && ast.TypeEqual(stmt.Value.Type(), ast.StringType)
 		valueArena := e.scratch
 		var dstArenaPrelude []string
-		if storeDec.Arena == ir.ArenaDestination && (ir.NeedsDurableCopy(stmt.Value) || (isMap && ir.NeedsDurableCopy(stmt.Target.Index))) {
+		if storeDec.Arena == ir.ArenaDestination && (ir.NeedsDurableCopy(stmt.Value) || isStringConcat || (isMap && ir.NeedsDurableCopy(stmt.Target.Index))) {
 			var arenaFn string
 			switch colTyp := stmt.Target.Collection.Type().(type) {
 			case *ast.ListType:
@@ -601,7 +628,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				arenaFn = "rt_map_" + mapName + "_arena"
 			}
 			if arenaFn != "" {
-				if _, isIdent := stmt.Target.Collection.(*ir.IdentExpr); !isIdent {
+				if _, isIdent := stmt.Target.Collection.(*ir.IdentExpr); !isIdent && stmt.Operator == "" {
 					tmp, err := e.newTemp(stmt.Target.Collection.Type(), collection.value)
 					if err != nil {
 						return err
@@ -616,6 +643,52 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			}
 		} else if storeDec.Arena == ir.ArenaDurable {
 			valueArena = durableArena
+		}
+		if stmt.Operator != "" {
+			indexArena := e.scratch
+			if isMap {
+				indexArena = valueArena
+			}
+			index, err := e.emitStoredOperand(stmt.Target.Index, indexArena)
+			if err != nil {
+				return err
+			}
+			idxTmp, err := e.newTemp(stmt.Target.Index.Type(), index.value)
+			if err != nil {
+				return err
+			}
+			getter, err := collectionHelper("get", stmt.Target.Collection.Type())
+			if err != nil {
+				return err
+			}
+			oldTmp, err := e.newTemp(stmt.Value.Type(), fmt.Sprintf("%s(%s, %s)", getter, collection.value, idxTmp.name))
+			if err != nil {
+				return err
+			}
+			rhsArena := e.scratch
+			if !isStringConcat {
+				rhsArena = valueArena
+			}
+			value, err := e.emitOrderedOperand(stmt.Value, rhsArena)
+			if err != nil {
+				return err
+			}
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, valueArena, oldTmp.name, value.value)
+			if err != nil {
+				return err
+			}
+			setter, err := collectionHelper("set", stmt.Target.Collection.Type())
+			if err != nil {
+				return err
+			}
+			e.writePrelude(out, indent, collection.prelude)
+			e.writePrelude(out, indent, dstArenaPrelude)
+			e.writePrelude(out, indent, index.prelude)
+			fmt.Fprintf(out, "%s%s\n", indent, idxTmp.decl)
+			fmt.Fprintf(out, "%s%s\n", indent, oldTmp.decl)
+			e.writePrelude(out, indent, value.prelude)
+			fmt.Fprintf(out, "%s%s(%s, %s, %s);\n", indent, setter, collection.value, idxTmp.name, combined)
+			return nil
 		}
 		indexArena := e.scratch
 		if isMap {
@@ -639,13 +712,103 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s(%s, %s, %s);\n", indent, setter, collection.value, index.value, value.value)
 	case *ir.FieldAssignStmt:
-		target, err := e.emitLValue(stmt.Target, e.scratch)
-		if err != nil {
-			return err
-		}
 		valueArena := e.scratch
 		if e.memory.StoreByStmt[stmt].Arena == ir.ArenaDurable {
 			valueArena = durableArena
+		}
+		if stmt.Operator != "" {
+			// A call on the right can grow the list and move its storage.
+			// Save the list and index, then resolve the field again for the store.
+			var root ir.Expr = stmt.Target
+			path := ""
+			for {
+				field, ok := root.(*ir.FieldExpr)
+				if !ok {
+					break
+				}
+				if _, pointer := field.Object.Type().(*ast.PointerType); pointer {
+					break
+				}
+				path = "." + mangleIdent(field.Field) + path
+				root = field.Object
+			}
+			if idxObj, isIdx := root.(*ir.IndexExpr); isIdx {
+				if _, isList := idxObj.Collection.Type().(*ast.ListType); isList {
+					col, err := e.emitOrderedOperand(idxObj.Collection, e.scratch)
+					if err != nil {
+						return err
+					}
+					colTmp, err := e.newTemp(idxObj.Collection.Type(), col.value)
+					if err != nil {
+						return err
+					}
+					idx, err := e.emitOrderedOperand(idxObj.Index, e.scratch)
+					if err != nil {
+						return err
+					}
+					idxTmp, err := e.newTemp(idxObj.Index.Type(), idx.value)
+					if err != nil {
+						return err
+					}
+					addrFn, err := collectionHelper("addr", idxObj.Collection.Type())
+					if err != nil {
+						return err
+					}
+					dest := fmt.Sprintf("((*%s(%s, %s))%s)", addrFn, colTmp.name, idxTmp.name, path)
+					oldTmp, err := e.newTemp(stmt.Value.Type(), dest)
+					if err != nil {
+						return err
+					}
+					value, err := e.emitOrderedOperand(stmt.Value, e.scratch)
+					if err != nil {
+						return err
+					}
+					combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, valueArena, oldTmp.name, value.value)
+					if err != nil {
+						return err
+					}
+					e.writePrelude(out, indent, col.prelude)
+					fmt.Fprintf(out, "%s%s\n", indent, colTmp.decl)
+					e.writePrelude(out, indent, idx.prelude)
+					fmt.Fprintf(out, "%s%s\n", indent, idxTmp.decl)
+					fmt.Fprintf(out, "%s%s\n", indent, oldTmp.decl)
+					e.writePrelude(out, indent, value.prelude)
+					fmt.Fprintf(out, "%s%s = %s;\n", indent, dest, combined)
+					return nil
+				}
+			}
+			target, err := e.emitLValue(stmt.Target, e.scratch)
+			if err != nil {
+				return err
+			}
+			elemCType, err := emitType(stmt.Value.Type())
+			if err != nil {
+				return err
+			}
+			ptrName := fmt.Sprintf("trux_tmp_%d", e.temp)
+			e.temp++
+			oldTmp, err := e.newTemp(stmt.Value.Type(), "*"+ptrName)
+			if err != nil {
+				return err
+			}
+			value, err := e.emitOrderedOperand(stmt.Value, e.scratch)
+			if err != nil {
+				return err
+			}
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, valueArena, oldTmp.name, value.value)
+			if err != nil {
+				return err
+			}
+			e.writePrelude(out, indent, target.prelude)
+			fmt.Fprintf(out, "%s%s* %s = &(%s);\n", indent, elemCType, ptrName, target.value)
+			fmt.Fprintf(out, "%s%s\n", indent, oldTmp.decl)
+			e.writePrelude(out, indent, value.prelude)
+			fmt.Fprintf(out, "%s*%s = %s;\n", indent, ptrName, combined)
+			return nil
+		}
+		target, err := e.emitLValue(stmt.Target, e.scratch)
+		if err != nil {
+			return err
 		}
 		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
@@ -663,11 +826,42 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		if e.memory.StoreByStmt[stmt].Arena == ir.ArenaDurable {
 			valueArena = durableArena
 		}
-		value, err := e.emitStoredOperand(stmt.Value, valueArena)
+		elemCType, err := emitType(stmt.Value.Type())
 		if err != nil {
 			return err
 		}
-		elemCType, err := emitType(stmt.Value.Type())
+		if stmt.Operator != "" {
+			ptrName := fmt.Sprintf("trux_tmp_%d", e.temp)
+			e.temp++
+			oldTmp, err := e.newTemp(stmt.Value.Type(), "*"+ptrName)
+			if err != nil {
+				return err
+			}
+			value, err := e.emitOrderedOperand(stmt.Value, e.scratch)
+			if err != nil {
+				return err
+			}
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, valueArena, oldTmp.name, value.value)
+			if err != nil {
+				return err
+			}
+			e.writePrelude(out, indent, target.prelude)
+			fmt.Fprintf(out, "%s%s* %s = (%s*)rt_check_not_null_at(%s, %s, %d, %d);\n",
+				indent,
+				elemCType,
+				ptrName,
+				elemCType,
+				target.value,
+				cStringLiteral(sourcePath(stmt.Pos.File, opts.SourceRoot)),
+				stmt.Pos.Line,
+				stmt.Pos.Column,
+			)
+			fmt.Fprintf(out, "%s%s\n", indent, oldTmp.decl)
+			e.writePrelude(out, indent, value.prelude)
+			fmt.Fprintf(out, "%s*%s = %s;\n", indent, ptrName, combined)
+			return nil
+		}
+		value, err := e.emitStoredOperand(stmt.Value, valueArena)
 		if err != nil {
 			return err
 		}
@@ -822,6 +1016,10 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		e.popLoop()
 		fmt.Fprintf(out, "%s    }\n", indent)
 		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.ForRangeStmt:
+		if err := e.emitForRangeStmt(out, stmt, level, opts); err != nil {
+			return err
+		}
 	case *ir.BreakStmt:
 		fmt.Fprintf(out, "%sbreak;\n", indent)
 	case *ir.ContinueStmt:
@@ -1257,6 +1455,8 @@ func stmtPos(stmt ir.Stmt) token.Position {
 	case *ir.IfStmt:
 		return stmt.Pos
 	case *ir.ForStmt:
+		return stmt.Pos
+	case *ir.ForRangeStmt:
 		return stmt.Pos
 	case *ir.BreakStmt:
 		return stmt.Pos

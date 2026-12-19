@@ -1587,9 +1587,6 @@ func emitBinaryExprValue(expr *ir.BinaryExpr, targetArena string, left string, r
 	if expr.Operator == "in" {
 		return fmt.Sprintf("rt_string_contains(%s, %s)", left, right), nil
 	}
-	if expr.Operator == "+" && ast.TypeEqual(expr.Left.Type(), ast.StringType) {
-		return fmt.Sprintf("rt_string_concat(%s, %s, %s)", targetArena, left, right), nil
-	}
 	if ast.TypeEqual(expr.Left.Type(), ast.StringType) && (expr.Operator == "==" || expr.Operator == "!=") {
 		equal := fmt.Sprintf("rt_string_equal(%s, %s)", left, right)
 		if expr.Operator == "!=" {
@@ -1597,10 +1594,17 @@ func emitBinaryExprValue(expr *ir.BinaryExpr, targetArena string, left string, r
 		}
 		return equal, nil
 	}
-	if emitted, ok := emitIntegerBinaryValue(expr.Type(), expr.Operator, left, right); ok {
+	return emitCompoundBinaryValue(expr.Type(), expr.Operator, targetArena, left, right)
+}
+
+func emitCompoundBinaryValue(typ ast.Type, operator string, targetArena string, left string, right string) (string, error) {
+	if operator == "+" && ast.TypeEqual(typ, ast.StringType) {
+		return fmt.Sprintf("rt_string_concat(%s, %s, %s)", targetArena, left, right), nil
+	}
+	if emitted, ok := emitIntegerBinaryValue(typ, operator, left, right); ok {
 		return emitted, nil
 	}
-	return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
+	return fmt.Sprintf("(%s %s %s)", left, operator, right), nil
 }
 
 func emitValueArray(elemType ast.Type, elements []ir.Expr, targetArena string) (string, error) {

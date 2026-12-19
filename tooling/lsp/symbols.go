@@ -346,7 +346,11 @@ func letBindings(stmt *ast.LetStmt) []ast.LetBinding {
 }
 
 func addLetBindings(locals map[string]localDefinition, stmt *ast.LetStmt, uri string) {
-	for _, binding := range letBindings(stmt) {
+	addBindings(locals, letBindings(stmt), uri)
+}
+
+func addBindings(locals map[string]localDefinition, bindings []ast.LetBinding, uri string) {
+	for _, binding := range bindings {
 		if binding.Name == "_" {
 			continue
 		}
@@ -416,6 +420,11 @@ func stdlibMemberCallInStmt(stmt ast.Statement, imports map[string]struct{}, cur
 		if stmt.Else != nil {
 			return stdlibMemberCallInBlock(*stmt.Else, imports, cursor)
 		}
+	case *ast.ForRangeStmt:
+		if member, ok := stdlibMemberCallInExpr(stmt.Iterable, imports, cursor); ok {
+			return member, true
+		}
+		return stdlibMemberCallInBlock(stmt.Body, imports, cursor)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			if member, ok := stdlibMemberCallInStmt(stmt.Init, imports, cursor); ok {
@@ -687,6 +696,10 @@ func packageQualifierInBlock(block ast.Block, packageName string, cursor token.P
 			if stmt.Else != nil && packageQualifierInBlock(*stmt.Else, packageName, cursor) {
 				return true
 			}
+		case *ast.ForRangeStmt:
+			if packageQualifierInStmt(stmt, packageName, cursor) {
+				return true
+			}
 		case *ast.ForStmt:
 			if stmt.Init != nil && packageQualifierInStmt(stmt.Init, packageName, cursor) {
 				return true
@@ -726,6 +739,8 @@ func packageQualifierInStmt(stmt ast.Statement, packageName string, cursor token
 			return true
 		}
 		return stmt.Else != nil && packageQualifierInBlock(*stmt.Else, packageName, cursor)
+	case *ast.ForRangeStmt:
+		return packageQualifierInExpr(stmt.Iterable, packageName, cursor) || packageQualifierInBlock(stmt.Body, packageName, cursor)
 	case *ast.ForStmt:
 		if stmt.Init != nil && packageQualifierInStmt(stmt.Init, packageName, cursor) {
 			return true
@@ -854,6 +869,12 @@ func visibleLocalsInBlock(block ast.Block, scope map[string]localDefinition, cur
 			}
 			if stmt.Else != nil && containsPosition(stmt.Else.Start, stmt.Else.End, cursor) {
 				return visibleLocalsInBlock(*stmt.Else, locals, cursor)
+			}
+		case *ast.ForRangeStmt:
+			if containsPosition(stmt.Body.Start, stmt.Body.End, cursor) {
+				loopLocals := cloneLocalScope(locals)
+				addBindings(loopLocals, stmt.Bindings, "")
+				return visibleLocalsInBlock(stmt.Body, loopLocals, cursor)
 			}
 		case *ast.ForStmt:
 			loopLocals := cloneLocalScope(locals)
@@ -1926,6 +1947,17 @@ func findLocalDefinitionInBlock(uri string, block ast.Block, scope map[string]lo
 			if stmt.Else != nil && containsPosition(stmt.Else.Start, stmt.Else.End, cursor) {
 				return findLocalDefinitionInBlock(uri, *stmt.Else, locals, word, cursor)
 			}
+		case *ast.ForRangeStmt:
+			for _, binding := range stmt.Bindings {
+				if binding.Name != "_" && binding.Name == word && containsName(cursor, binding.Pos, word) {
+					return localDefinition{Name: word, URI: uri, Pos: binding.Pos}, true
+				}
+			}
+			if containsPosition(stmt.Body.Start, stmt.Body.End, cursor) {
+				loopLocals := cloneLocalScope(locals)
+				addBindings(loopLocals, stmt.Bindings, uri)
+				return findLocalDefinitionInBlock(uri, stmt.Body, loopLocals, word, cursor)
+			}
 		case *ast.ForStmt:
 			loopLocals := cloneLocalScope(locals)
 			if letStmt, ok := stmt.Init.(*ast.LetStmt); ok {
@@ -2131,6 +2163,9 @@ func collectFunctionReferencesInStmt(uri string, stmt ast.Statement, name string
 		if stmt.Else != nil {
 			collectFunctionReferencesInBlock(uri, *stmt.Else, name, locations)
 		}
+	case *ast.ForRangeStmt:
+		collectFunctionReferencesInExpr(uri, stmt.Iterable, name, locations)
+		collectFunctionReferencesInBlock(uri, stmt.Body, name, locations)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			collectFunctionReferencesInStmt(uri, stmt.Init, name, locations)
@@ -2270,6 +2305,8 @@ func collectLocalReferencesInBlock(uri string, block ast.Block, name string, loc
 			if stmt.Else != nil {
 				collectLocalReferencesInBlock(uri, *stmt.Else, name, locations)
 			}
+		case *ast.ForRangeStmt:
+			collectLocalReferencesInStmt(uri, stmt, name, locations)
 		case *ast.ForStmt:
 			if stmt.Init != nil {
 				collectLocalReferencesInStmt(uri, stmt.Init, name, locations)
@@ -2315,6 +2352,9 @@ func collectLocalReferencesInStmt(uri string, stmt ast.Statement, name string, l
 		if stmt.Else != nil {
 			collectLocalReferencesInBlock(uri, *stmt.Else, name, locations)
 		}
+	case *ast.ForRangeStmt:
+		collectLocalReferencesInExpr(uri, stmt.Iterable, name, locations)
+		collectLocalReferencesInBlock(uri, stmt.Body, name, locations)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			collectLocalReferencesInStmt(uri, stmt.Init, name, locations)

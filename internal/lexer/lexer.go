@@ -72,6 +72,9 @@ func (l *Lexer) NextToken() token.Token {
 			return token.Token{Type: token.LessEqual, Lexeme: "<=", Pos: pos}
 		}
 		if l.match('<') {
+			if l.match('=') {
+				return token.Token{Type: token.ShlAssign, Lexeme: "<<=", Pos: pos}
+			}
 			return token.Token{Type: token.Shl, Lexeme: "<<", Pos: pos}
 		}
 		return token.Token{Type: token.Less, Lexeme: "<", Pos: pos}
@@ -81,28 +84,49 @@ func (l *Lexer) NextToken() token.Token {
 			return token.Token{Type: token.GreaterEqual, Lexeme: ">=", Pos: pos}
 		}
 		if l.match('>') {
+			if l.match('=') {
+				return token.Token{Type: token.ShrAssign, Lexeme: ">>=", Pos: pos}
+			}
 			return token.Token{Type: token.Shr, Lexeme: ">>", Pos: pos}
 		}
 		return token.Token{Type: token.Greater, Lexeme: ">", Pos: pos}
 	case '+':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.PlusAssign, Lexeme: "+=", Pos: pos}
+		}
 		return token.Token{Type: token.Plus, Lexeme: "+", Pos: pos}
 	case '-':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.MinusAssign, Lexeme: "-=", Pos: pos}
+		}
 		return token.Token{Type: token.Minus, Lexeme: "-", Pos: pos}
 	case '*':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.AsteriskAssign, Lexeme: "*=", Pos: pos}
+		}
 		return token.Token{Type: token.Asterisk, Lexeme: "*", Pos: pos}
 	case '/':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.SlashAssign, Lexeme: "/=", Pos: pos}
+		}
 		return token.Token{Type: token.Slash, Lexeme: "/", Pos: pos}
 	case '%':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.PercentAssign, Lexeme: "%=", Pos: pos}
+		}
 		return token.Token{Type: token.Percent, Lexeme: "%", Pos: pos}
 	case '&':
 		l.advance()
 		if l.match('&') {
 			return token.Token{Type: token.And, Lexeme: "&&", Pos: pos}
+		}
+		if l.match('=') {
+			return token.Token{Type: token.AmpersandAssign, Lexeme: "&=", Pos: pos}
 		}
 		return token.Token{Type: token.Ampersand, Lexeme: "&", Pos: pos}
 	case '|':
@@ -110,9 +134,15 @@ func (l *Lexer) NextToken() token.Token {
 		if l.match('|') {
 			return token.Token{Type: token.Or, Lexeme: "||", Pos: pos}
 		}
+		if l.match('=') {
+			return token.Token{Type: token.PipeAssign, Lexeme: "|=", Pos: pos}
+		}
 		return token.Token{Type: token.Pipe, Lexeme: "|", Pos: pos}
 	case '^':
 		l.advance()
+		if l.match('=') {
+			return token.Token{Type: token.CaretAssign, Lexeme: "^=", Pos: pos}
+		}
 		return token.Token{Type: token.Caret, Lexeme: "^", Pos: pos}
 	case '~':
 		l.advance()

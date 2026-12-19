@@ -329,6 +329,10 @@ func blockHasReturn(stmts []ast.Statement) bool {
 			if stmt.Else != nil && blockHasReturn(stmt.Else.Statements) {
 				return true
 			}
+		case *ast.ForRangeStmt:
+			if blockHasReturn(stmt.Body.Statements) {
+				return true
+			}
 		case *ast.ForStmt:
 			if blockHasReturn(stmt.Body.Statements) {
 				return true

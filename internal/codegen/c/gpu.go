@@ -274,8 +274,43 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 		if err != nil {
 			return err
 		}
+		if stmt.Operator != "" {
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, "", mangleIdent(stmt.Name), value)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s%s = %s;\n", indent, mangleIdent(stmt.Name), combined)
+			break
+		}
 		fmt.Fprintf(out, "%s%s = %s;\n", indent, mangleIdent(stmt.Name), value)
 	case *ir.IndexAssignStmt:
+		if stmt.Operator != "" {
+			idxVal, err := emitKernelExpr(stmt.Target.Index)
+			if err != nil {
+				return err
+			}
+			bufVal, err := emitKernelExpr(stmt.Target.Collection)
+			if err != nil {
+				return err
+			}
+			value, err := emitKernelExpr(stmt.Value)
+			if err != nil {
+				return err
+			}
+			idxName := fmt.Sprintf("trux_kidx_%d", loops.next)
+			loops.next++
+			readAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, false)", bufVal, idxName, stmt.Target.Pos.Line)
+			writeAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, true)", bufVal, idxName, stmt.Target.Pos.Line)
+			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, "", readAccess, value)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s{\n", indent)
+			fmt.Fprintf(out, "%s    int64_t %s = %s;\n", indent, idxName, idxVal)
+			fmt.Fprintf(out, "%s    %s = %s;\n", indent, writeAccess, combined)
+			fmt.Fprintf(out, "%s}\n", indent)
+			break
+		}
 		target, err := emitKernelIndex(stmt.Target, true)
 		if err != nil {
 			return err
@@ -333,6 +368,34 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 			if err := emitKernelStmt(out, stmt.Post, level+2, opts, loops); err != nil {
 				return err
 			}
+		}
+		loops.pop()
+		fmt.Fprintf(out, "%s    }\n", indent)
+		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.ForRangeStmt:
+		iterVal, err := emitKernelExpr(stmt.Iterable)
+		if err != nil {
+			return err
+		}
+		id := loops.next
+		loops.next++
+		limitName := fmt.Sprintf("trux_range_limit_%d", id)
+		idxName := fmt.Sprintf("trux_range_idx_%d", id)
+		fmt.Fprintf(out, "%s{\n", indent)
+		fmt.Fprintf(out, "%s    int64_t %s = %s;\n", indent, limitName, iterVal)
+		fmt.Fprintf(out, "%s    for (int64_t %s = 0; %s < %s; %s++) {\n", indent, idxName, idxName, limitName, idxName)
+		if len(stmt.Bindings) == 1 && stmt.Bindings[0].Name != "_" {
+			fmt.Fprintf(out, "%s        int64_t %s = %s;\n", indent, mangleIdent(stmt.Bindings[0].Name), idxName)
+		}
+		label := loops.push()
+		fmt.Fprintf(out, "%s        {\n", indent)
+		if err := emitKernelStmts(out, stmt.Body, level+3, opts, loops); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s        }\n", indent)
+		if loopHasContinue(stmt.Body) {
+			fmt.Fprintf(out, "%s%s:\n", indent+"        ", label)
+			fmt.Fprintf(out, "%s(void)0;\n", indent+"        ")
 		}
 		loops.pop()
 		fmt.Fprintf(out, "%s    }\n", indent)

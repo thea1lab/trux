@@ -336,7 +336,7 @@ gpu.sync()
 gpu.free(device)
 ```
 
-`if` and `for` conditions require `bool` values. `for` supports condition-only, infinite, and init/condition/post forms:
+`if` and `for` conditions require `bool` values. `for` supports condition-only, infinite, three-part and range loops.
 
 ```trux
 if x > 5 {
@@ -359,6 +359,21 @@ for let i int = 0; i < 10; i = i + 1 {
   print(i)
 }
 ```
+
+### Range loops and compound assignments
+
+`for let value in source` evaluates `source` once. Each iteration declares fresh loop variables. A binding can include its exact type or use `_` to discard the value.
+
+| Source | One binding | Two bindings |
+| --- | --- | --- |
+| `int` | Integers from zero up to the exclusive bound | Invalid |
+| Array, slice or list | Element | Index and element |
+| String | One-byte string | Byte offset and one-byte string |
+| Map | Key | Key and value |
+
+Nonpositive integer bounds produce no iterations. GPU kernels support integer ranges. Sequences capture the initial length and read each element when visited, so appends do not extend the loop. Maps capture the initial keys in insertion order. Each iteration looks up its key again, skips absent keys and reads the current value. A key deleted and reinserted before its turn keeps its original place in this traversal.
+
+The operators `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` accept one writable target and use the corresponding binary operator's types and runtime checks. String `+=` concatenates. Trux evaluates the target once, reads the old value, evaluates the right operand and writes the result back to the saved target. For an indexed target it saves the collection and index, so list growth during the right operand preserves the destination. A missing map entry supplies the value type's zero value.
 
 `print` supports one or more scalar arguments:
 

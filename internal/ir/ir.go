@@ -96,35 +96,39 @@ type AssignTarget struct {
 }
 
 type AssignStmt struct {
-	Local   *BlockLocal `json:",omitempty"`
-	Name    string
-	Pos     token.Position
-	Targets []AssignTarget
-	Value   Expr
+	Local    *BlockLocal `json:",omitempty"`
+	Name     string
+	Operator string `json:",omitempty"`
+	Pos      token.Position
+	Targets  []AssignTarget
+	Value    Expr
 }
 
 func (*AssignStmt) stmtNode() {}
 
 type IndexAssignStmt struct {
-	Target *IndexExpr
-	Pos    token.Position
-	Value  Expr
+	Target   *IndexExpr
+	Operator string `json:",omitempty"`
+	Pos      token.Position
+	Value    Expr
 }
 
 func (*IndexAssignStmt) stmtNode() {}
 
 type FieldAssignStmt struct {
-	Target *FieldExpr
-	Pos    token.Position
-	Value  Expr
+	Target   *FieldExpr
+	Operator string `json:",omitempty"`
+	Pos      token.Position
+	Value    Expr
 }
 
 func (*FieldAssignStmt) stmtNode() {}
 
 type DerefAssignStmt struct {
-	Target Expr
-	Pos    token.Position
-	Value  Expr
+	Target   Expr
+	Operator string `json:",omitempty"`
+	Pos      token.Position
+	Value    Expr
 }
 
 func (*DerefAssignStmt) stmtNode() {}
@@ -157,6 +161,15 @@ type ForStmt struct {
 }
 
 func (*ForStmt) stmtNode() {}
+
+type ForRangeStmt struct {
+	Pos      token.Position
+	Bindings []LetBinding
+	Iterable Expr
+	Body     []Stmt
+}
+
+func (*ForRangeStmt) stmtNode() {}
 
 type BreakStmt struct {
 	Pos token.Position
@@ -1415,11 +1428,12 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			})
 		}
 		return &AssignStmt{
-			Local:   b.locals[stmt.Name],
-			Name:    stmt.Name,
-			Pos:     stmt.Start,
-			Targets: targets,
-			Value:   value,
+			Local:    b.locals[stmt.Name],
+			Name:     stmt.Name,
+			Operator: stmt.Operator,
+			Pos:      stmt.Start,
+			Targets:  targets,
+			Value:    value,
 		}, nil
 	case *ast.IndexAssignStmt:
 		if b.bufferWrites != nil {
@@ -1438,7 +1452,7 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &IndexAssignStmt{Target: target.(*IndexExpr), Pos: stmt.Pos(), Value: value}, nil
+		return &IndexAssignStmt{Target: target.(*IndexExpr), Operator: stmt.Operator, Pos: stmt.Pos(), Value: value}, nil
 	case *ast.FieldAssignStmt:
 		target, err := b.buildExpr(stmt.Target)
 		if err != nil {
@@ -1448,7 +1462,7 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &FieldAssignStmt{Target: target.(*FieldExpr), Pos: stmt.Pos(), Value: value}, nil
+		return &FieldAssignStmt{Target: target.(*FieldExpr), Operator: stmt.Operator, Pos: stmt.Pos(), Value: value}, nil
 	case *ast.DerefAssignStmt:
 		target, err := b.buildExpr(stmt.Target.Operand)
 		if err != nil {
@@ -1458,7 +1472,7 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &DerefAssignStmt{Target: target, Pos: stmt.Pos(), Value: value}, nil
+		return &DerefAssignStmt{Target: target, Operator: stmt.Operator, Pos: stmt.Pos(), Value: value}, nil
 	case *ast.IfStmt:
 		condition, err := b.buildExpr(stmt.Condition)
 		if err != nil {
@@ -1506,6 +1520,40 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			}
 		}
 		return &ForStmt{Pos: stmt.Pos(), Init: init, Condition: condition, Post: post, Body: body}, nil
+	case *ast.ForRangeStmt:
+		iterable, err := b.buildExpr(stmt.Iterable)
+		if err != nil {
+			return nil, err
+		}
+		if mt, isMap := iterable.Type().(*ast.MapType); isMap {
+			b.used.note(&ast.ListType{Elem: mt.Key})
+		}
+		b.locals = b.nestedLocals()
+		resolvedTypes := b.info.RangeTypes[stmt]
+		bindings := make([]LetBinding, 0, len(stmt.Bindings))
+		for i, binding := range stmt.Bindings {
+			bType := binding.Type
+			if bType == nil && i < len(resolvedTypes) {
+				bType = resolvedTypes[i]
+			}
+			if bType != nil {
+				b.used.note(bType)
+			}
+			if b.accesses != nil && binding.Name != "_" {
+				b.accesses.changed[binding.Name] = true
+			}
+			bindings = append(bindings, LetBinding{
+				Local: b.declare(binding.Name, binding.Pos),
+				Pos:   binding.Pos,
+				Name:  binding.Name,
+				Type:  bType,
+			})
+		}
+		body, err := b.buildStmts(stmt.Body.Statements)
+		if err != nil {
+			return nil, err
+		}
+		return &ForRangeStmt{Pos: stmt.Pos(), Bindings: bindings, Iterable: iterable, Body: body}, nil
 	case *ast.BreakStmt:
 		return &BreakStmt{Pos: stmt.Pos()}, nil
 	case *ast.ContinueStmt:

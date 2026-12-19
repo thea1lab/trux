@@ -1,0 +1,15 @@
+package main
+
+func main() int {
+  let prices = list[int]{10, 20, 30}
+  let total = 0
+  for let i, price in prices {
+    total += price
+    prices[i] += 1
+  }
+  print("total before increase: ", total)
+  for let price in prices {
+    print(price)
+  }
+  return 0
+}

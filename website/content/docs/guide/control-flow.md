@@ -1,6 +1,6 @@
 ---
 title: "Control flow"
-description: "if and else, the three kinds of for loop, break, continue, and assert."
+description: "if and else, for loops, break, continue, and assert."
 icon: "alt_route"
 weight: 600
 ---
@@ -29,8 +29,7 @@ A non-`bool` condition is also rejected; see [No implicit conversions](/docs/gui
 
 ## `for` loops
 
-**What it is.** `for` is the only loop keyword. It has three forms: condition only (like `while`), three-part
-(`init; condition; post`), and infinite.
+**What it is.** `for` is the only loop keyword. Use a range, a condition, a three-part header or an infinite loop.
 
 **Why.** One keyword covers every loop shape, as in Go.
 
@@ -44,8 +43,22 @@ A non-`bool` condition is also rejected; see [No implicit conversions](/docs/gui
 - Any of the three parts may be empty: `for ; i < 5; { ... }`.
 - The post statement is an assignment such as `i = i + 1`; it cannot be a `let`.
 
-**When you don't need it.** To process every element of a collection, a three-part loop over `len(xs)` is the only way;
-there is no `range`.
+### Range loops
+
+Use `for let price in prices` when you only need the value. Add the index when you want to update the collection.
+
+{{< include "examples/range.tx" "trux" >}}
+
+{{< include "website/outputs/range.txt" "text" >}}
+
+The loop evaluates the source once. For arrays, slices and lists, it visits the original index range and reads each value when it reaches that index. If you append to a list, the loop skips the new elements. If you update an element ahead of the current index, the loop sees the change.
+
+- `for let i in n` counts from zero up to but excluding `n`. An `int` bound of zero or less skips the body.
+- `for let i, ch in text` gives the byte offset and a one-byte string.
+- `for let key, value in counts` visits the initial map keys in insertion order. It reads the current value and skips keys that are missing when their turn comes. With one variable you get the key.
+- Use `_` to discard a binding. Each iteration gets fresh variables.
+
+GPU kernels support the integer form.
 
 **Related:** [Scope](/docs/guide/variables/#scope), [Arrays, slices, and lists](/docs/guide/collections/).
 

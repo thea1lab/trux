@@ -873,6 +873,18 @@ func (l *loader) rewriteStmtCalls(unit *fileUnit, stmt ast.Statement, ctx resolu
 		if stmt.Post != nil {
 			return l.rewriteStmtCalls(unit, stmt.Post, ctx)
 		}
+	case *ast.ForRangeStmt:
+		for i := range stmt.Bindings {
+			if stmt.Bindings[i].Type != nil {
+				if err := l.rewriteType(unit, stmt.Bindings[i].Pos, stmt.Bindings[i].Type, ctx); err != nil {
+					return err
+				}
+			}
+		}
+		if err := l.rewriteExprCalls(unit, stmt.Iterable, ctx); err != nil {
+			return err
+		}
+		return l.rewriteCalls(unit, stmt.Body.Statements, ctx)
 	case *ast.ExprStmt:
 		return l.rewriteExprCalls(unit, stmt.Expr, ctx)
 	}

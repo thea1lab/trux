@@ -39,6 +39,7 @@ type Info struct {
 	Structs       map[string]StructSig
 	Consts        map[string]ConstValue
 	ConstExprs    map[ast.Expression]ConstValue
+	RangeTypes    map[*ast.ForRangeStmt][]ast.Type
 	Locals        map[*ast.FuncDecl]map[string]ast.Type
 	ExprTypes     map[ast.Expression]ast.Type
 	ExprOrigins   map[ast.Expression]Origin
@@ -506,6 +507,7 @@ func Check(program *ast.Program) (*Info, error) {
 			Structs:       map[string]StructSig{},
 			Consts:        map[string]ConstValue{},
 			ConstExprs:    map[ast.Expression]ConstValue{},
+			RangeTypes:    map[*ast.ForRangeStmt][]ast.Type{},
 			Locals:        map[*ast.FuncDecl]map[string]ast.Type{},
 			ExprTypes:     map[ast.Expression]ast.Type{},
 			ExprOrigins:   map[ast.Expression]Origin{},
@@ -1245,6 +1247,9 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return nil
 		}
 		if stmt.Name == "_" {
+			if stmt.Operator != "" {
+				return typeError(stmt.Start, "cannot use compound assignment with _")
+			}
 			_, err := c.checkExpr(locals, stmt.Value, false)
 			return err
 		}
@@ -1263,6 +1268,22 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, local.typ)
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, local.typ, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, local.typ) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s", resType, local.typ)
+			}
+			if stmt.Operator == "+" && ast.TypeEqual(local.typ, ast.StringType) {
+				local.source = resultSource{}
+				local.fields = nil
+				local.origin = OriginScratch
+			}
+			locals.assign(stmt.Name, local)
+			return nil
+		}
 		if !ast.TypeEqual(valueType, local.typ) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, local.typ)
 		}
@@ -1298,7 +1319,15 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return err
 			}
 			valueType = c.coerceNil(stmt.Value, valueType, mapType.Value)
-			if !ast.TypeEqual(valueType, mapType.Value) {
+			if stmt.Operator != "" {
+				resType, err := binaryType(stmt.Start, stmt.Operator, mapType.Value, valueType)
+				if err != nil {
+					return err
+				}
+				if !ast.TypeEqual(resType, mapType.Value) {
+					return typeError(stmt.Value.Pos(), "cannot assign %s to %s map value", resType, mapType.Value)
+				}
+			} else if !ast.TypeEqual(valueType, mapType.Value) {
 				return typeError(stmt.Value.Pos(), "cannot assign %s to %s map value", valueType, mapType.Value)
 			}
 			if err := c.checkCollectionStore(stmt.Value); err != nil {
@@ -1325,7 +1354,15 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, elemType)
-		if !ast.TypeEqual(valueType, elemType) {
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, elemType, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, elemType) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", resType, elemType)
+			}
+		} else if !ast.TypeEqual(valueType, elemType) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, elemType)
 		}
 		if err := c.checkCollectionStore(stmt.Value); err != nil {
@@ -1349,6 +1386,24 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, fieldType)
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, fieldType, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, fieldType) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to field %q of type %s", resType, stmt.Target.Field, fieldType)
+			}
+			if stmt.Operator == "+" && ast.TypeEqual(fieldType, ast.StringType) {
+				if root, path, ok := c.fieldPath(stmt.Target); ok {
+					local, _ := locals.lookup(root)
+					local.fields = local.fields.replace(path, OriginScratch, nil)
+					local.origin = joinOrigin(local.origin, OriginScratch)
+					locals.assign(root, local)
+				}
+			}
+			return nil
+		}
 		if !ast.TypeEqual(valueType, fieldType) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to field %q of type %s", valueType, stmt.Target.Field, fieldType)
 		}
@@ -1371,6 +1426,16 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, ptr.Elem)
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, ptr.Elem, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, ptr.Elem) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s", resType, ptr.Elem)
+			}
+			return nil
+		}
 		if !ast.TypeEqual(valueType, ptr.Elem) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, ptr.Elem)
 		}
@@ -1474,7 +1539,9 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return err
 			}
 		}
-		return c.checkLoop(fn, loopScope, stmt)
+		return c.checkLoop(fn, loopScope, stmt.Condition, stmt.Body, stmt.Post)
+	case *ast.ForRangeStmt:
+		return c.checkRangeLoop(fn, locals, stmt)
 	case *ast.BreakStmt:
 		if c.loopDepth == 0 {
 			return typeError(stmt.Start, "break outside of a loop")
@@ -1509,7 +1576,90 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 	}
 }
 
-func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, stmt *ast.ForStmt) error {
+func (c *checker) checkRangeLoop(fn *ast.FuncDecl, locals *scope, stmt *ast.ForRangeStmt) error {
+	iterType, err := c.checkExpr(locals, stmt.Iterable, false)
+	if err != nil {
+		return err
+	}
+	iterOrigin := c.exprOrigin(stmt.Iterable)
+
+	var bindingTypes []ast.Type
+	var bindingOrigins []Origin
+	switch {
+	case ast.TypeEqual(iterType, ast.IntType):
+		if len(stmt.Bindings) != 1 {
+			return typeError(stmt.Start, "cannot range with %d variables over int", len(stmt.Bindings))
+		}
+		bindingTypes = []ast.Type{ast.IntType}
+		bindingOrigins = []Origin{OriginOwned}
+	case ast.TypeEqual(iterType, ast.StringType):
+		if len(stmt.Bindings) == 1 {
+			bindingTypes = []ast.Type{ast.StringType}
+			bindingOrigins = []Origin{iterOrigin}
+		} else {
+			bindingTypes = []ast.Type{ast.IntType, ast.StringType}
+			bindingOrigins = []Origin{OriginOwned, iterOrigin}
+		}
+	default:
+		if mapType, isMap := iterType.(*ast.MapType); isMap {
+			keyOrigin := OriginOwned
+			if c.isDynamicType(mapType.Key) {
+				keyOrigin = iterOrigin
+			}
+			valOrigin := c.indexOrigin(mapType, iterOrigin)
+			if len(stmt.Bindings) == 1 {
+				bindingTypes = []ast.Type{mapType.Key}
+				bindingOrigins = []Origin{keyOrigin}
+			} else {
+				bindingTypes = []ast.Type{mapType.Key, mapType.Value}
+				bindingOrigins = []Origin{keyOrigin, valOrigin}
+			}
+		} else if elemType, ok := ast.ElementType(iterType); ok {
+			elemOrigin := c.indexOrigin(iterType, iterOrigin)
+			if len(stmt.Bindings) == 1 {
+				bindingTypes = []ast.Type{elemType}
+				bindingOrigins = []Origin{elemOrigin}
+			} else {
+				bindingTypes = []ast.Type{ast.IntType, elemType}
+				bindingOrigins = []Origin{OriginOwned, elemOrigin}
+			}
+		} else {
+			return typeError(stmt.Iterable.Pos(), "cannot range over type %s", iterType)
+		}
+	}
+
+	loopScope := newScope(locals)
+	seen := map[string]struct{}{}
+	for i, b := range stmt.Bindings {
+		if b.Type != nil {
+			if err := c.validateType(b.Pos, b.Type); err != nil {
+				return err
+			}
+			if !ast.TypeEqual(b.Type, bindingTypes[i]) {
+				return typeError(b.Pos, "range variable %q has type %s, want %s", b.Name, b.Type, bindingTypes[i])
+			}
+		}
+		if b.Name == "_" {
+			continue
+		}
+		if _, dup := seen[b.Name]; dup {
+			return typeError(b.Pos, "duplicate local variable %q", b.Name)
+		}
+		seen[b.Name] = struct{}{}
+		if _, exists := c.info.Locals[fn][b.Name]; !exists {
+			c.info.Locals[fn][b.Name] = bindingTypes[i]
+		}
+		loopScope.locals[b.Name] = localInfo{
+			typ:    bindingTypes[i],
+			origin: bindingOrigins[i],
+		}
+	}
+	c.info.RangeTypes[stmt] = bindingTypes
+
+	return c.checkLoop(fn, loopScope, nil, stmt.Body, nil)
+}
+
+func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, condition ast.Expression, body ast.Block, post ast.Statement) error {
 	frame := &loopExit{scope: loopScope}
 	c.loops = append(c.loops, frame)
 	c.loopDepth++
@@ -1521,18 +1671,18 @@ func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, stmt *ast.ForStm
 	// An assignment in one iteration can change the ownership seen by
 	// later iterations. Recheck only when the loop header gains a new origin.
 	for {
-		if stmt.Condition != nil {
-			conditionType, err := c.checkExpr(loopScope, stmt.Condition, false)
+		if condition != nil {
+			conditionType, err := c.checkExpr(loopScope, condition, false)
 			if err != nil {
 				return err
 			}
 			if !ast.TypeEqual(conditionType, ast.BoolType) {
-				return typeError(stmt.Condition.Pos(), "for condition must be bool, got %s", conditionType)
+				return typeError(condition.Pos(), "for condition must be bool, got %s", conditionType)
 			}
 		}
 		header := snapshotOrigins(loopScope)
 		frame.breaks, frame.continues = nil, nil
-		bodyReaches, err := c.checkStmtList(fn, newScope(loopScope), stmt.Body.Statements)
+		bodyReaches, err := c.checkStmtList(fn, newScope(loopScope), body.Statements)
 		if err != nil {
 			return err
 		}
@@ -1543,8 +1693,8 @@ func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, stmt *ast.ForStm
 		joinExitOrigins(loopScope, incoming)
 		// Even when every path breaks or returns, lowering still needs
 		// type information for the post. Discard its effects in that case.
-		if stmt.Post != nil {
-			if err := c.checkStmt(fn, loopScope, stmt.Post); err != nil {
+		if post != nil {
+			if err := c.checkStmt(fn, loopScope, post); err != nil {
 				return err
 			}
 		}
@@ -1631,6 +1781,16 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, local.typ)
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, local.typ, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, local.typ) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s", resType, local.typ)
+			}
+			return nil
+		}
 		if !ast.TypeEqual(valueType, local.typ) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, local.typ)
 		}
@@ -1656,7 +1816,15 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 			return err
 		}
 		valueType = c.coerceNil(stmt.Value, valueType, buf.Elem)
-		if !ast.TypeEqual(valueType, buf.Elem) {
+		if stmt.Operator != "" {
+			resType, err := binaryType(stmt.Start, stmt.Operator, buf.Elem, valueType)
+			if err != nil {
+				return err
+			}
+			if !ast.TypeEqual(resType, buf.Elem) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", resType, buf.Elem)
+			}
+		} else if !ast.TypeEqual(valueType, buf.Elem) {
 			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, buf.Elem)
 		}
 		c.setExpr(stmt.Target, buf.Elem, OriginOwned)
@@ -1710,6 +1878,37 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		}
 		if stmt.Post != nil {
 			if err := c.checkKernelStmt(fn, loopScope, stmt.Post); err != nil {
+				c.loopDepth--
+				return err
+			}
+		}
+		c.loopDepth--
+		return nil
+	case *ast.ForRangeStmt:
+		iterType, err := c.checkKernelExpr(locals, stmt.Iterable)
+		if err != nil {
+			return err
+		}
+		if !ast.TypeEqual(iterType, ast.IntType) {
+			return typeError(stmt.Iterable.Pos(), "kernel range loop requires int, got %s", iterType)
+		}
+		if len(stmt.Bindings) != 1 {
+			return typeError(stmt.Start, "cannot range with %d variables over int", len(stmt.Bindings))
+		}
+		b := stmt.Bindings[0]
+		if b.Type != nil && !ast.TypeEqual(b.Type, ast.IntType) {
+			return typeError(b.Pos, "range variable %q has type %s, want int", b.Name, b.Type)
+		}
+		c.info.RangeTypes[stmt] = []ast.Type{ast.IntType}
+		loopScope := newScope(locals)
+		if b.Name != "_" {
+			c.info.Locals[fn][b.Name] = ast.IntType
+			loopScope.locals[b.Name] = localInfo{typ: ast.IntType, origin: OriginOwned}
+		}
+		c.loopDepth++
+		bodyScope := newScope(loopScope)
+		for _, inner := range stmt.Body.Statements {
+			if err := c.checkKernelStmt(fn, bodyScope, inner); err != nil {
 				c.loopDepth--
 				return err
 			}

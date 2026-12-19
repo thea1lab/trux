@@ -222,7 +222,10 @@ We added `uint8` (`uint8_t`) and `uint32` (`uint32_t`) as first-class scalar, co
 - [x] LANG-04. Add constants and local type inference while keeping conversions explicit.
 
 We added local type inference for single and multi-value `let` declarations (including `for` initializers and GPU kernels) while rejecting ambiguous `nil`/`gpu.alloc` inference and keeping numeric conversions strictly explicit. We also added package-level `const`/`pub const` (with out-of-order resolution, cycle detection, and cross-package visibility) and block-scoped local `const` in [const.go](../internal/types/const.go), with compile-time overflow/div-by-zero/shift/range checking and literal folding in [ir.go](../internal/ir/ir.go) so constants work identically on host and GPU (and feed directly into GPU affine independence proofs). Verified across host, modules, formatter, and CUDA in [const_infer_test.go](../cmd/trux/const_infer_test.go).
-- [ ] LANG-05. Add compound assignments and range loops. Test evaluation order and collection mutation during iteration.
+- [x] LANG-05. Add compound assignments and range loops. Test evaluation order and collection mutation during iteration.
+
+Compound assignments read the target once before evaluating the right operand. Range loops capture the initial bound or keys and read values as they go. [Host and CUDA tests](../cmd/trux/range_test.go) cover evaluation order, list growth, map mutation, checked arithmetic and integer ranges in kernels. See the [range example](../examples/range.tx).
+
 - [ ] LANG-06. Add list removal, capacity inspection and reservation. Define how existing aliases observe growth and removal.
 - [ ] LANG-07. Add enums and switch statements. Specify how the compiler handles missing cases.
 - [ ] LANG-08. Add deferred cleanup and define ordering on early returns and errors.
