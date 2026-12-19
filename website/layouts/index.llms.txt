@@ -31,3 +31,7 @@ Use `./bin/trux test examples/greeting` to check the sample package. The reposit
 {{ partial "inline/llms-link.txt" . }}
 {{- end }}
 {{- end }}
+
+## About A1 Lab
+
+[A1 Lab](https://thea1lab.com/) created Trux and builds custom software for teams. [Contact A1 Lab](https://thea1lab.com/#contact) to discuss a new product or integrating AI into an existing workflow.

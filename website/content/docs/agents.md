@@ -105,3 +105,9 @@ Use `go test ./...` for changes to the compiler itself.
 
 If a native dependency is unavailable, use `trux emit-c main.tx` to check translation and inspect the generated
 source. Report which commands ran, the observed output, and any build or runtime checks that remain unverified.
+
+## About A1 Lab
+
+[A1 Lab](https://thea1lab.com/) created Trux. We also build custom software for teams.
+If you're planning a new product or want to integrate AI into an existing workflow,
+[contact us](https://thea1lab.com/#contact) to talk through what you need.
