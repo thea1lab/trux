@@ -310,7 +310,10 @@ The [tensor package](SPECS.md#tensor-operations) adds contiguous shapes, leading
 
 The [generation loop](../examples/projects/tiny_transformer/main.tx#L650) downloads sequence logits, selects the next token on the CPU and uploads the updated context. The [forward pass](../examples/projects/tiny_transformer/main.tx#L485) also recomputes earlier positions.
 
-- [ ] MODEL-01. Keep full logits for reference validation. For inference, run argmax and token updates on the device, then download generated tokens. Count transfers and check token equality.
+- [x] MODEL-01. Keep full logits for reference validation. For inference, run argmax and token updates on the device, then download generated tokens. Count transfers and check token equality.
+
+The [device generation loop](../examples/projects/tiny_transformer/main.tx) keeps token selection and context updates on the GPU. The reference run matched all 108 tokens and all 7,540 logits within `1e-9`. Inference recorded one prompt upload and one token download. [Tests](../cmd/trux/generation_test.go) check a single step, context rollover and malformed launches.
+
 - [ ] MODEL-02. Add a key/value cache for attention. Compare cached and uncached logits, including when the context window fills. Measure prefill and time per generated token separately.
 
 ## Larger applications

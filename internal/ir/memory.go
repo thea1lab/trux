@@ -1007,7 +1007,7 @@ func exprNeedsFrame(expr Expr) bool {
 		return false
 	}
 	switch expr := expr.(type) {
-	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr:
+	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *GPUCopyCountExpr, *TimeNowExpr:
 		return false
 	case *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr:
 		return true
@@ -1496,7 +1496,7 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 		return ""
 	}
 	switch expr := expr.(type) {
-	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *NewExpr, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr, *ReadLineExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *EnvExpr:
+	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *NewExpr, *GPUCoordExpr, *GPUElapsedExpr, *GPUCopyCountExpr, *TimeNowExpr, *ReadLineExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *EnvExpr:
 		return ""
 	case *FieldExpr:
 		return exprPublishReason(program, expr.Object, declared, tainted)
@@ -1780,7 +1780,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 	switch expr := expr.(type) {
 	case *IdentExpr:
 		return tainted[expr.Local]
-	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *TensorExpr, *GPUViewExpr, *GPUReduceExpr:
+	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *GPUCopyCountExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *TensorExpr, *GPUViewExpr, *GPUReduceExpr:
 		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {

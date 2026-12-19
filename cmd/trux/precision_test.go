@@ -133,7 +133,7 @@ func precisionCNN(s string) map[string]string {
 }
 
 func precisionTransformer(s string) map[string]string {
-	forward := precisionSection(s, "func forwardGpu", "func findToken")
+	forward := precisionSection(s, "func forwardGpu", "kernel func selectK")
 	launch := precisionSection(forward, "  gpu.copyToDevice", "  return 0")
 	setup := precisionSection(forward, "  let width", "  let dTokens")
 	setup = regexp.MustCompile(`gpu\.scalar\("[^"]+"\)`).ReplaceAllString(setup, "REAL($0)")

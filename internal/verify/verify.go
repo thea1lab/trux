@@ -647,6 +647,9 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 	if x, ok := e.(*ir.TensorExpr); ok {
 		return c.tensorExtent(s, x)
 	}
+	if _, ok := e.(*ir.GPUCopyCountExpr); ok {
+		return value{hi: math.MaxInt64}
+	}
 	if x, ok := e.(*ir.GPUElapsedExpr); ok {
 		start, a := c.events[x.Start]
 		end, b := c.events[x.End]

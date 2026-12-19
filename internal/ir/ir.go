@@ -1141,6 +1141,14 @@ func (e *GPUAllocExpr) Ownership() types.Origin { return e.Origin }
 
 func (*GPUAllocExpr) exprNode() {}
 
+type GPUCopyCountExpr struct {
+	Kind types.GPUCallKind
+}
+
+func (*GPUCopyCountExpr) Type() ast.Type { return ast.IntType }
+func (*GPUCopyCountExpr) Ownership() types.Origin { return types.OriginOwned }
+func (*GPUCopyCountExpr) exprNode() {}
+
 type GPUElapsedExpr struct {
 	Start, End string
 }
@@ -2258,6 +2266,8 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 					return nil, err
 				}
 				return &GPUAllocExpr{Len: length, Typ: typ, Origin: origin}, nil
+			case types.GPUCallUploadCount, types.GPUCallDownloadCount:
+				return &GPUCopyCountExpr{Kind: gpuSig.Kind}, nil
 			case types.GPUCallElapsedMicros:
 				return &GPUElapsedExpr{Start: expr.Args[0].(*ast.StringLiteral).Value, End: expr.Args[1].(*ast.StringLiteral).Value}, nil
 			case types.GPUCallView:

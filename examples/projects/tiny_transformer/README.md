@@ -101,6 +101,19 @@ whole prompt-to-text path are compared exactly.
 
 For this run, the largest differences from the exporter were 7.42e-14 on the CPU and 8.80e-14 on the GPU. All 7,540 values per backend passed the 1e-9 tolerance. Token IDs and generated text matched exactly.
 
+## Device generation
+
+`generateGpu` uploads the prompt once. At each step a single GPU lane
+finds the first maximum in the last row of logits, records that token and
+appends it to the context. When the window is full, the same lane shifts
+the remaining tokens left before appending. The host receives just the
+generated token IDs in a single download. The program checks the transfer
+counts and compares every ID with the full-logit GPU path.
+
+To exercise the shift, run `PROMPT=JULIET TOKENS=125 trux run main.tx`
+from this directory. Check for `inference transfers 1 up 1 down` and
+`inference token mismatches 0`.
+
 ## CPU vs GPU
 
 Both paths warm up before timing. Generation includes trace capture. Each step recomputes the full context, with 25 launches, synchronization and a copy of the GPU logits back to the host. The prefill measurement runs a single 116-token context. These numbers describe the run above and will vary with the hardware and load.

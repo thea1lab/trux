@@ -808,6 +808,14 @@ Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer 
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
+### Transfer counters
+
+`gpu.uploadCount()` and `gpu.downloadCount()` return per-thread counts
+of nonempty explicit host-to-device and device-to-host copies as `int`.
+These include `gpu.from` and `gpu.to`. Model mounting and internal reduction
+traffic are excluded. Subtract two readings to measure one inference pass.
+A count describes submitted copies, so use `gpu.sync()` for completion.
+
 ### Tensor operations
 
 `import "tensor"` adds shape operations on `gpu.Buffer[T]`. A flat buffer has

@@ -44,6 +44,8 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | `gpu.launch1d(kernel, n int, args...)` | | Runs `kernel` for indexes `0`..`n-1`; the kernel's first `int` parameter receives the index. Blocks of 256 threads (statement only). |
 | `gpu.launch2d(kernel, width int, height int, args...)` | | Runs `kernel` over a `height` x `width` grid; the first two `int` parameters receive row and column. 16 x 16 blocks (statement only). |
 | `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | | Launches with an explicit CUDA grid and block. Guard extra threads yourself. Buffer indexes are still checked (statement only). |
+| `gpu.uploadCount()` | `int` | Counts nonempty explicit uploads on this thread, including `gpu.from`. |
+| `gpu.downloadCount()` | `int` | Counts nonempty explicit downloads on this thread, including `gpu.to`. |
 | `gpu.useStream(name)` | | Selects a named stream. An empty string selects the default stream. |
 | `gpu.record(name)` | | Records an event on the selected stream. |
 | `gpu.wait(name)` | | Queues a wait for the most recent recording of the event. |

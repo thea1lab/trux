@@ -221,6 +221,89 @@ func forwardGpu(n int, tokens []int, mut logits []float) int
   return 0
 }
 
+// One lane owns the token window. A strict comparison keeps the first tie.
+kernel func selectK(i int, logits gpu.Buffer[float], tokens gpu.Buffer[int], generated gpu.Buffer[int], length int, vocabSize int, step int, capacity int)
+  ensures greedyToken(logits, tokens, generated, length, vocabSize, step, capacity)
+{
+  let base int = (length - 1) * vocabSize
+  let best float = logits[base]
+  let id int = 0
+  for let col int = 1; col < vocabSize; col = col + 1 {
+    let score float = logits[base + col]
+    if score > best {
+      best = score
+      id = col
+    }
+  }
+  generated[step] = id
+  let dest int = length
+  if length == capacity {
+    dest = capacity - 1
+    for let j int = 0; j < dest; j = j + 1 {
+      tokens[j] = tokens[j + 1]
+    }
+  }
+  tokens[dest] = id
+}
+
+func generateGpu(n int, tokens []int, mut generated []int, steps int) int
+  requires n >= 1 && n <= 128
+  requires len(tokens) == 128
+  requires len(generated) == 1024
+  requires steps >= 1 && steps <= 1024
+  requires allBetween(tokens, 0, 64)
+  ensures result == 0
+{
+  let width int = 128
+  let hidden int = 512
+  let layers int = 2
+  let heads int = 4
+  let vocabSize int = 65
+  let invWidth float = gpu.scalar("inv_width")
+  let attnScale float = gpu.scalar("attn_scale")
+  let lnEps float = gpu.scalar("ln_eps")
+  let dTokens gpu.Buffer[int] = gpu.borrowInt("tokens")
+  let dX gpu.Buffer[float] = gpu.borrowFloat("x")
+  let dXn gpu.Buffer[float] = gpu.borrowFloat("xn")
+  let dQ gpu.Buffer[float] = gpu.borrowFloat("q")
+  let dK gpu.Buffer[float] = gpu.borrowFloat("k")
+  let dV gpu.Buffer[float] = gpu.borrowFloat("v")
+  let dAttn gpu.Buffer[float] = gpu.borrowFloat("attn")
+  let dScores gpu.Buffer[float] = gpu.borrowFloat("scores")
+  let dH gpu.Buffer[float] = gpu.borrowFloat("h")
+  let dLogits gpu.Buffer[float] = gpu.borrowFloat("logits")
+
+  let dGenerated gpu.Buffer[int] = gpu.borrowInt("generated")
+  gpu.copyToDevice(tokens[0:n], dTokens)
+  for let step int = 0; step < steps; step = step + 1 {
+    gpu.launch1d(embedK, n *width, dTokens, gpu.floats("tok_emb"), gpu.floats("pos_emb"), dX, width)
+
+    for let layer int = 0; layer < layers; layer = layer + 1 {
+      gpu.launch1d(layerNormK, n, dX, gpu.floats("ln1_g"), gpu.floats("ln1_b"), dXn, width, layer *width, invWidth, lnEps)
+      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wq"), gpu.floats("bq"), dQ, width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wk"), gpu.floats("bk"), dK, width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wv"), gpu.floats("bv"), dV, width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(scoresK, heads *n *n, dQ, dK, dScores, n, heads, width, attnScale)
+      gpu.launch1d(softmaxK, heads *n, dScores, n)
+      gpu.launch1d(weightedK, n *width, dScores, dV, dAttn, n, heads, width)
+      gpu.launch1d(linearAddK, n *width, dAttn, gpu.floats("wo"), gpu.floats("bo"), dX, width, width, layer *width *width, layer *width)
+      gpu.launch1d(layerNormK, n, dX, gpu.floats("ln2_g"), gpu.floats("ln2_b"), dXn, width, layer *width, invWidth, lnEps)
+      gpu.launch1d(linearK, n *hidden, dXn, gpu.floats("w1"), gpu.floats("b1"), dH, width, hidden, layer *hidden *width, layer *hidden, 1)
+      gpu.launch1d(linearAddK, n *width, dH, gpu.floats("w2"), gpu.floats("b2"), dX, hidden, width, layer *width *hidden, layer *width)
+    }
+
+    gpu.launch1d(layerNormK, n, dX, gpu.floats("lnf_g"), gpu.floats("lnf_b"), dXn, width, 0, invWidth, lnEps)
+    gpu.launch1d(linearK, n *vocabSize, dXn, gpu.floats("wout"), gpu.floats("bout"), dLogits, width, vocabSize, 0, 0, 0)
+    gpu.launch1d(selectK, 1, dLogits, dTokens, dGenerated, n, vocabSize, step, 128)
+    if n < 128 {
+      n = n + 1
+    }
+  }
+  gpu.sync()
+  gpu.to(dGenerated, generated[0:steps])
+  return 0
+}
+
 func findToken(vocab string, ch string) int
   requires len(vocab) == 65
   ensures result >= -1 && result < 65
@@ -302,6 +385,7 @@ func main() int
   }
 
   gpu.workspaceInt("tokens", 128)
+  gpu.workspaceInt("generated", 1024)
   gpu.workspaceFloat("x", 16384)
   gpu.workspaceFloat("xn", 16384)
   gpu.workspaceFloat("q", 16384)
@@ -473,6 +557,22 @@ func main() int
   forwardGpu(n, tokens, logits)
   let gpuPrefill int = time.monotonicNanos() - gpuStart
 
+  // Inference keeps logits and the rolling window on the device.
+  let generated []int = make([]int, 1024)
+  let uploads int = gpu.uploadCount()
+  let downloads int = gpu.downloadCount()
+  let inferStart int = time.monotonicNanos()
+  generateGpu(promptLen, initial, generated, genLen)
+  let inferTime int = time.monotonicNanos() - inferStart
+  let sent int = gpu.uploadCount() - uploads
+  let received int = gpu.downloadCount() - downloads
+  print("inference transfers ", sent, " up ", received, " down")
+  print("inference nanoseconds per token ", inferTime / genLen)
+  if sent != 1 || received != 1 {
+    print("unexpected inference transfers")
+    return 1
+  }
+
   // Default runs compare both backends with the exporter. For custom
   // prompts or longer generations the CPU trace is the reference.
   let cpuText string = prompt
@@ -480,10 +580,12 @@ func main() int
   let reference string = prompt
   let cpuMismatch int = 0
   let gpuMismatch int = 0
+  let inferenceMismatch int = 0
   for let i int = 0; i < genLen; i = i + 1
     invariant i >= 0
     invariant cpuMismatch >= 0 && cpuMismatch <= 1024
     invariant gpuMismatch >= 0 && gpuMismatch <= 1024
+    invariant inferenceMismatch >= 0 && inferenceMismatch <= 1024
     invariant len(cpuText) <= 1152
     invariant len(gpuText) <= 1152
     invariant len(reference) <= 1152
@@ -499,6 +601,9 @@ func main() int
     }
     if cpuTokens[i] != expected && cpuMismatch < 1024 {
       cpuMismatch = cpuMismatch + 1
+    }
+    if generated[i] != gpuTokens[i] && inferenceMismatch < 1024 {
+      inferenceMismatch = inferenceMismatch + 1
     }
     if gpuTokens[i] != expected && gpuMismatch < 1024 {
       gpuMismatch = gpuMismatch + 1
@@ -604,6 +709,7 @@ func main() int
   print("gpu values outside 1e-9 ", gpuOutside)
   print("gpu max logit difference ", gpuMax)
   print("gpu token mismatches ", gpuMismatch)
+  print("inference token mismatches ", inferenceMismatch)
   print("text mismatches ", textMismatch)
   print("cpu generation nanos ", cpuNanos)
   print("gpu generation nanos ", gpuNanos)
@@ -613,7 +719,7 @@ func main() int
   print("gpu prefill nanos ", gpuPrefill)
   printRatio("cpu/gpu generation", cpuNanos, gpuNanos)
   printRatio("cpu/gpu prefill", cpuPrefill, gpuPrefill)
-  if cpuOutside + gpuOutside + cpuMismatch + gpuMismatch + textMismatch != 0 {
+  if cpuOutside + gpuOutside + cpuMismatch + gpuMismatch + inferenceMismatch + textMismatch != 0 {
     print("Trux CPU and GPU or the Python exporter disagree")
     return 1
   }

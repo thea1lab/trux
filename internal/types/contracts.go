@@ -5,6 +5,7 @@ import "github.com/claudioscheer/trux/internal/ast"
 // Operator parameters after the injected lane (device) or lane count
 // (host). B and T denote binary64 and integer buffers respectively.
 var attentionTypes = map[string]string{
+	"greedyToken": "BTTiiii",
 	"embedding": "TBBBi", "normalizeRows": "BBBBiiff",
 	"projection": "BBBBiiiii", "residual": "BBBBiiii",
 	"causalScores": "BBBiiif", "causalSoftmax": "Bi", "weightedRows": "BBBiii",

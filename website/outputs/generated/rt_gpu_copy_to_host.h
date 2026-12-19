@@ -2,6 +2,7 @@ template<typename T, typename Slice> static void rt_gpu_copy_to_host(rt_gpu_buff
     rt_gpu_validate(device);
     rt_gpu_order(device.id);
     if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
+    if (host.len) rt_gpu_count_copy(rt_gpu_downloads);
     if (!host.len) return;
     size_t bytes = host.len * sizeof(T);
     if (rt_gpu_selected && !g_rt_gpu_stream_ready) {

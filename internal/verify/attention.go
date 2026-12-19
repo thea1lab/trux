@@ -142,6 +142,27 @@ func (d *derivation) lane(op string, i pattern) {
 	}
 	one := func(e ir.Expr) bool { x, ok := e.(*ir.FloatLiteral); return ok && x.Value == "1.0" }
 	switch op {
+	case "greedyToken":
+		d.require(d.fn.Kernel)
+		base := v(d.let(mul(sub(a(3), integer("1")), a(4))))
+		best := d.let(at(n[0], base))
+		id := d.let(integer("0"))
+		d.each("1", "<", a(4), func(col pattern) {
+			score := v(d.let(at(n[0], add(base, col))))
+			d.branch(binary(score, ">", v(best)), func() {
+				d.assign(best, score)
+				d.assign(id, col)
+			})
+		})
+		d.store(n[2], a(5), v(id))
+		dest := d.let(a(3))
+		d.branch(binary(a(3), "==", a(6)), func() {
+			d.assign(dest, sub(a(6), integer("1")))
+			d.each("0", "<", v(dest), func(j pattern) {
+				d.store(n[1], j, at(n[1], add(j, integer("1"))))
+			})
+		})
+		d.store(n[1], v(dest), v(id))
 	case "embedding":
 		row, col := split(i, a(4))
 		token := v(d.let(at(n[0], row)))

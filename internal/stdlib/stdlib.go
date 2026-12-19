@@ -75,6 +75,8 @@ const (
 	CallGPURecord              CallKind = "gpuRecord"
 	CallGPUWait                CallKind = "gpuWait"
 	CallGPUElapsedMicros       CallKind = "gpuElapsedMicros"
+	CallGPUUploadCount         CallKind = "gpuUploadCount"
+	CallGPUDownloadCount       CallKind = "gpuDownloadCount"
 	CallGPUSync               CallKind = "gpuSync"
 	CallGPULaunch             CallKind = "gpuLaunch"
 	CallGPULaunch1D           CallKind = "gpuLaunch1d"
@@ -727,6 +729,8 @@ var packages = []Package{
 			{Package: "gpu", Name: "record", Kind: CallGPURecord, Detail: "record an event on the selected stream", StatementOnly: true, SignatureText: "gpu.record(name string)"},
 			{Package: "gpu", Name: "wait", Kind: CallGPUWait, Detail: "queue a wait for an event on the selected stream", StatementOnly: true, SignatureText: "gpu.wait(name string)"},
 			{Package: "gpu", Name: "elapsedMicros", Kind: CallGPUElapsedMicros, Detail: "wait for two events and return elapsed GPU time in microseconds", SignatureText: "gpu.elapsedMicros(start string, end string) int"},
+			{Package: "gpu", Name: "uploadCount", Kind: CallGPUUploadCount, Detail: "number of nonempty explicit GPU uploads on this thread", ReturnType: ast.IntType},
+			{Package: "gpu", Name: "downloadCount", Kind: CallGPUDownloadCount, Detail: "number of nonempty explicit GPU downloads on this thread", ReturnType: ast.IntType},
 			{Package: "gpu", Name: "sync", Kind: CallGPUSync, Detail: "synchronize the CUDA device", StatementOnly: true},
 			{Package: "gpu", Name: "atomicAdd", Kind: CallGPUAtomicAdd, StatementOnly: true, Detail: "atomic add on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicAdd(data gpu.Buffer[T], index int, value T)"},
 			{Package: "gpu", Name: "atomicMin", Kind: CallGPUAtomicMin, StatementOnly: true, Detail: "atomic min on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicMin(data gpu.Buffer[T], index int, value T)"},

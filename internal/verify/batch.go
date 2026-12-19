@@ -24,6 +24,9 @@ type batch struct {
 }
 
 func batchFunction(f *ir.Func) bool {
+	if generationFunction(f) {
+		return true
+	}
 	if f == nil || f.Kernel || len(f.Params) < 3 || f.Params[0].Type != ast.IntType || f.ReturnType != ast.IntType {
 		return false
 	}
@@ -46,10 +49,11 @@ func (c *checker) proveBatch() {
 	if mountGuard(c.functions["main"]) == nil || c.roles[f.Name] != 0 || len(f.Body) < 2 {
 		c.stop("expected guarded batch")
 	}
+	generation := generationFunction(f)
 	b := batch{checker: c, buffers: map[string]*batchBuffer{}, borrowed: map[string]bool{}}
 	for i, p := range f.Params {
 		v := c.domain(ast.IntType, 1)
-		if i > 0 {
+		if i > 0 && !(generation && i == 3) {
 			t := p.Type.(*ast.SliceType)
 			v = value{grid: &grid{op: "table", w: int64(c.tableLength(p.Name)), h: 1, elem: c.domain(t.Elem, 0)}}
 		}
@@ -75,6 +79,9 @@ func (c *checker) proveBatch() {
 	}
 	b.rows = n.hi
 	for i, p := range f.Params[1:] {
+		if generation && i == 2 {
+			continue
+		}
 		g := b.env[i+1].v.grid
 		buf := &batchBuffer{capacity: g.length()}
 		if i == 0 {
@@ -86,7 +93,11 @@ func (c *checker) proveBatch() {
 		}
 		b.buffers[p.Name] = buf
 	}
-	b.sequence(f.Body[:len(f.Body)-1])
+	if generation {
+		b.generation(f.Body[:len(f.Body)-1])
+	} else {
+		b.sequence(f.Body[:len(f.Body)-1])
+	}
 	ret, ok := f.Body[len(f.Body)-1].(*ir.ReturnStmt)
 	if !ok || !integer("0")(ret.Value) || b.pending {
 		c.stop("unfinished batch")
@@ -96,7 +107,7 @@ func (c *checker) proveBatch() {
 	}
 	changes := map[int]value{}
 	for i, p := range f.Params {
-		if i < 2 {
+		if i < 2 || generation && i == 3 {
 			continue
 		}
 		buf := b.buffers[p.Name]
@@ -115,6 +126,10 @@ func (c *checker) batchCall(s scope, x *ir.CallExpr, f *ir.Func) value {
 	args := scope{{f.Params[0].Name, c.eval(s, x.Args[0])}}
 	slots := map[int]int{}
 	for i, a := range x.Args[1:] {
+		if i == 2 && generationFunction(f) {
+			args = append(args, binding{f.Params[i+1].Name, c.eval(s, a)})
+			continue
+		}
 		slot := c.gridSlot(s, a, false)
 		if slots[slot] != 0 || slot < len(c.fn.Params) || s[slot].v.imageError != 0 {
 			c.stop("expected disjoint local batch buffers")

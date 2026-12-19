@@ -316,6 +316,8 @@ const (
 	GPUCallRecord          GPUCallKind = "record"
 	GPUCallWait            GPUCallKind = "wait"
 	GPUCallElapsedMicros   GPUCallKind = "elapsedMicros"
+	GPUCallUploadCount     GPUCallKind = "uploadCount"
+	GPUCallDownloadCount   GPUCallKind = "downloadCount"
 	GPUCallSync           GPUCallKind = "sync"
 	GPUCallLaunch         GPUCallKind = "launch"
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
@@ -3469,6 +3471,13 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 		}
 		c.info.GPUCalls[expr] = GPUCallSig{Kind: kind}
 		return ast.StringType, OriginUnknown, nil
+	case "uploadCount", "downloadCount":
+		if len(expr.Args) != 0 {
+			return nil, "", typeError(expr.Start, "gpu.%s expects no arguments", expr.Callee)
+		}
+		c.info.UsesGPULibrary = true
+		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallKind(expr.Callee)}
+		return ast.IntType, OriginOwned, nil
 	case "useStream", "record", "wait", "elapsedMicros":
 		want := 1
 		if expr.Callee == "elapsedMicros" {
