@@ -47,7 +47,11 @@ type Info struct {
 	PrintCalls    map[*ast.CallExpr][]ast.Type
 	AssertCalls   map[*ast.CallExpr]struct{}
 	LenCalls      map[*ast.CallExpr]ast.Type
+	CapCalls      map[*ast.CallExpr]ast.Type
 	AppendCalls   map[*ast.CallExpr]AppendSig
+	ReserveCalls  map[*ast.CallExpr]*ast.ListType
+	RemoveCalls   map[*ast.CallExpr]*ast.ListType
+	PopCalls      map[*ast.CallExpr]*ast.ListType
 	CloneCalls    map[*ast.CallExpr]CloneSig
 	DeleteCalls   map[*ast.CallExpr]*ast.MapType
 	KeysCalls     map[*ast.CallExpr]*ast.MapType
@@ -518,7 +522,11 @@ func Check(program *ast.Program) (*Info, error) {
 			PrintCalls:    map[*ast.CallExpr][]ast.Type{},
 			AssertCalls:   map[*ast.CallExpr]struct{}{},
 			LenCalls:      map[*ast.CallExpr]ast.Type{},
+			CapCalls:      map[*ast.CallExpr]ast.Type{},
 			AppendCalls:   map[*ast.CallExpr]AppendSig{},
+			ReserveCalls:  map[*ast.CallExpr]*ast.ListType{},
+			RemoveCalls:   map[*ast.CallExpr]*ast.ListType{},
+			PopCalls:      map[*ast.CallExpr]*ast.ListType{},
 			CloneCalls:    map[*ast.CallExpr]CloneSig{},
 			DeleteCalls:   map[*ast.CallExpr]*ast.MapType{},
 			KeysCalls:     map[*ast.CallExpr]*ast.MapType{},
@@ -1574,7 +1582,7 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if err != nil {
 			return err
 		}
-		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "" && (call.Callee == "print" || call.Callee == "assert" || call.Callee == "delete") {
+		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "" && (call.Callee == "print" || call.Callee == "assert" || call.Callee == "delete" || call.Callee == "reserve") {
 			return nil
 		}
 		if _, isTuple := typ.(*ast.TupleType); isTuple {
@@ -2601,6 +2609,73 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 		c.info.LenCalls[expr] = argTypes[0]
 		c.setExpr(expr, ast.IntType, OriginOwned)
 		return ast.IntType, nil
+	}
+	if expr.Package == "" && expr.Callee == "cap" {
+		if len(argTypes) != 1 {
+			return nil, typeError(expr.Start, "cap expects 1 argument, got %d", len(argTypes))
+		}
+		if _, isList := argTypes[0].(*ast.ListType); !isList {
+			return nil, typeError(expr.Args[0].Pos(), "cap expects list argument, got %s", argTypes[0])
+		}
+		c.info.CapCalls[expr] = argTypes[0]
+		c.setExpr(expr, ast.IntType, OriginOwned)
+		return ast.IntType, nil
+	}
+	if expr.Package == "" && expr.Callee == "reserve" {
+		if !allowPrint {
+			return nil, typeError(expr.Start, "reserve can only be used as a statement")
+		}
+		if len(argTypes) != 2 {
+			return nil, typeError(expr.Start, "reserve expects 2 arguments, got %d", len(argTypes))
+		}
+		listType, ok := argTypes[0].(*ast.ListType)
+		if !ok {
+			return nil, typeError(expr.Args[0].Pos(), "reserve expects list as first argument, got %s", argTypes[0])
+		}
+		if !ast.TypeEqual(argTypes[1], ast.IntType) {
+			return nil, typeError(expr.Args[1].Pos(), "reserve capacity has type %s, want int", argTypes[1])
+		}
+		if err := c.checkCanMutate(expr.Args[0]); err != nil {
+			return nil, err
+		}
+		c.info.ReserveCalls[expr] = listType
+		c.setExpr(expr, argTypes[0], c.exprOrigin(expr.Args[0]))
+		return argTypes[0], nil
+	}
+	if expr.Package == "" && expr.Callee == "remove" {
+		if len(argTypes) != 2 {
+			return nil, typeError(expr.Start, "remove expects 2 arguments, got %d", len(argTypes))
+		}
+		listType, ok := argTypes[0].(*ast.ListType)
+		if !ok {
+			return nil, typeError(expr.Args[0].Pos(), "remove expects list as first argument, got %s", argTypes[0])
+		}
+		if !ast.TypeEqual(argTypes[1], ast.IntType) {
+			return nil, typeError(expr.Args[1].Pos(), "remove index has type %s, want int", argTypes[1])
+		}
+		if err := c.checkCanMutate(expr.Args[0]); err != nil {
+			return nil, err
+		}
+		c.info.RemoveCalls[expr] = listType
+		origin := c.indexOrigin(listType, c.exprOrigin(expr.Args[0]))
+		c.setExpr(expr, listType.Elem, origin)
+		return listType.Elem, nil
+	}
+	if expr.Package == "" && expr.Callee == "pop" {
+		if len(argTypes) != 1 {
+			return nil, typeError(expr.Start, "pop expects 1 argument, got %d", len(argTypes))
+		}
+		listType, ok := argTypes[0].(*ast.ListType)
+		if !ok {
+			return nil, typeError(expr.Args[0].Pos(), "pop expects list argument, got %s", argTypes[0])
+		}
+		if err := c.checkCanMutate(expr.Args[0]); err != nil {
+			return nil, err
+		}
+		c.info.PopCalls[expr] = listType
+		origin := c.indexOrigin(listType, c.exprOrigin(expr.Args[0]))
+		c.setExpr(expr, listType.Elem, origin)
+		return listType.Elem, nil
 	}
 	if expr.Package == "" && expr.Callee == "clone" {
 		if len(argTypes) != 1 {

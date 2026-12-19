@@ -1146,7 +1146,7 @@ func (l *loader) directExportingPackage(unit *fileUnit, name string, ctx resolut
 
 func isBuiltin(name string) bool {
 	switch name {
-	case "print", "assert", "len", "clone", "append", "new", "delete", "keys", "values":
+	case "print", "assert", "len", "cap", "reserve", "remove", "pop", "clone", "append", "new", "delete", "keys", "values":
 		return true
 	default:
 		return false

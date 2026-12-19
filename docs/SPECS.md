@@ -391,6 +391,9 @@ for
 print(...)
 assert(condition, message)
 append(list, value)
+reserve(list, minCap)
+remove(list, index)
+pop(list)
 time.sleepMillis(ms)
 gpu.copyToDevice(host, device)
 gpu.copyToHost(device, host)
@@ -438,7 +441,7 @@ for let i int = 0; i < 10; i = i + 1 {
 | String | One-byte string | Byte offset and one-byte string |
 | Map | Key | Key and value |
 
-Nonpositive integer bounds produce no iterations. GPU kernels support integer ranges. Sequences capture the initial length and read each element when visited, so appends do not extend the loop. Maps capture the initial keys in insertion order. Each iteration looks up its key again, skips absent keys and reads the current value. A key deleted and reinserted before its turn keeps its original place in this traversal.
+Nonpositive integer bounds produce no iterations. GPU kernels support integer ranges. Sequences capture the initial length and read each element when visited, so appends do not extend the loop and removals stop the loop as soon as the index reaches the current length. Maps capture the initial keys in insertion order. Each iteration looks up its key again, skips absent keys and reads the current value. A key deleted and reinserted before its turn keeps its original place in this traversal.
 
 The operators `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` accept one writable target and use the corresponding binary operator's types and runtime checks. String `+=` concatenates. Trux evaluates the target once, reads the old value, evaluates the right operand and writes the result back to the saved target. For an indexed target it saves the collection and index, so list growth during the right operand preserves the destination. A missing map entry supplies the value type's zero value.
 
@@ -587,10 +590,13 @@ func testDouble() {
 
 Tests pass by returning normally. Failed `assert` calls, runtime errors, compile errors, or invalid test declarations fail the test run. `trux test --fail-fast` stops after the first failure. Normal program loading skips `.test.tx` files.
 
-`append` is statement-only and mutates a list:
+`append` and `reserve` are statement-only and mutate a list; `remove` and `pop` mutate a list and return the removed element (and may also be called as bare statements):
 
 ```trux
+reserve(items, 16)
 append(items, 2)
+let mid int = remove(items, 0)
+let tail int = pop(items)
 ```
 
 ## IO
@@ -707,10 +713,23 @@ Lists use `list[T]` and are growable shared handles:
 
 ```trux
 let items list[int] = list[int]{1}
+reserve(items, 8)
 append(items, 2)
+let c int = cap(items)
+let removed int = remove(items, 0)
+let last int = pop(items)
 ```
 
-Assigning or passing a list copies the handle. Mutating through any alias observes the same list header and backing buffer.
+- `cap(list)` returns the list's allocated element capacity as `int`. It works on borrowed and mutable lists and may appear in contracts.
+- `reserve(list, minCap)` is statement-only and ensures `cap(list) >= minCap` without changing `len(list)` or existing elements. `minCap` must be a non-negative `int`; calling `reserve` with `minCap <= cap(list)` is a no-op.
+- `remove(list, index)` removes and returns the element at `index` (`0 <= index < len(list)`), shifts later elements left by one, decrements `len(list)`, and preserves `cap(list)`.
+- `pop(list)` removes and returns the last element of a non-empty list, decrements `len(list)`, and preserves `cap(list)`.
+
+List alias semantics:
+
+- Assigning or passing a list copies the shared handle (`data`, `len`, `cap`, `arena`). Growth (`append`, `reserve`) and removal (`remove`, `pop`) through any handle or `mut` parameter are immediately observed through every other handle alias, including reallocation of the backing buffer, updated length and capacity, and shifted elements. Use `clone(list)` for an independent copy.
+- Slice views (`xs[a:b]`) point directly into the backing buffer captured when the slice was created. Mutating a list with `append`, `reserve`, `remove`, or `pop` while a slice view referencing the same backing storage is live is rejected by the proof checker.
+- Range loops (`for let x in items`) snapshot the initial length, stop early if the list shrinks below the next index, and read live elements from the list handle on each iteration.
 
 `make([]T, n)` creates zero-filled arena-backed storage and returns a slice view:
 
@@ -839,9 +858,10 @@ index expressions whose index is not int
 slice bounds that are not int
 indexing or slicing non-collection values
 string index assignment
-append outside statement position
-append with a non-list first argument
+append or reserve outside statement position
+append, cap, reserve, remove, or pop with a non-list first argument
 append values with the wrong element type
+reserve capacity or remove index that is not int
 assert outside statement position
 assert with wrong arity or non-bool/non-string arguments
 mutation of non-`mut` parameter-owned collections or aliases/views of them

@@ -217,6 +217,15 @@ type AppendStmt struct {
 
 func (*AppendStmt) stmtNode() {}
 
+type ReserveStmt struct {
+	List     Expr
+	Capacity Expr
+	Pos      token.Position
+	ListType ast.Type
+}
+
+func (*ReserveStmt) stmtNode() {}
+
 type WriteFileStmt struct {
 	Pos      token.Position
 	Path     Expr
@@ -1088,6 +1097,47 @@ func (e *LenExpr) Ownership() types.Origin { return e.Origin }
 
 func (*LenExpr) exprNode() {}
 
+type CapExpr struct {
+	Value  Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *CapExpr) Type() ast.Type { return e.Typ }
+
+func (e *CapExpr) Ownership() types.Origin { return e.Origin }
+
+func (*CapExpr) exprNode() {}
+
+type ListRemoveExpr struct {
+	Pos      token.Position
+	List     Expr
+	Index    Expr
+	ListType ast.Type
+	Typ      ast.Type
+	Origin   types.Origin
+}
+
+func (e *ListRemoveExpr) Type() ast.Type { return e.Typ }
+
+func (e *ListRemoveExpr) Ownership() types.Origin { return e.Origin }
+
+func (*ListRemoveExpr) exprNode() {}
+
+type PopExpr struct {
+	Pos      token.Position
+	List     Expr
+	ListType ast.Type
+	Typ      ast.Type
+	Origin   types.Origin
+}
+
+func (e *PopExpr) Type() ast.Type { return e.Typ }
+
+func (e *PopExpr) Ownership() types.Origin { return e.Origin }
+
+func (*PopExpr) exprNode() {}
+
 type IndexExpr struct {
 	Pos        token.Position
 	Collection Expr
@@ -1607,6 +1657,13 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				}
 				return &AppendStmt{List: args[0], Pos: stmt.Pos(), Value: args[1], ListType: appendSig.ListType, ElemType: appendSig.ElemType}, nil
 			}
+			if reserveSig, ok := b.info.ReserveCalls[call]; ok {
+				args, err := b.buildExprs(call.Args)
+				if err != nil {
+					return nil, err
+				}
+				return &ReserveStmt{List: args[0], Capacity: args[1], Pos: stmt.Pos(), ListType: reserveSig}, nil
+			}
 			if deleteSig, ok := b.info.DeleteCalls[call]; ok {
 				args, err := b.buildExprs(call.Args)
 				if err != nil {
@@ -1987,6 +2044,27 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &LenExpr{Value: arg, Typ: typ, Origin: origin}, nil
+		}
+		if _, ok := b.info.CapCalls[expr]; ok {
+			arg, err := b.buildExpr(expr.Args[0])
+			if err != nil {
+				return nil, err
+			}
+			return &CapExpr{Value: arg, Typ: typ, Origin: origin}, nil
+		}
+		if listType, ok := b.info.RemoveCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &ListRemoveExpr{Pos: expr.Pos(), List: args[0], Index: args[1], ListType: listType, Typ: typ, Origin: origin}, nil
+		}
+		if listType, ok := b.info.PopCalls[expr]; ok {
+			arg, err := b.buildExpr(expr.Args[0])
+			if err != nil {
+				return nil, err
+			}
+			return &PopExpr{Pos: expr.Pos(), List: arg, ListType: listType, Typ: typ, Origin: origin}, nil
 		}
 		if mt, ok := b.info.KeysCalls[expr]; ok {
 			arg, err := b.buildExpr(expr.Args[0])

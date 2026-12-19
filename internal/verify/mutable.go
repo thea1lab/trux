@@ -20,6 +20,12 @@ func effectful(f *ir.Func) bool {
 // Only standalone calls and initializers can mutate the caller. Expressions
 // may be re-evaluated by path refinement and must be free of local writes.
 func (c *checker) statementValue(s scope, e ir.Expr) value {
+	if r, ok := e.(*ir.ListRemoveExpr); ok {
+		return c.removeList(s, r)
+	}
+	if p, ok := e.(*ir.PopExpr); ok {
+		return c.popList(s, p)
+	}
 	if b, ok := e.(*ir.StringsCallExpr); ok && c.builderChange(s, b) {
 		return value{}
 	}
@@ -101,9 +107,9 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 	for i, b := range s {
 		if m := b.v.mem; m != nil && m.storage == old.mem.storage {
 			end := m.end
-			if next.listHandle && next.mem.end != old.mem.end {
+			if next.listHandle && (next.mem.end != old.mem.end || next.mem.capLo != old.mem.capLo || next.mem.capHi != old.mem.capHi) {
 				if !b.v.listHandle {
-					c.stop("append with a live view")
+					c.stop("list growth or removal with a live view")
 				}
 				end = next.mem.end
 			}

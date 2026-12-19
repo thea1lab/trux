@@ -12,7 +12,7 @@ lists are indexed by `int` and support slicing; maps use `int`, `string`, `bool`
 
 | | Array `[N]T` | Slice `[]T` | List `list[T]` | Map `map[K]V` |
 | --- | --- | --- | --- | --- |
-| Size | fixed at compile time | fixed when created | grows with `append` | grows on key assignment, shrinks with `delete` |
+| Size | fixed at compile time | fixed when created | grows with `append`/`reserve`, shrinks with `remove`/`pop` | grows on key assignment, shrinks with `delete` |
 | Created with | `[N]T{...}` | slicing, `make([]T, n)` | `list[T]{...}` | `map[K]V{...}`, `make(map[K]V)` |
 | Element assignment | yes | yes, writes to underlying storage | yes | yes (`m[k] = v`) |
 | `len` | yes | yes | yes | yes |
@@ -73,29 +73,34 @@ let scratch []int = make([]int, 3)   // 0 0 0
 
 ## Lists {#lists}
 
-**What it is.** `list[T]` is a growable sequence. `append(list, value)` adds one element at the end.
+**What it is.** `list[T]` is a growable sequence. `append(list, value)` adds one element at the end, `reserve(list, minCap)` preallocates capacity, `cap(list)` inspects the current capacity, `remove(list, index)` removes and returns the element at `index` (shifting later elements left), and `pop(list)` removes and returns the last element.
 
-**Why.** Reading input of unknown size, such as CSV rows or lines from stdin, needs a collection that grows.
+**Why.** Reading input of unknown size, preallocating buffers to avoid repeated reallocations, and maintaining queues or stacks all benefit from growable storage with explicit capacity control.
 
 **How to use it.**
 
 ```trux
 let items list[int] = list[int]{1}
+reserve(items, 8)
 append(items, 2)
-print(len(items))   // 2
+append(items, 3)
+let first int = remove(items, 0)   // 1; items is now {2, 3}
+let last int = pop(items)          // 3; items is now {2}
+print(len(items), " ", cap(items)) // 1 8
 ```
 
-A list variable is a **handle**: assigning or passing a list shares the same list, so a change through one name is
-visible through the other:
+A list variable is a **handle**: assigning or passing a list shares the same list header and backing buffer. Growth (`append`, `reserve`) and removal (`remove`, `pop`) through one handle or `mut` parameter are immediately visible through every other handle alias, even when the backing buffer reallocates:
 
 ```trux
 let alias list[int] = items
-append(alias, 3)
-print(len(items))   // 3
+reserve(alias, 16)
+append(alias, 4)
+print(len(items), " ", cap(items))   // 2 16
 ```
 
-There is no builtin to remove elements from the middle of a list. `examples/mut_parameters.tx` shows a `Queue` struct
-that advances a `head` index instead.
+Slice views (`items[:]`) borrow the backing buffer directly, so mutating a list with `append`, `reserve`, `remove`, or `pop` while a slice view into it is still live is rejected at compile time. Use `clone(items)` when you want an independent copy.
+
+Removing from the front of a long list shifts all remaining elements (`O(n)`). For a FIFO queue that avoids shifting, `examples/mut_parameters.tx` still shows a `Queue` struct that advances a `head` index.
 
 **Common mistakes.** `append` only works on lists:
 

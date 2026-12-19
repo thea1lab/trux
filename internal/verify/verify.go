@@ -426,6 +426,9 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 		case *ir.AppendStmt:
 			c.Pos = t.Pos
 			c.grow(s, t)
+		case *ir.ReserveStmt:
+			c.Pos = t.Pos
+			c.reserve(s, t)
 		case *ir.FieldAssignStmt:
 			c.Pos = t.Pos
 			c.writeField(s, t)
@@ -747,6 +750,17 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		}
 		m := c.collection(s, x.Value)
 		return point(int64(m.end - m.start))
+	case *ir.CapExpr:
+		if slot := dynamicSlot(s, x.Value); slot >= 0 {
+			return value{lo: s[slot].v.lo, hi: 1 << 30}
+		}
+		m := c.collection(s, x.Value)
+		lo, hi := listCap(m)
+		return value{lo: lo, hi: hi}
+	case *ir.ListRemoveExpr:
+		return c.removeList(s, x)
+	case *ir.PopExpr:
+		return c.popList(s, x)
 	case *ir.FloatLiteral:
 		return c.floatLiteral(x.Value)
 	case *ir.IntLiteral:

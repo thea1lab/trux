@@ -66,6 +66,7 @@ func (e *funcEmitter) emitForRangeStmt(out *bytes.Buffer, stmt *ir.ForRangeStmt,
 			}
 			if _, ok := typ.(*ast.ListType); ok {
 				limit = "rt_checked_len_i64(" + col.name + "->len)"
+				lookup = fmt.Sprintf("if ((size_t)%s >= %s->len) break;", idx, col.name)
 			}
 			values = append(values, get+"("+col.name+", "+idx+")")
 			if len(stmt.Bindings) == 1 {

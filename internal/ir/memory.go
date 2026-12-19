@@ -868,6 +868,8 @@ func stmtNeedsFrame(stmt Stmt) bool {
 		return exprNeedsFrame(stmt.Target) || exprNeedsFrame(stmt.Value)
 	case *DeleteStmt:
 		return exprNeedsFrame(stmt.Map) || exprNeedsFrame(stmt.Key)
+	case *ReserveStmt:
+		return exprNeedsFrame(stmt.List) || exprNeedsFrame(stmt.Capacity)
 	case *IfStmt:
 		return exprNeedsFrame(stmt.Condition) || stmtsNeedFrame(stmt.Then) || stmtsNeedFrame(stmt.Else)
 	case *ForStmt:
@@ -1013,6 +1015,12 @@ func exprNeedsFrame(expr Expr) bool {
 		return exprNeedsFrame(expr.Operand)
 	case *LenExpr:
 		return exprNeedsFrame(expr.Value)
+	case *CapExpr:
+		return exprNeedsFrame(expr.Value)
+	case *ListRemoveExpr:
+		return exprNeedsFrame(expr.List) || exprNeedsFrame(expr.Index)
+	case *PopExpr:
+		return exprNeedsFrame(expr.List)
 	case *IndexExpr:
 		return exprNeedsFrame(expr.Collection) || exprNeedsFrame(expr.Index)
 	case *SliceExpr:
@@ -1228,6 +1236,11 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 			return reason
 		}
 		return exprPublishReason(program, stmt.Key, declared, tainted)
+	case *ReserveStmt:
+		if reason := exprPublishReason(program, stmt.List, declared, tainted); reason != "" {
+			return reason
+		}
+		return exprPublishReason(program, stmt.Capacity, declared, tainted)
 	case *IfStmt:
 		if reason := exprPublishReason(program, stmt.Condition, declared, tainted); reason != "" {
 			return reason
@@ -1420,6 +1433,15 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 		return exprPublishReason(program, expr.Operand, declared, tainted)
 	case *LenExpr:
 		return exprPublishReason(program, expr.Value, declared, tainted)
+	case *CapExpr:
+		return exprPublishReason(program, expr.Value, declared, tainted)
+	case *ListRemoveExpr:
+		if reason := exprPublishReason(program, expr.List, declared, tainted); reason != "" {
+			return reason
+		}
+		return exprPublishReason(program, expr.Index, declared, tainted)
+	case *PopExpr:
+		return exprPublishReason(program, expr.List, declared, tainted)
 	case *IndexExpr:
 		if reason := exprPublishReason(program, expr.Collection, declared, tainted); reason != "" {
 			return reason
@@ -1537,8 +1559,12 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return false
 	case *UnaryExpr:
 		return expr.Operator == "&" || IsDynamicType(expr.Type())
-	case *LenExpr, *PathQueryExpr:
+	case *LenExpr, *CapExpr, *PathQueryExpr:
 		return false
+	case *ListRemoveExpr:
+		return IsDynamicType(expr.Type()) && valueReferencesFrame(program, expr.List, tainted)
+	case *PopExpr:
+		return IsDynamicType(expr.Type()) && valueReferencesFrame(program, expr.List, tainted)
 	case *StructLiteral:
 		provided := make(map[string]Expr, len(expr.Fields))
 		for _, f := range expr.Fields {

@@ -200,6 +200,37 @@ static RT_UNUSED void rt_list_##NAME##_append(rt_list_##NAME* list, CTYPE elem) 
     } \
     list->data[list->len] = elem; \
     list->len++; \
+} \
+static RT_UNUSED void rt_list_##NAME##_reserve(rt_list_##NAME* list, int64_t min_cap) { \
+    rt_check_array_like(list->data, list->len, "list"); \
+    size_t target = rt_checked_count(min_cap, "list capacity"); \
+    if (target <= list->cap) { \
+        return; \
+    } \
+    CTYPE* data = (CTYPE*)realloc(list->data, rt_checked_bytes(target, sizeof(CTYPE))); \
+    if (data == NULL) { \
+        rt_runtime_fail("allocation failed"); \
+    } \
+    list->data = data; \
+    list->cap = target; \
+} \
+static RT_UNUSED CTYPE rt_list_##NAME##_remove(rt_list_##NAME* list, int64_t index) { \
+    rt_check_array_like(list->data, list->len, "list"); \
+    size_t idx = rt_check_index(list->len, index); \
+    CTYPE removed = list->data[idx]; \
+    if (idx + 1 < list->len) { \
+        memmove(list->data + idx, list->data + idx + 1, (list->len - idx - 1) * sizeof(CTYPE)); \
+    } \
+    list->len--; \
+    return removed; \
+} \
+static RT_UNUSED CTYPE rt_list_##NAME##_pop(rt_list_##NAME* list) { \
+    rt_check_array_like(list->data, list->len, "list"); \
+    if (list->len == 0) { \
+        rt_runtime_fail("pop from empty list"); \
+    } \
+    list->len--; \
+    return list->data[list->len]; \
 }
 
 RT_DEFINE_COLLECTIONS(int, int64_t)

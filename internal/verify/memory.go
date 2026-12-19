@@ -14,8 +14,57 @@ import (
 // Unwritten slots are zero. Sparse storage keeps large scratch buffers
 // cheap to reason about while charging for each inspected element.
 type storage struct {
-	cells    map[int]value
-	borrowed bool
+	cells        map[int]value
+	borrowed     bool
+	capLo, capHi int64
+}
+
+func listCap(m view) (int64, int64) {
+	lo := int64(m.end - m.start)
+	if m.storage == nil || m.capHi == 0 {
+		return lo, lo
+	}
+	if m.capLo > lo {
+		lo = m.capLo
+	}
+	hi := m.capHi
+	if hi < lo {
+		hi = lo
+	}
+	return lo, hi
+}
+
+func growListCap(oldLo, oldHi, need int64) (int64, int64) {
+	const capLimit = 1 << 30
+	step := func(c int64) int64 {
+		if need <= c {
+			return c
+		}
+		if c == 0 {
+			return 4
+		}
+		next := c * 2
+		if next < need {
+			next = need
+		}
+		if next > capLimit {
+			return capLimit
+		}
+		return next
+	}
+	if oldLo == oldHi {
+		v := step(oldLo)
+		return v, v
+	}
+	lo := oldLo
+	if need > lo {
+		lo = need
+	}
+	hi := step(oldHi)
+	if hi < lo {
+		hi = lo
+	}
+	return lo, hi
 }
 type view struct {
 	*storage
@@ -31,7 +80,7 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 	if values, ok := e.(*ir.ValuesExpr); ok {
 		return c.entries(s, values.Map, false)
 	}
-	if !ok || (elem != ast.FloatType && elem != ast.IntType && elem != ast.BoolType && elem != ast.StringType) {
+	if !ok || (!ast.IsNumericType(elem) && elem != ast.BoolType && elem != ast.StringType) {
 		c.stop("collection needs scalar elements")
 	}
 	var elements []ir.Expr

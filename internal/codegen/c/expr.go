@@ -781,6 +781,36 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_map_%s_len(%s)", mapName, value.value)}, nil
 		}
 		return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_checked_len_i64(%s.len)", value.value)}, nil
+	case *ir.CapExpr:
+		value, err := e.emitOrderedOperand(expr.Value, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_checked_len_i64(%s->cap)", value.value)}, nil
+	case *ir.ListRemoveExpr:
+		list, err := e.emitOrderedOperand(expr.List, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		index, err := e.emitOrderedOperand(expr.Index, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		removeFn, err := listHelper("remove", expr.ListType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(list, index), value: fmt.Sprintf("%s(%s, %s)", removeFn, list.value, index.value)}, nil
+	case *ir.PopExpr:
+		list, err := e.emitOrderedOperand(expr.List, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		popFn, err := listHelper("pop", expr.ListType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: list.prelude, value: fmt.Sprintf("%s(%s)", popFn, list.value)}, nil
 	case *ir.IndexExpr:
 		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
 		if err != nil {
@@ -964,6 +994,10 @@ func exprHasSideEffect(expr ir.Expr) bool {
 		return exprHasSideEffect(expr.Left) || exprHasSideEffect(expr.Right)
 	case *ir.LenExpr:
 		return exprHasSideEffect(expr.Value)
+	case *ir.CapExpr:
+		return exprHasSideEffect(expr.Value)
+	case *ir.ListRemoveExpr, *ir.PopExpr:
+		return true
 	case *ir.IndexExpr:
 		return exprHasSideEffect(expr.Collection) || exprHasSideEffect(expr.Index)
 	case *ir.SliceExpr:
@@ -1390,6 +1424,36 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			return fmt.Sprintf("rt_checked_len_i64(%s->len)", value), nil
 		}
 		return fmt.Sprintf("rt_checked_len_i64(%s.len)", value), nil
+	case *ir.CapExpr:
+		value, err := emitExpr(expr.Value, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_checked_len_i64(%s->cap)", value), nil
+	case *ir.ListRemoveExpr:
+		list, err := emitExpr(expr.List, frameArena)
+		if err != nil {
+			return "", err
+		}
+		index, err := emitExpr(expr.Index, frameArena)
+		if err != nil {
+			return "", err
+		}
+		removeFn, err := listHelper("remove", expr.ListType)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s)", removeFn, list, index), nil
+	case *ir.PopExpr:
+		list, err := emitExpr(expr.List, frameArena)
+		if err != nil {
+			return "", err
+		}
+		popFn, err := listHelper("pop", expr.ListType)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s)", popFn, list), nil
 	case *ir.IndexExpr:
 		collection, err := emitExpr(expr.Collection, targetArena)
 		if err != nil {

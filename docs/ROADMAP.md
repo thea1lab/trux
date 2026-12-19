@@ -226,7 +226,9 @@ We added local type inference for single and multi-value `let` declarations (inc
 
 Compound assignments read the target once before evaluating the right operand. Range loops capture the initial bound or keys and read values as they go. [Host and CUDA tests](../cmd/trux/range_test.go) cover evaluation order, list growth, map mutation, checked arithmetic and integer ranges in kernels. See the [range example](../examples/range.tx).
 
-- [ ] LANG-06. Add list removal, capacity inspection and reservation. Define how existing aliases observe growth and removal.
+- [x] LANG-06. Add list removal, capacity inspection and reservation. Define how existing aliases observe growth and removal.
+
+We added `cap(list)`, `reserve(list, minCap)`, `remove(list, index)`, and `pop(list)` across the type checker, contracts, typed IR, arena memory analysis, C codegen, runtime, proof checker (`internal/verify`), and LSP. List handles share `{data, len, cap, arena}`, so growth and removal are immediately visible through all handle aliases and `mut` parameters; slice views (`xs[:]`) reject concurrent growth or removal while live in the proof pass; and range loops stop cleanly if a list shrinks during iteration. Specified in [SPECS.md](SPECS.md#collections) and [collections.md](../website/content/docs/guide/collections.md#lists), and verified end-to-end (proven execution, dynamic elements, alias propagation, range shrink, compile/proof errors, and runtime traps) in [list_ops_test.go](../cmd/trux/list_ops_test.go) and [verify_test.go](../internal/verify/verify_test.go).
 - [ ] LANG-07. Add enums and switch statements. Specify how the compiler handles missing cases.
 - [ ] LANG-08. Add deferred cleanup and define ordering on early returns and errors.
 

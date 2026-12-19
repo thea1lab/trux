@@ -234,6 +234,17 @@ func TestMemoryBackedges(t *testing.T) {
 		{"bytes", "func f() string ensures result==\"ru\" {let a=\"trux\" return a[1:3]}", ""},
 		{"bytes out of range", "func f() string ensures result==\"\" {let a=\"trux\" return a[4]}", "bounds"},
 		{"struct pointer", "type Pair struct { x int } func f() int ensures result==2 {let a=Pair{x:1} let p *Pair=&a p.x+=1 return a.x}", ""},
+		{"cap and reserve", "func f() int ensures result>=16 {let a=list[int]{1,2} reserve(a,16) return cap(a)}", ""},
+		{"reserve alias", "func f() int ensures result>=12 {let a=list[int]{1} let b=a reserve(b,12) return cap(a)}", ""},
+		{"reserve negative", "func f() int ensures result==0 {let a=list[int]{1} reserve(a,-1) return 0}", "capacity"},
+		{"reserve live view", "func f() int ensures result==0 {let a=list[int]{1,2} let v=a[:] reserve(a,16) return v[0]}", "live view"},
+		{"remove shifts and alias", "func f() int ensures result==23 {let a=list[int]{10,20,30} let b=a let x=remove(b,1) return x+len(a)+a[1]-29}", ""},
+		{"remove oob", "func f() int ensures result==0 {let a=list[int]{1,2} let x=remove(a,2) return x}", "bounds"},
+		{"remove live view", "func f() int ensures result==0 {let a=list[int]{1,2} let v=a[:] let x=remove(a,0) return x+v[0]}", "live view"},
+		{"pop and cap preserved", "func f() int ensures result==3 {let a=list[int]{1,2,3} reserve(a,8) let x=pop(a) assert(cap(a)>=8, \"cap\") assert(len(a)==2, \"len\") return x}", ""},
+		{"pop empty", "func f() int ensures result==0 {let a=list[int]{} let x=pop(a) return x}", "empty"},
+		{"pop live view", "func f() int ensures result==0 {let a=list[int]{1,2} let v=a[:] let x=pop(a) return x+v[0]}", "live view"},
+		{"mut helper reserve", "func prep(mut xs list[int]) int requires len(xs)<=4 ensures result==len(xs) {reserve(xs,10) return len(xs)}\nfunc f() int ensures result>=10 {let a=list[int]{1,2} let n=prep(a) assert(n==2, \"len\") return cap(a)}", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := Check(fixture(t, tc.src), DefaultLimit)

@@ -1119,6 +1119,22 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		e.writePrelude(out, indent, dstArenaPrelude)
 		e.writePrelude(out, indent, value.prelude)
 		fmt.Fprintf(out, "%s%s(%s, %s);\n", indent, appendFn, list.value, value.value)
+	case *ir.ReserveStmt:
+		list, err := e.emitOrderedOperand(stmt.List, e.scratch)
+		if err != nil {
+			return err
+		}
+		capVal, err := e.emitOrderedOperand(stmt.Capacity, e.scratch)
+		if err != nil {
+			return err
+		}
+		reserveFn, err := listHelper("reserve", stmt.ListType)
+		if err != nil {
+			return err
+		}
+		e.writePrelude(out, indent, list.prelude)
+		e.writePrelude(out, indent, capVal.prelude)
+		fmt.Fprintf(out, "%s%s(%s, %s);\n", indent, reserveFn, list.value, capVal.value)
 	case *ir.WriteFileStmt:
 		path, err := e.emitOrderedOperand(stmt.Path, e.scratch)
 		if err != nil {
@@ -1468,6 +1484,8 @@ func stmtPos(stmt ir.Stmt) token.Position {
 	case *ir.AssertStmt:
 		return stmt.Pos
 	case *ir.AppendStmt:
+		return stmt.Pos
+	case *ir.ReserveStmt:
 		return stmt.Pos
 	case *ir.WriteFileStmt:
 		return stmt.Pos

@@ -79,7 +79,12 @@ func (c *checker) sequenceInputs() bool {
 				cells[j] = c.domain(elem, len(c.fn.Params)+c.fieldID)
 			}
 			_, handle := p.Type.(*ast.ListType)
-			env = append(env, binding{p.Name, value{mem: &view{&storage{cells: cells, borrowed: !p.Mutable}, 0, n}, listHandle: handle}})
+			var capLo, capHi int64
+			if handle {
+				capLo = int64(n)
+				capHi = 1 << 30
+			}
+			env = append(env, binding{p.Name, value{mem: &view{&storage{cells: cells, borrowed: !p.Mutable, capLo: capLo, capHi: capHi}, 0, n}, listHandle: handle}})
 		}
 		live := true
 		for _, cl := range c.fn.Contracts {
@@ -210,7 +215,9 @@ func (c *checker) grow(s scope, t *ir.AppendStmt) {
 	if _, ok := t.List.(*ir.IdentExpr); !ok {
 		c.stop("expected local list")
 	}
-	next := &storage{cells: maps.Clone(m.cells)}
+	oldLo, oldHi := listCap(m)
+	capLo, capHi := growListCap(oldLo, oldHi, int64(m.end+1))
+	next := &storage{cells: maps.Clone(m.cells), capLo: capLo, capHi: capHi}
 	next.cells[m.end] = c.eval(s, t.Value)
 	for i, b := range s {
 		if v := b.v.mem; v != nil && v.storage == m.storage {
@@ -220,6 +227,169 @@ func (c *checker) grow(s scope, t *ir.AppendStmt) {
 			s[i].v.mem = &view{next, 0, m.end + 1}
 		}
 	}
+}
+
+func (c *checker) reserve(s scope, t *ir.ReserveStmt) {
+	if x, ok := t.List.(*ir.UnaryExpr); ok && x.Operator == "*" {
+		i := c.dereference(s, x.Operand)
+		if i != s.find(s[i].name) || !s[i].v.listHandle {
+			c.stop("unavailable list pointer")
+		}
+		step := *t
+		step.List = &ir.IdentExpr{Name: s[i].name, Typ: t.List.Type()}
+		c.reserve(s, &step)
+		return
+	}
+	minCap := c.eval(s, t.Capacity)
+	if minCap.lo < 0 || minCap.hi > 1<<30 {
+		c.stop("unproved list capacity")
+	}
+	if i := dynamicSlot(s, t.List); i >= 0 {
+		return
+	}
+	m := c.collection(s, t.List)
+	if m.borrowed || m.start != 0 {
+		c.stop("cannot reserve this list")
+	}
+	c.charge(len(s) + len(m.cells))
+	if _, ok := t.List.(*ir.IdentExpr); !ok {
+		c.stop("expected local list")
+	}
+	oldLo, oldHi := listCap(m)
+	nextLo := oldLo
+	if minCap.lo > nextLo {
+		nextLo = minCap.lo
+	}
+	nextHi := oldHi
+	if minCap.hi > nextHi {
+		nextHi = minCap.hi
+	}
+	next := &storage{cells: maps.Clone(m.cells), capLo: nextLo, capHi: nextHi}
+	for i, b := range s {
+		if v := b.v.mem; v != nil && v.storage == m.storage {
+			if !b.v.listHandle {
+				c.stop("reserve with a live view")
+			}
+			s[i].v.mem = &view{next, 0, m.end}
+		}
+	}
+}
+
+func (c *checker) removeList(s scope, x *ir.ListRemoveExpr) value {
+	if u, ok := x.List.(*ir.UnaryExpr); ok && u.Operator == "*" {
+		i := c.dereference(s, u.Operand)
+		if i != s.find(s[i].name) || !s[i].v.listHandle {
+			c.stop("unavailable list pointer")
+		}
+		step := *x
+		step.List = &ir.IdentExpr{Name: s[i].name, Typ: x.List.Type()}
+		return c.removeList(s, &step)
+	}
+	idx := c.eval(s, x.Index)
+	if i := dynamicSlot(s, x.List); i >= 0 {
+		if idx.lo < 0 || idx.hi >= s[i].v.lo {
+			c.stop("cannot prove remove index within list bounds")
+		}
+		s[i].v.lo--
+		s[i].v.hi--
+		return c.domain(x.Type(), 0)
+	}
+	m := c.collection(s, x.List)
+	if m.borrowed || m.start != 0 {
+		c.stop("cannot remove from this list")
+	}
+	if idx.lo < 0 || idx.hi >= int64(m.end) {
+		c.stop("cannot prove remove index within list bounds")
+	}
+	c.charge(len(s) + len(m.cells))
+	if _, ok := x.List.(*ir.IdentExpr); !ok {
+		c.stop("expected local list")
+	}
+	lo, hi := int(idx.lo), int(idx.hi)
+	removed := m.cells[lo]
+	for k := lo + 1; k <= hi; k++ {
+		removed = join(removed, m.cells[k])
+	}
+	nextCells := make(map[int]value, len(m.cells))
+	if lo == hi {
+		for k := 0; k < m.end; k++ {
+			if k < lo {
+				if v, ok := m.cells[k]; ok {
+					nextCells[k] = v
+				}
+			} else if k > lo {
+				if v, ok := m.cells[k]; ok {
+					nextCells[k-1] = v
+				}
+			}
+		}
+	} else {
+		for k := 0; k < m.end-1; k++ {
+			if k < lo {
+				if v, ok := m.cells[k]; ok {
+					nextCells[k] = v
+				}
+			} else {
+				nextCells[k] = join(m.cells[k], m.cells[k+1])
+			}
+		}
+	}
+	capLo, capHi := listCap(m)
+	next := &storage{cells: nextCells, capLo: capLo, capHi: capHi}
+	for i, b := range s {
+		if v := b.v.mem; v != nil && v.storage == m.storage {
+			if !b.v.listHandle {
+				c.stop("remove with a live view")
+			}
+			s[i].v.mem = &view{next, 0, m.end - 1}
+		}
+	}
+	return removed
+}
+
+func (c *checker) popList(s scope, x *ir.PopExpr) value {
+	if u, ok := x.List.(*ir.UnaryExpr); ok && u.Operator == "*" {
+		i := c.dereference(s, u.Operand)
+		if i != s.find(s[i].name) || !s[i].v.listHandle {
+			c.stop("unavailable list pointer")
+		}
+		step := *x
+		step.List = &ir.IdentExpr{Name: s[i].name, Typ: x.List.Type()}
+		return c.popList(s, &step)
+	}
+	if i := dynamicSlot(s, x.List); i >= 0 {
+		if s[i].v.lo < 1 {
+			c.stop("cannot prove list is non-empty for pop")
+		}
+		s[i].v.lo--
+		s[i].v.hi--
+		return c.domain(x.Type(), 0)
+	}
+	m := c.collection(s, x.List)
+	if m.borrowed || m.start != 0 {
+		c.stop("cannot pop from this list")
+	}
+	if m.end <= 0 {
+		c.stop("cannot prove list is non-empty for pop")
+	}
+	c.charge(len(s) + len(m.cells))
+	if _, ok := x.List.(*ir.IdentExpr); !ok {
+		c.stop("expected local list")
+	}
+	removed := m.cells[m.end-1]
+	nextCells := maps.Clone(m.cells)
+	delete(nextCells, m.end-1)
+	capLo, capHi := listCap(m)
+	next := &storage{cells: nextCells, capLo: capLo, capHi: capHi}
+	for i, b := range s {
+		if v := b.v.mem; v != nil && v.storage == m.storage {
+			if !b.v.listHandle {
+				c.stop("pop with a live view")
+			}
+			s[i].v.mem = &view{next, 0, m.end - 1}
+		}
+	}
+	return removed
 }
 
 func needsBody(f *ir.Func) bool {

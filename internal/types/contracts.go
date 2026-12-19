@@ -344,6 +344,18 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 			typ = ast.IntType
 			break
 		}
+		if e.Package == "" && e.Callee == "cap" && len(e.Args) == 1 {
+			arg, err := child(e.Args[0])
+			if err != nil {
+				return nil, err
+			}
+			if _, isList := arg.(*ast.ListType); !isList {
+				return nil, typeError(e.Pos(), "contract cap requires a list")
+			}
+			c.info.CapCalls[e] = arg
+			typ = ast.IntType
+			break
+		}
 		if e.Package != "" || (e.Callee != "min" && e.Callee != "max") || len(e.Args) != 2 {
 			return nil, typeError(e.Pos(), "expected len(string), min(int, int) or max(int, int)")
 		}
