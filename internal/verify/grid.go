@@ -227,6 +227,13 @@ func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 		c.atomicLaunch(s, t, f)
 		return
 	}
+	for _, arg := range t.Args {
+		if id, ok := arg.(*ir.IdentExpr); ok {
+			if slot := s.find(id.Name); slot >= 0 && s[slot].v.device {
+				c.requireWholeDevice(s, slot)
+			}
+		}
+	}
 	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
 		factor := c.scaleKernel(f)
 		slot := c.gridSlot(s, t.Args[0], true)
@@ -345,8 +352,9 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 			n := c.dimension(s, x.Len)
 			return value{grid: &grid{op: "zero", w: n, h: 1}}, true
 		}
+	case *ir.GPUViewExpr:
+		return c.deviceView(s, x), true
 	case *ir.GPUAllocExpr:
-
 		return value{device: true, grid: &grid{op: "uninitialized", w: c.dimension(s, x.Len), h: 1}}, true
 	case *ir.GPUFromExpr:
 		if c.readGrid(s, x.Host, false) == nil {
@@ -383,6 +391,10 @@ func (c *checker) exchange(s scope, tail []ir.Stmt) bool {
 	i, j := s.find(a.Name), s.find(b.Name)
 	if i < 0 || j < 0 || s[i].v.grid == nil || s[j].v.grid == nil || s[i].v.imageError != 0 || s[j].v.imageError != 0 || s[i].v.device != s[j].v.device {
 		return false
+	}
+	if s[i].v.device {
+		c.requireWholeDevice(s, i)
+		c.requireWholeDevice(s, j)
 	}
 	s[i].v, s[j].v = s[j].v, s[i].v
 	return true

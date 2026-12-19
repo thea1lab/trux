@@ -63,7 +63,7 @@ type Info struct {
 	IOCalls       map[*ast.CallExpr]IOCallSig
 	MathCalls     map[*ast.CallExpr]MathCallSig
 	HTTPCalls     map[*ast.CallExpr]HTTPCallSig
-	UsesReductions bool
+	UsesGPULibrary bool
 	GPUCalls      map[*ast.CallExpr]GPUCallSig
 	SQLiteCalls   map[*ast.CallExpr]SQLiteCallSig
 	JSONCalls     map[*ast.CallExpr]JSONCallSig
@@ -324,6 +324,7 @@ const (
 	GPUCallSum            GPUCallKind = "sum"
 	GPUCallMax            GPUCallKind = "max"
 	GPUCallArgmax         GPUCallKind = "argmax"
+	GPUCallView           GPUCallKind = "view"
 	GPUCallFrom           GPUCallKind = "from"
 	GPUCallTryMount       GPUCallKind = "tryMount"
 	GPUCallMount          GPUCallKind = "mount"
@@ -657,7 +658,7 @@ func Check(program *ast.Program) (*Info, error) {
 
 	// Check this last so more specific errors (such as invalid buffer
 	// element types) still point to the operation that failed.
-	if c.firstGPUUse != nil && len(c.info.Kernels) == 0 && !c.info.UsesReductions {
+	if c.firstGPUUse != nil && len(c.info.Kernels) == 0 && !c.info.UsesGPULibrary {
 		return nil, typeError(*c.firstGPUUse, "GPU operations require a kernel func in the program")
 	}
 
@@ -3375,6 +3376,29 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 		return nil, "", typeError(expr.Start, "gpu.%s is a kernel-only statement", expr.Callee)
 	case "shared", "barrier":
 		return nil, "", typeError(expr.Start, "gpu.%s requires a kernel shared declaration or barrier statement", expr.Callee)
+	case "view":
+		if len(expr.Args) != 3 {
+			return nil, "", typeError(expr.Start, "gpu.view expects a buffer, start and end")
+		}
+		t, err := c.checkExpr(locals, expr.Args[0], false)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, ok := t.(*ast.GPUBufferType); !ok {
+			return nil, "", typeError(expr.Start, "gpu.view expects a gpu.Buffer, got %s", t)
+		}
+		for _, bound := range expr.Args[1:] {
+			bt, err := c.checkExpr(locals, bound, false)
+			if err != nil {
+				return nil, "", err
+			}
+			if bt != ast.IntType {
+				return nil, "", typeError(bound.Pos(), "gpu.view bounds must be int")
+			}
+		}
+		c.info.UsesGPULibrary = true
+		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallView, BufferType: t}
+		return t, OriginOwned, nil
 	case "sum", "max", "argmax":
 		if len(expr.Args) != 1 {
 			return nil, "", typeError(expr.Start, "gpu.%s expects 1 argument, got %d", expr.Callee, len(expr.Args))
@@ -3387,7 +3411,7 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 		if !ok {
 			return nil, "", typeError(expr.Start, "gpu.%s expects a gpu.Buffer, got %s", expr.Callee, t)
 		}
-		c.info.UsesReductions = true
+		c.info.UsesGPULibrary = true
 		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallKind(expr.Callee), BufferType: buf}
 		if expr.Callee == "argmax" {
 			return ast.IntType, OriginOwned, nil

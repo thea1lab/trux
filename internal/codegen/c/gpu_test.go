@@ -150,10 +150,10 @@ func main() int {
 		t.Fatalf("strided launch should guard stride != 0:\n%s", stridedBody)
 	}
 	addPairBody := generatedFunctionBody(t, src, "runAddPair")
-	if strings.Contains(addPairBody, "(void*)trux_v_1_a.data != (void*)trux_v_1_a.data") {
+	if strings.Contains(addPairBody, "rt_gpu_disjoint(trux_v_1_a, trux_v_1_a)") {
 		t.Fatalf("read-only buffer aliases should not block fast path:\n%s", addPairBody)
 	}
-	if !strings.Contains(addPairBody, "(void*)trux_v_3_out.data != (void*)trux_v_1_a.data") {
+	if !strings.Contains(addPairBody, "rt_gpu_disjoint(trux_v_3_out, trux_v_1_a)") {
 		t.Fatalf("writable buffer must still guard against read-only buffer alias:\n%s", addPairBody)
 	}
 	rowsBody := generatedFunctionBody(t, src, "runRows2d")

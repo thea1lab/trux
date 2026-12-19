@@ -7,7 +7,20 @@ template<typename T> struct rt_gpu_buffer {
     T* data;
     size_t len;
     uint64_t id;
+    size_t offset;   // in elements, relative to the original allocation
+    size_t extent;
+    bool borrowed;
+
+    T* base() const { return offset ? data - offset : data; }
 };
+
+template<typename T, typename U> static bool rt_gpu_disjoint(rt_gpu_buffer<T> a, rt_gpu_buffer<U> b) {
+    rt_gpu_validate(a);
+    rt_gpu_validate(b);
+    if ((void*)a.base() != (void*)b.base() || !a.len || !b.len) return true;
+    return (a.offset + a.len) * sizeof(T) <= b.offset * sizeof(U) ||
+           (b.offset + b.len) * sizeof(U) <= a.offset * sizeof(T);
+}
 typedef rt_gpu_buffer<int64_t> rt_gpu_buffer_int;
 typedef rt_gpu_buffer<int32_t> rt_gpu_buffer_int32;
 typedef rt_gpu_buffer<uint8_t> rt_gpu_buffer_uint8;
@@ -31,8 +44,19 @@ template<typename T> static void rt_gpu_validate(rt_gpu_buffer<T> buffer) {
         return;
     }
     auto it = rt_gpu_live.find(buffer.id);
-    if (it == rt_gpu_live.end() || it->second.data != buffer.data)
+    if (it == rt_gpu_live.end() || it->second.data != buffer.base())
         rt_runtime_fail("GPU buffer already freed");
+}
+
+template<typename T> static rt_gpu_buffer<T> rt_gpu_slice(rt_gpu_buffer<T> b, int64_t start, int64_t end) {
+    rt_gpu_validate(b);
+    if (start < 0 || end < start || (uint64_t)end > b.len) rt_runtime_fail("GPU view out of bounds");
+    if (!b.borrowed) b.extent = b.len;
+    b.borrowed = true;
+    if (start) b.data += start;
+    b.offset += start;
+    b.len = end - start;
+    return b;
 }
 
 static RT_UNUSED void rt_cuda_check(cudaError_t err, const char* operation) {
@@ -254,9 +278,9 @@ static bool rt_gpu_async_alloc_supported(void) {
 
 template<typename T> static void rt_gpu_watch(rt_gpu_buffer<T> buffer) {
     rt_gpu_validate(buffer);
-    if (!buffer.id && !rt_gpu_ws_by_device(buffer.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    if (!buffer.len || rt_gpu_watches.count(buffer.data)) return;
-    size_t bytes = rt_checked_bytes(buffer.len, sizeof(rt_gpu_access));
+    if (!buffer.id && !rt_gpu_ws_by_device(buffer.base())) rt_runtime_fail("cannot write a mounted GPU tensor");
+    if (!buffer.len || rt_gpu_watches.count(buffer.base())) return;
+    size_t bytes = rt_checked_bytes(buffer.borrowed ? buffer.extent : buffer.len, sizeof(rt_gpu_access));
     rt_gpu_access* access = NULL;
 #if CUDART_VERSION >= 11020
     if (rt_gpu_async_alloc_supported())
@@ -265,7 +289,7 @@ template<typename T> static void rt_gpu_watch(rt_gpu_buffer<T> buffer) {
 #endif
         rt_cuda_check(cudaMalloc((void**)&access, bytes), "race tracking allocation");
     rt_cuda_check(cudaMemsetAsync(access, 0, bytes, rt_gpu_launch_stream()), "race tracking init");
-    rt_gpu_watches.emplace(buffer.data, access);
+    rt_gpu_watches.emplace(buffer.base(), access);
 }
 
 static void rt_gpu_end_watches(void) {
@@ -324,7 +348,7 @@ template<typename T> struct rt_gpu_view {
 template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, bool writes) {
     rt_gpu_validate(buffer);
     if (!buffer.id) {
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(buffer.data);
+        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(buffer.base());
         if (slot) {
             if (writes) slot->written = true;
             else slot->read_input = true;
@@ -332,8 +356,8 @@ template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, b
             rt_runtime_fail("cannot write a mounted GPU tensor");
         }
     }
-    auto watch = rt_gpu_watches.find(buffer.data);
-    rt_gpu_access* access = watch == rt_gpu_watches.end() ? NULL : watch->second;
+    auto watch = rt_gpu_watches.find(buffer.base());
+    rt_gpu_access* access = watch == rt_gpu_watches.end() ? NULL : watch->second + buffer.offset;
 #ifdef TRUX_GPU_DEBUG
     if (!rt_gpu_debug_fault) {
         rt_cuda_check(cudaMalloc((void**)&rt_gpu_debug_fault, sizeof(rt_gpu_fault)), "debug allocation");
@@ -386,191 +410,62 @@ static RT_UNUSED void rt_gpu_check_launch(void) {
 #endif
 }
 
-static RT_UNUSED void rt_gpu_upload(const void* host, void* device, size_t bytes) {
-    if (bytes == 0) return;
+template<typename T, typename Slice> static void rt_gpu_copy_to_device(Slice host, rt_gpu_buffer<T> device) {
+    rt_gpu_validate(device);
+    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
+    rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.base());
+    if (!device.id && !slot) rt_runtime_fail("cannot write a mounted GPU tensor");
+    if (!host.len) return;
+    size_t bytes = host.len * sizeof(T);
     if (!g_rt_gpu_stream_ready) {
-        rt_cuda_check(cudaMemcpy(device, host, bytes, cudaMemcpyHostToDevice), "copyToDevice");
+        rt_cuda_check(cudaMemcpy(device.data, host.data, bytes, cudaMemcpyHostToDevice), "copyToDevice");
         return;
     }
-    rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device);
-    if (slot != NULL) {
-        // The previous upload may still be reading this worker's pinned mirror.
+    if (slot) {
         if (slot->copied_h2d) rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToDevice");
         slot->copied_h2d = 1;
-        slot->full_upload = bytes == slot->count * sizeof(double);
-        memmove(slot->pinned, host, bytes);
-        rt_cuda_check(cudaMemcpyAsync(device, slot->pinned, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
+        slot->full_upload = device.offset == 0 && host.len == slot->count;
+        T* pinned = (T*)slot->pinned + device.offset;
+        memmove(pinned, host.data, bytes);
+        rt_cuda_check(cudaMemcpyAsync(device.data, pinned, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
         return;
     }
-    // Worker streams are nonblocking and do not wait for default-stream copies.
-    rt_cuda_check(cudaMemcpyAsync(device, host, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
+    rt_cuda_check(cudaMemcpyAsync(device.data, host.data, bytes, cudaMemcpyHostToDevice, g_rt_gpu_stream), "copyToDevice");
     rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToDevice");
 }
 
-static RT_UNUSED void rt_gpu_copy_to_device_int(rt_slice_int host, rt_gpu_buffer_int device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(int64_t));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_device_int32(rt_slice_int32 host, rt_gpu_buffer_int32 device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(int32_t));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_device_uint8(rt_slice_uint8 host, rt_gpu_buffer_uint8 device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(uint8_t));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_device_uint32(rt_slice_uint32 host, rt_gpu_buffer_uint32 device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(uint32_t));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_device_float(rt_slice_float host, rt_gpu_buffer_float device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(double));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_device_float32(rt_slice_float32 host, rt_gpu_buffer_float32 device) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
-    if (!device.id && !rt_gpu_ws_by_device(device.data)) rt_runtime_fail("cannot write a mounted GPU tensor");
-    rt_gpu_upload(host.data, device.data, host.len * sizeof(float));
-}
-
-static RT_UNUSED void rt_gpu_copy_to_host_int(rt_gpu_buffer_int device, rt_slice_int host) {
+template<typename T, typename Slice> static void rt_gpu_copy_to_host(rt_gpu_buffer<T> device, Slice host) {
     rt_gpu_validate(device);
     if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
     if (!host.len) return;
+    size_t bytes = host.len * sizeof(T);
     if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(int64_t);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
+        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.base());
+        T* target = slot && slot->pinned ? (T*)slot->pinned + device.offset : host.data;
+        rt_cuda_check(cudaMemcpyAsync(target, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
         rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
+        if (target != host.data) memmove(host.data, target, bytes);
         return;
     }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(int64_t), cudaMemcpyDeviceToHost), "copyToHost");
+    rt_cuda_check(cudaMemcpy(host.data, device.data, bytes, cudaMemcpyDeviceToHost), "copyToHost");
 }
 
-static RT_UNUSED void rt_gpu_copy_to_host_int32(rt_gpu_buffer_int32 device, rt_slice_int32 host) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
-    if (!host.len) return;
-    if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(int32_t);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-        rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(int32_t), cudaMemcpyDeviceToHost), "copyToHost");
-}
-
-static RT_UNUSED void rt_gpu_copy_to_host_uint8(rt_gpu_buffer_uint8 device, rt_slice_uint8 host) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
-    if (!host.len) return;
-    if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(uint8_t);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-        rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(uint8_t), cudaMemcpyDeviceToHost), "copyToHost");
-}
-
-static RT_UNUSED void rt_gpu_copy_to_host_uint32(rt_gpu_buffer_uint32 device, rt_slice_uint32 host) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
-    if (!host.len) return;
-    if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(uint32_t);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-        rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(uint32_t), cudaMemcpyDeviceToHost), "copyToHost");
-}
-
-static RT_UNUSED void rt_gpu_copy_to_host_float(rt_gpu_buffer_float device, rt_slice_float host) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
-    if (!host.len) return;
-    if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(double);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-        rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(double), cudaMemcpyDeviceToHost), "copyToHost");
-}
-
-static RT_UNUSED void rt_gpu_copy_to_host_float32(rt_gpu_buffer_float32 device, rt_slice_float32 host) {
-    rt_gpu_validate(device);
-    if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
-    if (!host.len) return;
-    if (g_rt_gpu_stream_ready) {
-        size_t bytes = host.len * sizeof(float);
-        rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.data);
-        if (slot != NULL && slot->pinned != NULL) {
-            rt_cuda_check(cudaMemcpyAsync(slot->pinned, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-            rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-            memcpy(host.data, slot->pinned, bytes);
-            return;
-        }
-        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, g_rt_gpu_stream), "copyToHost");
-        rt_cuda_check(cudaStreamSynchronize(g_rt_gpu_stream), "copyToHost");
-        return;
-    }
-    rt_cuda_check(cudaMemcpy(host.data, device.data, host.len * sizeof(float), cudaMemcpyDeviceToHost), "copyToHost");
-}
+static RT_UNUSED void rt_gpu_copy_to_device_int(rt_slice_int h, rt_gpu_buffer_int d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_int(rt_gpu_buffer_int d, rt_slice_int h) { rt_gpu_copy_to_host(d, h); }
+static RT_UNUSED void rt_gpu_copy_to_device_int32(rt_slice_int32 h, rt_gpu_buffer_int32 d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_int32(rt_gpu_buffer_int32 d, rt_slice_int32 h) { rt_gpu_copy_to_host(d, h); }
+static RT_UNUSED void rt_gpu_copy_to_device_uint8(rt_slice_uint8 h, rt_gpu_buffer_uint8 d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_uint8(rt_gpu_buffer_uint8 d, rt_slice_uint8 h) { rt_gpu_copy_to_host(d, h); }
+static RT_UNUSED void rt_gpu_copy_to_device_uint32(rt_slice_uint32 h, rt_gpu_buffer_uint32 d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_uint32(rt_gpu_buffer_uint32 d, rt_slice_uint32 h) { rt_gpu_copy_to_host(d, h); }
+static RT_UNUSED void rt_gpu_copy_to_device_float(rt_slice_float h, rt_gpu_buffer_float d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_float(rt_gpu_buffer_float d, rt_slice_float h) { rt_gpu_copy_to_host(d, h); }
+static RT_UNUSED void rt_gpu_copy_to_device_float32(rt_slice_float32 h, rt_gpu_buffer_float32 d) { rt_gpu_copy_to_device(h, d); }
+static RT_UNUSED void rt_gpu_copy_to_host_float32(rt_gpu_buffer_float32 d, rt_slice_float32 h) { rt_gpu_copy_to_host(d, h); }
 
 template<typename T> static void rt_gpu_free(rt_gpu_buffer<T> buffer) {
     rt_gpu_validate(buffer);
+    if (buffer.borrowed) rt_runtime_fail("gpu.free cannot release a view");
     if (!buffer.id) rt_runtime_fail("gpu.free cannot free a mounted tensor or workspace");
     rt_gpu_release(buffer.id);
 }

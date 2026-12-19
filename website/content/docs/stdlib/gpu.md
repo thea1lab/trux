@@ -33,6 +33,7 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | Call | Returns | Description |
 | --- | --- | --- |
 | `gpu.from(host []T)` | `gpu.Buffer[T]` | Allocates a device buffer of `len(host)` elements and copies `host` into it. |
+| `gpu.view(data gpu.Buffer[T], start int, end int)` | `gpu.Buffer[T]` | Borrows elements from `start` up to but excluding `end`. Copy length comes from the host slice. Free only the original allocation. |
 | `gpu.sum(data gpu.Buffer[T])` | `T` | Sum on the device. Empty buffers return zero. |
 | `gpu.max(data gpu.Buffer[T])` | `T` | Maximum in a nonempty buffer. A NaN takes precedence. |
 | `gpu.argmax(data gpu.Buffer[T])` | `int` | First index of the maximum or first NaN in a nonempty buffer. |

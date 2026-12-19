@@ -14,6 +14,7 @@ type value struct {
 	imageError          int
 	grid                *grid
 	device, pending     bool
+	deviceRoot          int // one-based owner slot for GPU views
 	native              *handle
 	builder, byteCount  *value
 	rng                 bool

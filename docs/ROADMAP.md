@@ -286,7 +286,10 @@ We added [block-local arrays and barriers](SPECS.md#shared-memory-and-block-barr
 
 We added [atomic addition, minimum and maximum](SPECS.md#atomic-updates) with launch-wide tracking of mixed atomic and ordinary accesses. The [histogram example](../examples/gpu_histogram.tx) counts keys and sums weights across 513 lanes. [Tests](../cmd/trux/atomic_test.go) check bin bounds, aliasing, overflow across possible update orders and CUDA results.
 
-- [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.
+- [x] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.
+
+[Buffer views](SPECS.md#buffer-views) compose offsets and preserve ownership and permissions. The [example](../examples/gpu_views.tx) uses one allocation for keys and counts. [CUDA tests](../cmd/trux/gpu_safety_test.go) exercise disjoint and overlapping launches, bounds and expired views in debug and optimized builds.
+
 - [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
 - [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
 - [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.

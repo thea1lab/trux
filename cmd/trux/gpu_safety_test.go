@@ -122,7 +122,32 @@ func main() int {
   } else if mode == 20 {
     gpu.copyToDevice(host, a)
     gpu.launch1d(mixed, 1, a, alias)
+  } else if mode == 21 {
+    let storage gpu.Buffer[int] = gpu.alloc(5)
+    gpu.launch2d(readAt, 2, 2, gpu.view(storage, 1, 5), gpu.view(storage, 0, 4))
+  } else if mode == 22 {
+    gpu.free(gpu.view(a, 0, 3))
+  } else if mode == 23 {
+    let stale gpu.Buffer[int] = gpu.view(a, 1, 3)
+    gpu.free(a)
+    let replacement gpu.Buffer[int] = gpu.alloc(3)
+    gpu.to(stale, host[0:2])
+  } else if mode == 24 {
+    gpu.to(gpu.view(gpu.view(a, 1, 3), 0, 3), host)
+  } else if mode == 25 {
+    gpu.copyToDevice(host, gpu.view(a, 1, 3))
+  } else if mode == 26 {
+    gpu.to(gpu.view(a, -1, 2), host)
   } else {
+    let storage gpu.Buffer[int] = gpu.alloc(8)
+    let left gpu.Buffer[int] = gpu.view(storage, 0, 4)
+    let right gpu.Buffer[int] = gpu.view(storage, 4, 8)
+    gpu.launch1d(stride, 4, left, 1)
+    gpu.launch2d(readAt, 2, 2, right, left)
+    gpu.to(right, host)
+    assert(host[2] == 2, "disjoint subranges")
+    gpu.to(gpu.view(storage, 8, 8), host[0:0])
+    gpu.free(storage)
     gpu.launch1d(stride, 3, alias, 1)
     gpu.launch1d(broadcast, 2, alias)
     gpu.to(a, host)
@@ -167,6 +192,8 @@ func main() int {
 			"GPU data race at index 0", "GPU data race at index", "GPU data race at index 0",
 			"GPU data race at index 0", "GPU data race at index 1", "GPU data race at index 0",
 			"GPU data race at index 0", "GPU data race at index 0",
+			"GPU data race at index", "cannot release a view", "already freed",
+			"GPU view out of bounds", "larger than device buffer", "GPU view out of bounds",
 		} {
 			t.Run(fmt.Sprintf("debug=%t/mode=%d", debug, i), func(t *testing.T) {
 				err := runExecutable(io.Discard, strings.NewReader(fmt.Sprint(i, "\n")), exe)
@@ -176,7 +203,7 @@ func main() int {
 					}
 					return
 				}
-				if i >= 13 && !debug {
+				if i >= 13 && i <= 21 && !debug {
 					want = "trux runtime error: CUDA"
 				}
 				if i >= 1 && i <= 4 {

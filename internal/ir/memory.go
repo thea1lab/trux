@@ -1011,6 +1011,8 @@ func exprNeedsFrame(expr Expr) bool {
 		return false
 	case *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr:
 		return true
+	case *GPUViewExpr:
+		return exprNeedsFrame(expr.Buffer) || exprNeedsFrame(expr.Start) || exprNeedsFrame(expr.End)
 	case *GPUReduceExpr:
 		return exprNeedsFrame(expr.Buffer)
 	case *ImageDimensionExpr:
@@ -1701,6 +1703,13 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 		return exprPublishReason(program, expr.Name, declared, tainted)
 	case *GPUAllocExpr:
 		return exprPublishReason(program, expr.Len, declared, tainted)
+	case *GPUViewExpr:
+		for _, arg := range []Expr{expr.Buffer, expr.Start, expr.End} {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *GPUReduceExpr:
 		return exprPublishReason(program, expr.Buffer, declared, tainted)
 	case *GPUFromExpr:
@@ -1757,7 +1766,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 	switch expr := expr.(type) {
 	case *IdentExpr:
 		return tainted[expr.Local]
-	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *GPUReduceExpr:
+	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *GPUViewExpr, *GPUReduceExpr:
 		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {

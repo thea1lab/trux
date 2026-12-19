@@ -76,6 +76,7 @@ const (
 	CallGPUSum                CallKind = "gpuSum"
 	CallGPUMax                CallKind = "gpuMax"
 	CallGPUArgmax             CallKind = "gpuArgmax"
+	CallGPUView               CallKind = "gpuView"
 	CallGPUFrom               CallKind = "gpuFrom"
 	CallGPUTryMount           CallKind = "gpuTryMount"
 	CallGPUMount              CallKind = "gpuMount"
@@ -708,6 +709,7 @@ var packages = []Package{
 			{Package: "gpu", Name: "sum", Kind: CallGPUSum, Detail: "sum buffer elements on the GPU, returning zero for an empty buffer", SignatureText: "gpu.sum(data gpu.Buffer[T]) T"},
 			{Package: "gpu", Name: "max", Kind: CallGPUMax, Detail: "maximum element of a nonempty GPU buffer", SignatureText: "gpu.max(data gpu.Buffer[T]) T"},
 			{Package: "gpu", Name: "argmax", Kind: CallGPUArgmax, Detail: "first index of the maximum in a nonempty GPU buffer", SignatureText: "gpu.argmax(data gpu.Buffer[T]) int"},
+			{Package: "gpu", Name: "view", Kind: CallGPUView, Detail: "borrow the half-open range [start, end) of a device buffer", SignatureText: "gpu.view(data gpu.Buffer[T], start int, end int) gpu.Buffer[T]"},
 			{Package: "gpu", Name: "from", Kind: CallGPUFrom, Detail: "allocate a device buffer and copy a host slice into it", SignatureText: "gpu.from(host []T) gpu.Buffer[T]"},
 			{Package: "gpu", Name: "tryMount", Kind: CallGPUTryMount, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "check a TXM1 model layout before uploading", SignatureText: "gpu.tryMount(path string, layout string) bool"},
 			{Package: "gpu", Name: "mount", Kind: CallGPUMount, Detail: "load a TXM1 model once and keep it on the device", StatementOnly: true, SignatureText: "gpu.mount(path string)"},

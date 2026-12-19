@@ -506,6 +506,10 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 		case *ir.GPUCopyStmt:
 			c.Pos = t.Pos
 			if t.Kind == types.GPUCallCopyToDevice {
+				if c.roles[c.fn.Name] != route {
+					c.uploadCells(s, t)
+					continue
+				}
 				if len(body) != len(c.fn.Body) || &body[0] != &c.fn.Body[0] {
 					c.stop("nested score dispatch")
 				}
@@ -520,6 +524,14 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			}
 		case *ir.GPUFreeStmt:
 			i := c.gridSlot(s, t.Buffer, true)
+			if s[i].v.deviceRoot != 0 {
+				c.stop("gpu.free cannot release a view")
+			}
+			for j := range s {
+				if s[j].v.deviceRoot == i+1 {
+					s[j].v = value{}
+				}
+			}
 			if s[i].v.pending {
 				c.stop("synchronize before freeing device storage")
 			}

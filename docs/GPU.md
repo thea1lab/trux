@@ -30,7 +30,7 @@ gpu.to(device, host)
 gpu.free(device)
 ```
 
-`gpu.from` allocates a device buffer and copies the host slice in. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain for a buffer that should start empty, or for a copy that is separate from allocation. Device buffers are not host slices. Host code cannot index a `gpu.Buffer`.
+`gpu.from` allocates a device buffer and copies the host slice in. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain for a buffer that should start empty, or for a copy that is separate from allocation. Use [buffer views](SPECS.md#buffer-views) to copy a subrange, or to pass two disjoint ranges of one allocation to a kernel. Ranges that overlap share tracking entries at the same allocation offsets. Device buffers are not host slices. Host code cannot index a `gpu.Buffer`.
 
 Trux releases local buffers from `gpu.alloc` and `gpu.from` when the function returns, including early returns.
 A loop releases its local buffers at the end of each iteration, including `break` and `continue`.
@@ -56,11 +56,11 @@ Trux uses three separate layers to check GPU buffer accesses:
    coordinates (such as `dst[i]`, `dst[i + base]`, `dst[i * stride]`, `dst[batch * size + i]`, `dst[row * width + col]`,
    or `dst[col * height + row]`). When the proof succeeds, the launch checks the required runtime conditions before
    choosing the untracked fast path: non-zero 1D strides, overflow-safe 2D stride separation (`rt_gpu_2d_independent`),
-   and distinct device addresses between each writable buffer and every other buffer argument (read-only inputs may still
+   and disjoint byte ranges between each writable buffer and every other buffer argument (read-only inputs may still
    alias one another).
 3. **Runtime race detection (fallback).** Whenever a kernel uses raw `gpu.launch`, accesses a writable buffer through
    different or non-affine indices (such as loops over a row or data-dependent subscripts), or fails a runtime stride or
-   alias guard at launch time, the host allocates one 64-bit tracking word per writable element (`rt_gpu_watch`) and the
+   alias guard at launch time, the host allocates one 64-bit tracking word per element of the backing allocation (`rt_gpu_watch`) and the
    kernel records accesses atomically to trap conflicting writes or read/write races.
 
 [Atomic updates](SPECS.md#atomic-updates) always use access tracking.

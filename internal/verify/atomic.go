@@ -69,7 +69,7 @@ func (c *checker) atomicLaunch(s scope, t *ir.GPULaunchStmt, f *ir.Func) {
 	for _, arg := range t.Args[:len(t.Args)-1] {
 		slot := c.gridSlot(s, arg, true)
 		g := s[slot].v.grid
-		if slot == dst || g.upload == nil || g.length() != n {
+		if deviceOverlap(s, slot, dst) || g.upload == nil || g.length() != n {
 			c.stop("atomic inputs must be separate initialized buffers matching the launch")
 		}
 		inputs = append(inputs, g.upload)
@@ -111,13 +111,7 @@ func (c *checker) atomicLaunch(s scope, t *ir.GPULaunchStmt, f *ir.Func) {
 			m.cells[j] = c.math(s, "+", old, inc)
 		}
 	}
-	var elem value
-	for i, v := range m.cells {
-		if i >= m.start && i < m.end {
-			elem = join(elem, v)
-		}
-	}
-	s[dst].v.grid = &grid{op: "scatter", w: g.length(), h: 1, elem: elem, upload: &m}
+	c.publishDeviceCells(s, dst, m.storage)
 	for i := range s {
 		if s[i].v.device {
 			s[i].v.pending = true
@@ -130,8 +124,8 @@ func (c *checker) atomicLaunch(s scope, t *ir.GPULaunchStmt, f *ir.Func) {
 func (c *checker) downloadCells(s scope, src value, target ir.Expr) {
 	dst := c.collection(s, target)
 	from := src.grid.upload
-	if src.pending || dst.borrowed || dst.end-dst.start != from.end-from.start {
-		c.stop("synchronize and download to an equally sized writable slice")
+	if src.pending || dst.borrowed || dst.end-dst.start > from.end-from.start {
+		c.stop("synchronize and download to a writable slice that fits")
 	}
 	c.charge(len(dst.cells) + dst.end - dst.start + len(s))
 	next := *dst.storage

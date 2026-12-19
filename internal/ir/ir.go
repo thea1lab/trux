@@ -21,7 +21,7 @@ type Program struct {
 	Devices      []*Func
 	Structs      map[string]types.StructSig
 	Enums        map[string]types.EnumSig
-	UsesReductions bool
+	UsesGPULibrary bool
 	UsesHTTP     bool
 	UsesSQLite   bool
 	UsesJSON     bool
@@ -32,9 +32,9 @@ type Program struct {
 	UsedTypes    []ast.Type
 }
 
-// Library reductions supply their own CUDA kernels.
+// Built-in GPU operations may run without user-declared kernels.
 func (p *Program) UsesCUDA() bool {
-	return len(p.Kernels) > 0 || p.UsesReductions
+	return len(p.Kernels) > 0 || p.UsesGPULibrary
 }
 
 type Contract struct {
@@ -1133,6 +1133,14 @@ func (e *GPUAllocExpr) Ownership() types.Origin { return e.Origin }
 
 func (*GPUAllocExpr) exprNode() {}
 
+type GPUViewExpr struct {
+	Buffer, Start, End Expr
+}
+
+func (e *GPUViewExpr) Type() ast.Type { return e.Buffer.Type() }
+func (e *GPUViewExpr) Ownership() types.Origin { return types.OriginOwned }
+func (*GPUViewExpr) exprNode() {}
+
 type GPUReduceExpr struct {
 	Kind   types.GPUCallKind
 	Buffer Expr
@@ -1514,8 +1522,8 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesNet: b.info.UsesNet, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
-	out.UsesReductions = b.info.UsesReductions
-	if out.UsesHTTP && (len(b.info.Kernels) > 0 || out.UsesReductions) {
+	out.UsesGPULibrary = b.info.UsesGPULibrary
+	if out.UsesHTTP && (len(b.info.Kernels) > 0 || out.UsesGPULibrary) {
 		b.callers = make(map[string][]string)
 		b.gpu = make(map[string]bool)
 	}
@@ -2215,6 +2223,12 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 					return nil, err
 				}
 				return &GPUAllocExpr{Len: length, Typ: typ, Origin: origin}, nil
+			case types.GPUCallView:
+				args, err := b.buildExprs(expr.Args)
+				if err != nil {
+					return nil, err
+				}
+				return &GPUViewExpr{Buffer: args[0], Start: args[1], End: args[2]}, nil
 			case types.GPUCallSum, types.GPUCallMax, types.GPUCallArgmax:
 				buffer, err := b.buildExpr(expr.Args[0])
 				if err != nil {

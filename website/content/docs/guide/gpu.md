@@ -11,7 +11,7 @@ CUDA `__global__` function and builds the program with `nvcc`.
 ## Requirements {#requirements}
 
 GPU programs need an NVIDIA CUDA-capable GPU and driver, and the CUDA toolkit's `nvcc` on your `PATH` (or
-`NVCC=/path/to/nvcc`). When a program declares a `kernel func` or calls a library reduction, the whole program is compiled with `nvcc` instead
+`NVCC=/path/to/nvcc`). When a program declares a `kernel func` or calls a GPU library operation, the whole program is compiled with `nvcc` instead
 of `cc`. Without `nvcc` the build stops with:
 
 ```text
@@ -54,6 +54,18 @@ func main() int {
 
 This prints `0 14`. The kernel writes every element, so we can skip the initial upload.
 Use `gpu.from(host)` when the kernel needs input from the CPU.
+
+## Copying part of a buffer
+
+Use `gpu.view(data, start, end)` to select a range without moving data.
+The first index is included and the last is excluded. Each view starts
+counting at zero. In this example the four keys and the two counters
+share an allocation. Only three keys need an update, so the upload uses
+a three-element host slice. The download copies just the two counters.
+
+{{< include "examples/gpu_views.tx" "trux" >}}
+
+Free the original buffer once. Every view expires with it.
 
 ## Reducing a buffer
 
@@ -153,8 +165,9 @@ trux runtime error: GPU index 4 out of bounds for length 3 at oob.tx:4
 Debug mode waits after each launch. Optimized builds trap on the device and can report the error later at
 `gpu.sync()` or a copy back. See [Kernel errors](#kernel-errors).
 
-Keep writable buffers separate from other arguments to the same launch. Trux does not check for overlapping writes. If one input also holds the result, pass that buffer once and update it in place
-only when threads access independent elements.
+Give each thread its own output element, or use atomics for shared updates.
+Trux checks for conflicting accesses even when two buffer arguments start
+at different offsets in the same allocation.
 
 **Related:** [Launches](#launches), [Checked integer arithmetic](/docs/guide/operators/#checked-integer-arithmetic).
 
@@ -209,18 +222,18 @@ Mixing element types:
 
 {{< include "website/outputs/errors/gpu_element_type.txt" "text" >}}
 
-**Using buffers without GPU work.** Trux checks the whole program, including imported files, for a `kernel func` or a library reduction.
+**Using buffers without GPU work.** Trux checks the whole program, including imported files, for a `kernel func` or a GPU library operation.
 
 {{< include "examples/errors/gpu_buffers_without_kernel.tx" "trux" >}}
 
 {{< include "website/outputs/errors/gpu_buffers_without_kernel.txt" "text" >}}
 
-Buffers are only useful with a kernel, so add one, or use host slices.
+Add a kernel, use a library operation such as a reduction, or keep the data on the host.
 
 **Copying into a slice that is larger than the buffer (not executed).** `gpu.to`, `gpu.copyToHost`, and
 `gpu.copyToDevice` check the sizes before copying:
 
-{{< include "website/outputs/generated/rt_gpu_copy_to_host_int.h" "cpp" >}}
+{{< include "website/outputs/generated/rt_gpu_copy_to_host.h" "cpp" >}}
 
 A slice longer than the buffer stops the program with
 `trux runtime error: gpu copyToHost host slice is larger than device buffer`. A shorter slice copies only its own

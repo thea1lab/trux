@@ -397,6 +397,7 @@ reserve(list, minCap)
 remove(list, index)
 pop(list)
 time.sleepMillis(ms)
+let part gpu.Buffer[int] = gpu.view(device, start, end)
 gpu.copyToDevice(host, device)
 gpu.copyToHost(device, host)
 gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)
@@ -776,7 +777,7 @@ let elapsed int = time.monotonicNanos() - start
 
 ## GPU
 
-GPU operations require `import "gpu"`, a CUDA toolchain, and either a `kernel func` or a library reduction in the program. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
+GPU operations require `import "gpu"`, a CUDA toolchain, and either a `kernel func` or a GPU library operation in the program. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
 
 ```trux
 import "gpu"
@@ -806,6 +807,24 @@ a borrowed workspace or mounted tensor and writing to a mounted tensor.
 Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or calls to host functions.
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
+
+### Buffer views
+
+`gpu.view(buffer, start, end)` borrows elements in the half-open interval
+`[start, end)`. Bounds are relative to the supplied buffer, including when
+it is itself a view. Both arguments must be `int` and satisfy
+`0 <= start <= end <= length`. An empty view at the end is valid.
+
+`gpu.copyToDevice`, `gpu.to` and `gpu.copyToHost` transfer as many elements
+as the host slice contains, starting at element zero of the device view.
+The slice must fit. Overlapping views see the same writes and share race
+tracking. Only an owning handle can free the allocation. Doing so invalidates
+all views. Mounted weights stay read-only through a view.
+
+The proof checker follows named views of initialized uploads, including
+partial copies, reductions and atomic launches with disjoint inputs and
+outputs. Whole-grid kernel proofs require buffers without live views.
+See the [histogram in a single allocation](https://github.com/thea1lab/trux/blob/main/examples/gpu_views.tx).
 
 ### Atomic updates
 

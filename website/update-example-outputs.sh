@@ -109,7 +109,7 @@ awk '!on && /<<</ {if (prev ~ /if .*\{$/) print prev; on=1}
 sed '/rt_gpu_check_launch/q' "$tmp_dir/generated/matmul_sync.cu" >"$tmp_dir/generated/matmul_launch.cu"
 # The runtime helpers behind gpu.sync and gpu.to (int version).
 rt_header="$emit_dir/matmul/trux_runtime.h"
-for helper in rt_gpu_copy_to_host_int rt_gpu_sync; do
+for helper in rt_gpu_copy_to_host rt_gpu_sync; do
   awk -v name="$helper" '$0 ~ "void " name "\\(" {on=1} on {print} on && /^}$/ {exit}' "$rt_header" >"$tmp_dir/generated/$helper.h"
 done
 rm -rf "$emit_dir"

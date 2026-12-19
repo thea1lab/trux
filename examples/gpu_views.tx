@@ -1,0 +1,32 @@
+package main
+
+import "gpu"
+
+kernel func count(i int, keys gpu.Buffer[int], bins gpu.Buffer[int])
+  ensures histogram(keys, bins)
+{
+  gpu.atomicAdd(bins, keys[i], 1)
+}
+
+func main() int
+  ensures result == 0
+{
+  let host []int = make([]int, 8)
+  host[0] = 42
+  host[7] = 99
+  let data gpu.Buffer[int] = gpu.from(host)
+  let middle gpu.Buffer[int] = gpu.view(data, 1, 7)
+  let keys gpu.Buffer[int] = gpu.view(middle, 0, 4)
+  let bins gpu.Buffer[int] = gpu.view(middle, 4, 6)
+  host[2] = 1
+  gpu.copyToDevice(host[1:4], keys)
+  gpu.launch1d(count, 4, keys, bins)
+  gpu.sync()
+  gpu.to(bins, host[5:7])
+  assert(host[5] == 3 && host[6] == 1, "bin counts")
+  assert(gpu.sum(middle) == 5, "nested view")
+  assert(gpu.sum(data) == 146, "untouched edges")
+  print("bins ", host[5], " ", host[6])
+  gpu.free(data)
+  return 0
+}

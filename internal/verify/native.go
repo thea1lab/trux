@@ -35,7 +35,7 @@ func (c *checker) live(s scope, expr ir.Expr, kind string) int {
 
 func (c *checker) released(s scope, start int) {
 	for _, b := range s[start:] {
-		if b.v.device && (b.v.grid.op != "table" || b.v.pending) {
+		if b.v.device && b.v.deviceRoot == 0 && (b.v.grid.op != "table" || b.v.pending) {
 			c.stop("unreleased device buffer")
 		}
 		if h := b.v.native; h != nil && (h.kind == "database" || h.kind == "statement") && s[h.errorSlot].v.lo == 0 {

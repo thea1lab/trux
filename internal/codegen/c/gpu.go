@@ -194,12 +194,11 @@ func (e *funcEmitter) emitGPULaunchStmt(out *bytes.Buffer, stmt *ir.GPULaunchStm
 				addGuard(fmt.Sprintf("rt_gpu_2d_independent(%s, %s, %s, %s)", rowVal, colVal, dimValues[1], dimValues[0]))
 			}
 		}
-		// All GPU handles describe whole buffers. Distinct base addresses
-		// prove that a writable buffer cannot alias any other buffer argument.
+		// Two view pointers can differ while their ranges overlap.
 		for i, a := range buffers {
 			for j, b := range buffers[:i] {
 				if bufferWrites[i] || bufferWrites[j] {
-					addGuard(fmt.Sprintf("(void*)%s.data != (void*)%s.data", a, b))
+					addGuard(fmt.Sprintf("rt_gpu_disjoint(%s, %s)", a, b))
 				}
 			}
 		}
