@@ -1,0 +1,46 @@
+package main
+
+import "gpu"
+
+kernel func count(i int, keys gpu.Buffer[int], bins gpu.Buffer[int])
+  ensures histogram(keys, bins)
+{
+  gpu.atomicAdd(bins, keys[i], 1)
+}
+
+kernel func accumulate(i int, keys gpu.Buffer[int], weights gpu.Buffer[int], bins gpu.Buffer[int])
+  ensures scatterSum(keys, weights, bins)
+{
+  gpu.atomicAdd(bins, keys[i], weights[i])
+}
+
+func main() int
+  ensures result == 0
+{
+  let keys []int = make([]int, 513)
+  keys[0] = 2
+  keys[512] = 2
+  let weights []int = make([]int, 513)
+  weights[0] = 10
+  weights[256] = 3
+  weights[512] = 9
+  let bins []int = make([]int, 3)
+  let ids gpu.Buffer[int] = gpu.from(keys)
+  let values gpu.Buffer[int] = gpu.from(weights)
+  let counts gpu.Buffer[int] = gpu.from(bins)
+  let sums gpu.Buffer[int] = gpu.from(bins)
+  gpu.launch1d(count, 513, ids, counts)
+  gpu.launch1d(accumulate, 513, ids, values, sums)
+  gpu.sync()
+  gpu.to(counts, bins)
+  assert(bins[0] == 511 && bins[1] == 0 && bins[2] == 2, "histogram")
+  print("counts ", bins[0], " ", bins[1], " ", bins[2])
+  gpu.to(sums, bins)
+  assert(bins[0] == 3 && bins[1] == 0 && bins[2] == 19, "sums")
+  print("sums ", bins[0], " ", bins[1], " ", bins[2])
+  gpu.free(sums)
+  gpu.free(counts)
+  gpu.free(values)
+  gpu.free(ids)
+  return 0
+}

@@ -55,6 +55,11 @@ kernel func broadcast(i int, data gpu.Buffer[int]) {
   data[i + 1] = data[0] + 7
 }
 
+kernel func mixed(i int, a gpu.Buffer[int], b gpu.Buffer[int]) {
+  gpu.atomicAdd(a, 0, 1)
+  b[0] = 0
+}
+
 kernel func remap(i int, data gpu.Buffer[int]) {
   i = 0
   data[i] = 1
@@ -114,6 +119,9 @@ func main() int {
     gpu.launch1d(shared, 3, a, alias)
   } else if mode == 19 {
     gpu.launch1d(remap, 3, a)
+  } else if mode == 20 {
+    gpu.copyToDevice(host, a)
+    gpu.launch1d(mixed, 1, a, alias)
   } else {
     gpu.launch1d(stride, 3, alias, 1)
     gpu.launch1d(broadcast, 2, alias)
@@ -158,7 +166,7 @@ func main() int {
 			"cannot write a mounted GPU tensor", "cannot write a mounted GPU tensor",
 			"GPU data race at index 0", "GPU data race at index", "GPU data race at index 0",
 			"GPU data race at index 0", "GPU data race at index 1", "GPU data race at index 0",
-			"GPU data race at index 0",
+			"GPU data race at index 0", "GPU data race at index 0",
 		} {
 			t.Run(fmt.Sprintf("debug=%t/mode=%d", debug, i), func(t *testing.T) {
 				err := runExecutable(io.Discard, strings.NewReader(fmt.Sprint(i, "\n")), exe)

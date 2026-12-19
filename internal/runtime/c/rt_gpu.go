@@ -282,7 +282,13 @@ static void rt_gpu_end_watches(void) {
 
 // Zero means untouched. A single reader may upgrade to a writer. Once
 // multiple threads have read an element, no thread can write it this launch.
-static __device__ __forceinline__ bool rt_gpu_claim(rt_gpu_access* cell, bool write) {
+static __device__ __forceinline__ bool rt_gpu_claim(rt_gpu_access* cell, bool write, bool atomic) {
+    // No ordinary lane can claim all bits. An atomic claim is compatible
+    // only with other atomic operations, including through aliases.
+    if (atomic) {
+        rt_gpu_access old = atomicCAS(cell, 0ULL, ~0ULL);
+        return old == 0 || old == ~0ULL;
+    }
     const rt_gpu_access writer = 1ULL << 63;
     const rt_gpu_access shared = writer - 1;
     rt_gpu_access block = ((rt_gpu_access)blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
@@ -340,9 +346,9 @@ template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, b
 }
 
 template<bool track, typename T> static __device__ __forceinline__ T& rt_gpu_at(
-    rt_gpu_view<T> buffer, int64_t index, const char* file, int line, bool write) {
+    rt_gpu_view<T> buffer, int64_t index, const char* file, int line, bool write, bool atomic = false) {
     bool outside = (uint64_t)index >= buffer.len;
-    if (outside || (track && buffer.access && !rt_gpu_claim(buffer.access + index, write))) {
+    if (outside || (track && buffer.access && !rt_gpu_claim(buffer.access + index, write, atomic))) {
 #ifdef TRUX_GPU_DEBUG
         rt_gpu_fault* fault = buffer.fault;
         if (atomicCAS(&fault->failed, 0, outside ? 1 : 2) == 0) {

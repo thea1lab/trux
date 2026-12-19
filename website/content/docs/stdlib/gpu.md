@@ -63,6 +63,20 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 `T` can be any of the numeric types above, and host and device element types must match. The first argument of a launch must be the name of
 a `kernel func`, and the remaining arguments must match the kernel's (remaining) parameters exactly.
 
+## Atomic updates
+
+| Kernel statement | Effect |
+| --- | --- |
+| `gpu.atomicAdd(data, index, value)` | Add to the selected bin with checked overflow. |
+| `gpu.atomicMin(data, index, value)` | Keep the smaller of the current and supplied values. |
+| `gpu.atomicMax(data, index, value)` | Keep the larger value. |
+
+These operations accept `int`, `int32` and `uint32` buffers. Use only atomic
+operations on a given bin within a launch. The [proof rules](/docs/design-notes/specs/#atomic-updates)
+currently cover `int` histograms and indexed sums, minima and maxima.
+
+{{< include "examples/gpu_histogram.tx:5:15" "trux" >}}
+
 ## Block operations
 
 | Kernel syntax | Effect |

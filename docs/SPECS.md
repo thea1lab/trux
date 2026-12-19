@@ -807,6 +807,27 @@ Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer 
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
+### Atomic updates
+
+Inside a kernel, `gpu.atomicAdd(buffer, index, value)`, `gpu.atomicMin`
+and `gpu.atomicMax` update a single element and return no value. The buffer
+must hold `int`, `int32` or `uint32` elements. The index has type `int` and
+the value matches the element type. Addition checks overflow on each update.
+The order among threads is unspecified.
+
+Each launch tracks atomic accesses per element. Multiple atomic updates to
+one element are allowed. An ordinary read or write to that element in the
+same launch fails, even through an alias or in the same thread. Other
+elements remain available for ordinary access. Synchronize before downloading.
+
+The verifier recognizes one update per lane on `int` buffers under
+`histogram(keys, bins)`, `scatterSum(keys, values, bins)`,
+`scatterMin(keys, values, bins)` and `scatterMax(keys, values, bins)`.
+Launches must cover the inputs exactly. Output bins must be initialized,
+separate from the inputs, and large enough for every key. For sums, the
+checker bounds intermediate results across all thread orders. See the
+[histogram and weighted sum example](https://github.com/thea1lab/trux/blob/main/examples/gpu_histogram.tx).
+
 ### Shared memory and block barriers
 
 `let tile [256]int = gpu.shared()` declares a fixed numeric array at kernel

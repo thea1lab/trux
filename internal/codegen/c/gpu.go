@@ -285,6 +285,25 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 	indent := strings.Repeat("    ", level)
 	emitLine(out, indent, stmtPos(stmt), opts.SourceRoot)
 	switch stmt := stmt.(type) {
+	case *ir.GPUAtomicStmt:
+		buffer, err := emitKernelExpr(stmt.Buffer)
+		if err != nil {
+			return err
+		}
+		index, err := emitKernelExpr(stmt.Index)
+		if err != nil {
+			return err
+		}
+		value, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		elem, err := emitKernelType(stmt.Value.Type())
+		if err != nil {
+			return err
+		}
+		op := map[semtypes.GPUCallKind]int{semtypes.GPUCallAtomicAdd: 0, semtypes.GPUCallAtomicMin: 1, semtypes.GPUCallAtomicMax: 2}
+		fmt.Fprintf(out, "%srt_gpu_atomic<%d, %s>(%s, %s, %s, __FILE__, %d);\n", indent, op[stmt.Kind], elem, buffer, index, value, stmt.Pos.Line)
 	case *ir.GPUBarrierStmt:
 		fmt.Fprintf(out, "%s__syncthreads();\n", indent)
 	case *ir.GPUSharedStmt:

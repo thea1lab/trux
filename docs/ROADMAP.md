@@ -282,7 +282,10 @@ We added [`gpu.sum`, `gpu.max` and `gpu.argmax`](SPECS.md#gpu-reductions) and a 
 
 We added [block-local arrays and barriers](SPECS.md#shared-memory-and-block-barriers). The [tiled matrix kernel](../examples/gpu_tiled.tx) matched the CPU at widths 1, 16, 17 and 35. [Regression tests](../cmd/trux/tiled_test.go) reject divergent barriers, missing padding and incorrect tile indices. NVIDIA Compute Sanitizer reported no synchronization, race or memory errors at width 35.
 
-- [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
+- [x] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
+
+We added [atomic addition, minimum and maximum](SPECS.md#atomic-updates) with launch-wide tracking of mixed atomic and ordinary accesses. The [histogram example](../examples/gpu_histogram.tx) counts keys and sums weights across 513 lanes. [Tests](../cmd/trux/atomic_test.go) check bin bounds, aliasing, overflow across possible update orders and CUDA results.
+
 - [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.
 - [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
 - [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.

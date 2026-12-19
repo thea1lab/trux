@@ -12,7 +12,7 @@ var attentionTypes = map[string]string{
 
 func ContractBuiltin(name string) bool {
 	switch name {
-	case "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$allBetween", "$serving":
+	case "$histogram", "$scatterSum", "$scatterMin", "$scatterMax", "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$allBetween", "$serving":
 		return true
 	}
 	return len(name) > 1 && name[0] == '$' && AttentionOp(name[1:])
@@ -262,6 +262,29 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 					return nil, typeError(a.Pos(), "expected integer dimension")
 				}
 				c.setExpr(id, arg, OriginOwned)
+			}
+			e.ResolvedCallee = "$" + e.Callee
+			typ = ast.BoolType
+			break
+		}
+		if e.Package == "" && depth == 0 && (e.Callee == "histogram" || e.Callee == "scatterSum" || e.Callee == "scatterMin" || e.Callee == "scatterMax") {
+			want := 3
+			if e.Callee == "histogram" {
+				want = 2
+			}
+			if len(e.Args) != want {
+				return nil, typeError(e.Pos(), "%s expects %d buffers", e.Callee, want)
+			}
+			for _, a := range e.Args {
+				id, ok := a.(*ast.IdentExpr)
+				if !ok {
+					return nil, typeError(a.Pos(), "expected a buffer parameter")
+				}
+				buf, ok := inputs[id.Name].(*ast.GPUBufferType)
+				if !ok || buf.Elem != ast.IntType {
+					return nil, typeError(a.Pos(), "expected gpu.Buffer[int]")
+				}
+				c.setExpr(id, buf, OriginOwned)
 			}
 			e.ResolvedCallee = "$" + e.Callee
 			typ = ast.BoolType

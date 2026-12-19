@@ -316,6 +316,9 @@ const (
 	GPUCallLaunch         GPUCallKind = "launch"
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
 	GPUCallLaunch2D       GPUCallKind = "launch2d"
+	GPUCallAtomicAdd      GPUCallKind = "atomicAdd"
+	GPUCallAtomicMin      GPUCallKind = "atomicMin"
+	GPUCallAtomicMax      GPUCallKind = "atomicMax"
 	GPUCallShared         GPUCallKind = "shared"
 	GPUCallBarrier        GPUCallKind = "barrier"
 	GPUCallSum            GPUCallKind = "sum"
@@ -2077,6 +2080,12 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 	case *ast.DeferStmt:
 		return typeError(stmt.Start, "defer is not supported in GPU kernels")
 	case *ast.ExprStmt:
+		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "gpu" {
+			switch call.Callee {
+			case "atomicAdd", "atomicMin", "atomicMax":
+				return c.checkAtomic(fn, locals, call)
+			}
+		}
 		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "gpu" && call.Callee == "barrier" {
 			if !fn.Kernel || len(call.Args) != 0 {
 				return typeError(call.Start, "gpu.barrier() is a kernel-only statement with no arguments")
@@ -3362,6 +3371,8 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 	switch expr.Callee {
 	case "alloc":
 		return nil, "", typeError(expr.Start, "gpu.alloc must be assigned to an explicitly typed gpu.Buffer")
+	case "atomicAdd", "atomicMin", "atomicMax":
+		return nil, "", typeError(expr.Start, "gpu.%s is a kernel-only statement", expr.Callee)
 	case "shared", "barrier":
 		return nil, "", typeError(expr.Start, "gpu.%s requires a kernel shared declaration or barrier statement", expr.Callee)
 	case "sum", "max", "argmax":

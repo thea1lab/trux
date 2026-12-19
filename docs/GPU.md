@@ -63,6 +63,10 @@ Trux uses three separate layers to check GPU buffer accesses:
    alias guard at launch time, the host allocates one 64-bit tracking word per writable element (`rt_gpu_watch`) and the
    kernel records accesses atomically to trap conflicting writes or read/write races.
 
+[Atomic updates](SPECS.md#atomic-updates) always use access tracking.
+A dedicated marker on each affected element permits concurrent atomic
+updates and rejects any ordinary access to the same element in that launch.
+
 Multi-step kernels should keep the device buffers and launch again, instead of copying on every step.
 
 ## Kernels

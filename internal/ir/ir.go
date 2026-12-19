@@ -304,6 +304,14 @@ type GPUFreeStmt struct {
 
 func (*GPUFreeStmt) stmtNode() {}
 
+type GPUAtomicStmt struct {
+	Pos token.Position
+	Kind types.GPUCallKind
+	Buffer, Index, Value Expr
+}
+
+func (*GPUAtomicStmt) stmtNode() {}
+
 type GPUSharedStmt struct {
 	Pos  token.Position
 	Name string
@@ -2076,6 +2084,10 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				switch gpuSig.Kind {
 				case types.GPUCallCopyToDevice, types.GPUCallCopyToHost:
 					return &GPUCopyStmt{Kind: gpuSig.Kind, Pos: stmt.Pos(), First: args[0], Second: args[1]}, nil
+				case types.GPUCallAtomicAdd, types.GPUCallAtomicMin, types.GPUCallAtomicMax:
+					b.bufferWrites[args[0].(*IdentExpr).Name] = true
+					b.accesses.atomic = true
+					return &GPUAtomicStmt{Pos: stmt.Pos(), Kind: gpuSig.Kind, Buffer: args[0], Index: args[1], Value: args[2]}, nil
 				case types.GPUCallBarrier:
 					return &GPUBarrierStmt{Pos: stmt.Pos()}, nil
 				case types.GPUCallFree:

@@ -2,7 +2,7 @@ package c
 
 const HeaderName = "trux_runtime.h"
 
-const Source = rtCoreSource + rtArenaSource + rtIOBaseSource + rtStringsSource + rtFmtSource + rtCollectionsSource + rtStringsExtraSource + rtBytesSource + rtSortRandSource + rtGPUSource + rtReduceSource + rtIOExtraSource
+const Source = rtCoreSource + rtArenaSource + rtIOBaseSource + rtStringsSource + rtFmtSource + rtCollectionsSource + rtStringsExtraSource + rtBytesSource + rtSortRandSource + rtGPUSource + rtReduceSource + rtAtomicSource + rtIOExtraSource
 
 const rtCoreSource = `#ifndef TRUX_RUNTIME_H
 #define TRUX_RUNTIME_H

@@ -384,13 +384,14 @@ func affineScale(a affineIndex, factor UniformExpr) (affineIndex, bool) {
 // conditions and loop headers. A shadowed or reassigned name is not a proof
 // of a thread coordinate, even if it looks like one at the store.
 type kernelAccesses struct {
+	atomic bool
 	indices map[string][]Expr
 	defs    map[string]Expr
 	changed map[string]bool
 }
 
 func newKernelAccesses(fn *Func) *kernelAccesses {
-	k := &kernelAccesses{make(map[string][]Expr), make(map[string]Expr), make(map[string]bool)}
+	k := &kernelAccesses{indices: make(map[string][]Expr), defs: make(map[string]Expr), changed: make(map[string]bool)}
 	for _, p := range fn.Params {
 		k.defs[p.Name] = nil
 	}
@@ -504,6 +505,10 @@ func (k *kernelAccesses) parseAffine(fn *Func, expr Expr, depth int) (affineInde
 // Each writable parameter must use the same injective affine index for every
 // access. The host still checks non-constant strides and buffer aliases.
 func (k *kernelAccesses) analyze(fn *Func) {
+	if k.atomic {
+		fn.TrackReason = "atomic updates require tracking to reject mixed ordinary accesses"
+		return
+	}
 	if fn.Injected == 0 {
 		fn.Independent = false
 		fn.TrackReason = "kernel does not use injected launch coordinates"

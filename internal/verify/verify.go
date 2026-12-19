@@ -188,7 +188,9 @@ func (c *checker) run() {
 		return
 	}
 	if c.fn.Kernel {
-		if c.fn.Injected == 1 && len(c.fn.Params) == 6 {
+		if atomicOp(c.fn) != "" {
+			c.atomicKernel(c.fn)
+		} else if c.fn.Injected == 1 && len(c.fn.Params) == 6 {
 			c.rbfKernel(c.fn)
 		} else if c.fn.Injected == 1 && len(c.fn.Params) == 7 {
 			c.rotationKernel(c.fn)

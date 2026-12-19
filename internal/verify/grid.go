@@ -223,6 +223,10 @@ func (c *checker) setGrid(s scope, out int, next grid) {
 
 func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 	f := c.functions[t.KernelName]
+	if atomicOp(f) != "" {
+		c.atomicLaunch(s, t, f)
+		return
+	}
 	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
 		factor := c.scaleKernel(f)
 		slot := c.gridSlot(s, t.Args[0], true)
@@ -290,6 +294,10 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 		c.stop("unsupported GPU transfer")
 	}
 	src := s[c.gridSlot(s, t.First, true)].v
+	if src.grid.upload != nil && c.readGrid(s, t.Second, false) == nil {
+		c.downloadCells(s, src, t.Second)
+		return
+	}
 	if x, ok := t.Second.(*ir.SliceExpr); ok {
 		dst := c.gridSlot(s, x.Collection, false)
 		g := s[dst].v.grid
@@ -307,13 +315,22 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 	s[dst].v.grid = src.grid
 }
 
+func (c *checker) hasGridKernel() bool {
+	for _, f := range c.input.Kernels {
+		if atomicOp(f) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 	if !c.input.UsesCUDA() || c.roles[c.fn.Name] != 0 && !c.attention {
 		return value{}, false
 	}
 	switch x := t.Value.(type) {
 	case *ir.MakeExpr:
-		if len(c.input.Kernels) == 0 {
+		if !c.hasGridKernel() {
 			// Keep individual host cells for proofs of library reductions.
 			return value{}, false
 		}
@@ -332,7 +349,7 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 
 		return value{device: true, grid: &grid{op: "uninitialized", w: c.dimension(s, x.Len), h: 1}}, true
 	case *ir.GPUFromExpr:
-		if c.input.UsesReductions && c.readGrid(s, x.Host, false) == nil {
+		if c.readGrid(s, x.Host, false) == nil {
 			// Host writes replace the storage version. Retain the version
 			// seen by the copy, even if the source is later overwritten.
 			m := c.collection(s, x.Host)

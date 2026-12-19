@@ -68,6 +68,9 @@ const (
 	CallGPULaunch             CallKind = "gpuLaunch"
 	CallGPULaunch1D           CallKind = "gpuLaunch1d"
 	CallGPULaunch2D           CallKind = "gpuLaunch2d"
+	CallGPUAtomicAdd          CallKind = "gpuAtomicAdd"
+	CallGPUAtomicMin          CallKind = "gpuAtomicMin"
+	CallGPUAtomicMax          CallKind = "gpuAtomicMax"
 	CallGPUShared             CallKind = "gpuShared"
 	CallGPUBarrier            CallKind = "gpuBarrier"
 	CallGPUSum                CallKind = "gpuSum"
@@ -697,6 +700,9 @@ var packages = []Package{
 			{Package: "gpu", Name: "copyToHost", Kind: CallGPUCopyToHost, Detail: "copy a device buffer to a host slice", StatementOnly: true, SignatureText: "gpu.copyToHost(device gpu.Buffer[T], host []T)"},
 			{Package: "gpu", Name: "free", Kind: CallGPUFree, Detail: "free a device buffer", StatementOnly: true, SignatureText: "gpu.free(device gpu.Buffer[T])"},
 			{Package: "gpu", Name: "sync", Kind: CallGPUSync, Detail: "synchronize the CUDA device", StatementOnly: true},
+			{Package: "gpu", Name: "atomicAdd", Kind: CallGPUAtomicAdd, StatementOnly: true, Detail: "atomic add on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicAdd(data gpu.Buffer[T], index int, value T)"},
+			{Package: "gpu", Name: "atomicMin", Kind: CallGPUAtomicMin, StatementOnly: true, Detail: "atomic min on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicMin(data gpu.Buffer[T], index int, value T)"},
+			{Package: "gpu", Name: "atomicMax", Kind: CallGPUAtomicMax, StatementOnly: true, Detail: "atomic max on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicMax(data gpu.Buffer[T], index int, value T)"},
 			{Package: "gpu", Name: "shared", Kind: CallGPUShared, Detail: "declare a fixed numeric array shared by the thread block", SignatureText: "gpu.shared() [N]T"},
 			{Package: "gpu", Name: "barrier", Kind: CallGPUBarrier, StatementOnly: true, Detail: "wait for every lane in the block and publish prior writes", SignatureText: "gpu.barrier()"},
 			{Package: "gpu", Name: "sum", Kind: CallGPUSum, Detail: "sum buffer elements on the GPU, returning zero for an empty buffer", SignatureText: "gpu.sum(data gpu.Buffer[T]) T"},
