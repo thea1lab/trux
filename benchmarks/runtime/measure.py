@@ -34,12 +34,18 @@ def measure_gpu(work, runs):
     subprocess.run([trux, "emit-c", "--out-dir", work, source], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([os.getenv("NVCC") or "nvcc", "-O2", "-I", work,
                     ROOT / "benchmarks/runtime/workspace.cu", "-o", work / "worker"], check=True)
-    samples = {"matrix_ms": [], "warm_launch_ns": [], "finish_both_ns": [], "finish_result_ns": []}
+    subprocess.run([os.getenv("NVCC") or "nvcc", "-O2", "-I", work,
+                    ROOT / "benchmarks/runtime/reuse.cu", "-o", work / "reuse"], check=True)
+    samples = {"matrix_ms": [], "warm_launch_ns": [], "finish_both_ns": [], "finish_result_ns": [],
+               "buffer_ns": [], "tracking_ns": []}
     for _ in range(runs + 1):
         lines = subprocess.check_output([work / "matrix"], text=True).splitlines()
         cold = next(line for line in lines if line.startswith("gpu seconds "))
         warm = next(line for line in lines if line.startswith("warm nanos per launch "))
         both, result = subprocess.check_output([work / "worker"], text=True).split()
+        buffer, tracking = subprocess.check_output([work / "reuse"], text=True).split()
+        samples["buffer_ns"].append(int(buffer))
+        samples["tracking_ns"].append(int(tracking))
         samples["matrix_ms"].append(round(float(cold.split()[2]) * 1000))
         samples["warm_launch_ns"].append(int(warm.split()[-1]))
         samples["finish_both_ns"].append(int(both))
@@ -88,6 +94,8 @@ def main():
             if name not in previous["results"]:
                 parser.error(f"baseline is missing {name}")
             for metric, value in result.items():
+                if metric not in previous["results"][name]:
+                    parser.error(f"baseline is missing {name} {metric}")
                 old = previous["results"][name][metric]
                 if value > old * (1 + args.max_regression):
                     raise SystemExit(f"{name} {metric} regressed from {old} to {value}")

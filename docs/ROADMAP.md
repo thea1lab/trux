@@ -294,7 +294,10 @@ We added [atomic addition, minimum and maximum](SPECS.md#atomic-updates) with la
 
 The [streams example](../examples/gpu_streams.tx) transfers keys and times a histogram outside HTTP. [Runtime tests](../internal/runtime/c/gpu_test.go) check cross-stream dependencies through views and repeat cleanup across host calls.
 
-- [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
+- [x] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
+
+[Two bounded pools](GPU.md#reusing-device-memory) reuse exact-size blocks on the same stream. [Tests](../internal/runtime/c/gpu_test.go) force address reuse, check stale views and verify that the tracking words are cleared. On the GTX 1660, the [64 KiB benchmark](../benchmarks/runtime/reuse.cu) measured 1,581 ns before and 46 ns after for allocation and release. Tracking setup and release went from 3,124 ns to 2,082 ns. These are medians of seven alternating runs pinned to CPU 0, with 100 warmups and 2,000 operations per sample. Run `python3 benchmarks/runtime/measure.py --gpu` for the current measurements.
+
 - [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.
 - [ ] GPU-12. Revisit multiple GPUs when a workload needs them.
 

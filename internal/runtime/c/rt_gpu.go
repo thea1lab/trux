@@ -32,6 +32,7 @@ struct rt_gpu_allocation {
     void* data;
     rt_gpu_scope* owner;
     cudaStream_t last;
+    size_t bytes;
 };
 static thread_local rt_gpu_scope* rt_gpu_current;
 static thread_local std::unordered_map<uint64_t, rt_gpu_allocation> rt_gpu_live;
@@ -100,7 +101,7 @@ static RT_UNUSED rt_gpu_ws_slot* rt_gpu_ws_by_device(void* pointer) {
     return NULL;
 }
 
-` + rtStreamSource + `
+` + rtStreamSource + rtPoolSource + `
 
 // Handles stay trivially copyable in arena storage. Only the owner releases
 // the allocation, even when a different alias was explicitly freed.
@@ -133,14 +134,36 @@ struct rt_gpu_scope {
 
 static void rt_gpu_release(uint64_t id) {
     auto it = rt_gpu_live.find(id);
-    if (it->second.data) rt_cuda_check(cudaFree(it->second.data), "free");
+    auto& alloc = it->second;
+    if (alloc.data && !rt_gpu_buffers.put({alloc.data, alloc.bytes, alloc.last}))
+        rt_cuda_check(cudaFree(alloc.data), "free");
     if (it->second.owner) it->second.owner->ids.erase(id);
     rt_gpu_live.erase(it);
 }
 
+// Optimized kernels trap on a bad access. Debug launches also collect the
+// first failing thread's source position and wait for its stream at launch.
+#ifdef TRUX_GPU_DEBUG
+struct rt_gpu_fault {
+    int failed;
+    int line;
+    int64_t index;
+    size_t len;
+    char file[256];
+};
+static thread_local rt_gpu_fault* rt_gpu_debug_fault;
+#endif
+
 rt_gpu_scope::~rt_gpu_scope() {
     while (!ids.empty()) rt_gpu_release(*ids.begin());
-    if (!parent) rt_gpu_close_streams();
+    if (!parent) {
+        rt_gpu_trim();
+#ifdef TRUX_GPU_DEBUG
+        if (rt_gpu_debug_fault) rt_cuda_check(cudaFree(rt_gpu_debug_fault), "debug release");
+        rt_gpu_debug_fault = NULL;
+#endif
+        rt_gpu_close_streams();
+    }
     rt_gpu_current = parent;
 }
 
@@ -153,10 +176,10 @@ template<typename T> static rt_gpu_buffer<T> rt_gpu_store(rt_gpu_buffer<T> buffe
 
 template<typename T> static rt_gpu_buffer<T> rt_gpu_alloc(int64_t count) {
     size_t len = rt_checked_count(count, "gpu buffer length");
-    T* data = NULL;
-    if (len) rt_cuda_check(cudaMalloc((void**)&data, rt_checked_bytes(len, sizeof(T))), "alloc");
+    size_t bytes = rt_checked_bytes(len, sizeof(T));
+    T* data = len ? (T*)rt_gpu_acquire(rt_gpu_buffers, bytes) : NULL;
     if (++rt_gpu_id == 0) rt_runtime_fail("GPU allocation ID overflow");
-    rt_gpu_live.emplace(rt_gpu_id, rt_gpu_allocation{data, rt_gpu_current});
+    rt_gpu_live.emplace(rt_gpu_id, rt_gpu_allocation{data, rt_gpu_current, rt_gpu_launch_stream(), bytes});
     if (rt_gpu_current) rt_gpu_current->ids.insert(rt_gpu_id);
     return {data, len, rt_gpu_id};
 }
@@ -185,24 +208,11 @@ static RT_UNUSED rt_gpu_buffer_float32 rt_gpu_alloc_float32(int64_t count) {
     return rt_gpu_alloc<float>(count);
 }
 
-// Optimized kernels trap on a bad access. Debug launches also collect the
-// first failing thread's source position and wait for its stream at launch.
-#ifdef TRUX_GPU_DEBUG
-struct rt_gpu_fault {
-    int failed;
-    int line;
-    int64_t index;
-    size_t len;
-    char file[256];
-};
-static thread_local rt_gpu_fault* rt_gpu_debug_fault;
-#endif
-
 // One word per writable element, shared by all views of the same allocation.
 // Prepare every writer before constructing any kernel argument: a read-only
 // parameter may alias an output, regardless of argument evaluation order.
 typedef unsigned long long rt_gpu_access;
-static thread_local std::unordered_map<void*, rt_gpu_access*> rt_gpu_watches;
+static thread_local std::unordered_map<void*, rt_gpu_block> rt_gpu_watches;
 
 static RT_UNUSED bool rt_gpu_i64_try_add(int64_t a, int64_t b, int64_t* out) {
     if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
@@ -280,25 +290,27 @@ template<typename T> static void rt_gpu_watch(rt_gpu_buffer<T> buffer) {
     if (!buffer.id && !rt_gpu_ws_by_device(buffer.base())) rt_runtime_fail("cannot write a mounted GPU tensor");
     if (!buffer.len || rt_gpu_watches.count(buffer.base())) return;
     size_t bytes = rt_checked_bytes(buffer.borrowed ? buffer.extent : buffer.len, sizeof(rt_gpu_access));
-    rt_gpu_access* access = NULL;
+    void* access = NULL;
 #if CUDART_VERSION >= 11020
-    if (rt_gpu_async_alloc_supported())
+    if ((g_rt_gpu_stream_ready || bytes > rt_gpu_pool::limit) && rt_gpu_async_alloc_supported())
         rt_cuda_check(cudaMallocAsync((void**)&access, bytes, rt_gpu_launch_stream()), "race tracking allocation");
     else
 #endif
-        rt_cuda_check(cudaMalloc((void**)&access, bytes), "race tracking allocation");
+        access = rt_gpu_acquire(rt_gpu_tracking, bytes);
     rt_cuda_check(cudaMemsetAsync(access, 0, bytes, rt_gpu_launch_stream()), "race tracking init");
-    rt_gpu_watches.emplace(buffer.base(), access);
+    rt_gpu_watches.emplace(buffer.base(), rt_gpu_block{access, bytes, rt_gpu_launch_stream()});
 }
 
 static void rt_gpu_end_watches(void) {
     for (auto& entry : rt_gpu_watches) {
+        auto block = entry.second;
+        if (rt_gpu_tracking.put(block)) continue;
 #if CUDART_VERSION >= 11020
-        if (rt_gpu_async_alloc_supported())
-            rt_cuda_check(cudaFreeAsync(entry.second, rt_gpu_launch_stream()), "race tracking release");
+        if ((g_rt_gpu_stream_ready || block.bytes > rt_gpu_pool::limit) && rt_gpu_async_alloc_supported())
+            rt_cuda_check(cudaFreeAsync(block.data, block.stream), "race tracking release");
         else
 #endif
-            rt_cuda_check(cudaFree(entry.second), "race tracking release");
+            rt_cuda_check(cudaFree(block.data), "race tracking release");
     }
     rt_gpu_watches.clear();
 }
@@ -357,7 +369,7 @@ template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, b
         }
     }
     auto watch = rt_gpu_watches.find(buffer.base());
-    rt_gpu_access* access = watch == rt_gpu_watches.end() ? NULL : watch->second + buffer.offset;
+    rt_gpu_access* access = watch == rt_gpu_watches.end() ? NULL : (rt_gpu_access*)watch->second.data + buffer.offset;
 #ifdef TRUX_GPU_DEBUG
     if (!rt_gpu_debug_fault) {
         rt_cuda_check(cudaMalloc((void**)&rt_gpu_debug_fault, sizeof(rt_gpu_fault)), "debug allocation");

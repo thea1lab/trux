@@ -45,6 +45,40 @@ int main(int argc, char** argv) {
         rt_gpu_workspace_int(a, INT64_C(2305843009213693953));
         return 1;
     }
+    if (argc > 1 && strcmp(argv[1], "recycled") == 0) {
+        rt_gpu_scope scope;
+        auto first = rt_gpu_alloc_int(64);
+        auto stale = rt_gpu_slice(first, 1, 2);
+        rt_gpu_free(first);
+        auto next = rt_gpu_alloc_int(64);
+        if (first.data != next.data || first.id == next.id) return 14;
+        rt_gpu_validate(stale);
+        return 15;
+    }
+    if (argc == 1) {
+        rt_gpu_scope scope;
+        auto data = rt_gpu_alloc_int(64);
+        rt_gpu_watch(data);
+        auto tracking = rt_gpu_arg(data, true).access;
+        rt_cuda_check(cudaMemset(tracking, 1, 512), "dirty tracking");
+        rt_gpu_end_watches();
+        rt_gpu_watch(data);
+        auto reused = rt_gpu_arg(data, true).access;
+        if (reused != tracking) return 16;
+        rt_gpu_access word;
+        rt_cuda_check(cudaMemcpy(&word, reused, sizeof(word), cudaMemcpyDeviceToHost), "inspect tracking");
+        if (word) return 17;
+        rt_gpu_end_watches();
+        rt_gpu_buffer_int blocks[20];
+        for (auto& block : blocks) block = rt_gpu_alloc_int(262144);
+        for (auto& block : blocks) rt_gpu_free(block);
+        if (rt_gpu_buffers.retained != rt_gpu_pool::limit || rt_gpu_buffers.count != 8) return 18;
+        rt_gpu_useStream("other");
+        auto fresh = rt_gpu_alloc_int(262144);
+        if (rt_gpu_buffers.count != 8) return 19;
+        rt_gpu_free(fresh);
+    }
+    if (rt_gpu_buffers.retained || rt_gpu_tracking.retained) return 20;
     // Repeated top-level calls must release streams, events, pinned
     // staging, and all allocations. No explicit wait orders these views.
     if (argc == 1) for (int round = 0; round < 4; ++round) {
@@ -139,6 +173,7 @@ int main(int argc, char** argv) {
 		t.Fatalf("compile worker: %v\n%s", err, out)
 	}
 	for mode, want := range map[string]string{
+		"recycled": "GPU buffer already freed",
 		"overflow": "allocation size overflow",
 		"stale":    "gpu.ready requires a completed request",
 		"unused":   "gpu.ready requires a completed request",

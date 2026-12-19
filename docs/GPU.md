@@ -41,8 +41,22 @@ Assigning a buffer shares the allocation. The runtime conservatively keeps buffe
 the function returns. A buffer stored in a struct, collection or through a pointer can live until the outermost
 host call returns. In a long-running loop, reuse these buffers or call `gpu.free` after their last use.
 
-`gpu.free` releases memory early and cancels automatic cleanup for that allocation. Subsequent launches,
+`gpu.free` invalidates the allocation immediately and cancels automatic cleanup for that handle. Subsequent launches,
 copies or frees through any alias fail. Mounted tensors are read-only. The runtime owns them and worker workspaces.
+
+### Reusing device memory
+
+Outside HTTP workers, each host thread keeps two small pools for the duration
+of the outermost call. One stores released data buffers and the other stores
+race tracking buffers. Each pool holds at most 16 blocks and 16 MiB. A block
+must match both the requested byte count and the CUDA stream that last used
+it. Stream order protects earlier work that may still be running.
+
+Every allocation gets a fresh ID, even if CUDA storage comes from the pool.
+A stale handle fails its ID check before use. Tracking words are cleared
+on every launch. Data from `gpu.alloc` still needs initialization before
+reading. The runtime releases both pools on return and can drop cached
+blocks before retrying a failed allocation.
 
 ### Bounds checks, compiler proofs, and runtime race detection
 
