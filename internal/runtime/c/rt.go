@@ -1012,6 +1012,114 @@ static RT_UNUSED rt_string rt_string_clone(rt_arena* arena, rt_string value) {
     return RT_LIT(rt_string, data, value.len);
 }
 
+typedef struct trux_string_builder {
+    uint8_t* data;
+    size_t len;
+    size_t cap;
+} trux_string_builder;
+
+static RT_UNUSED void rt_string_builder_free(void* raw) {
+    trux_string_builder* b = (trux_string_builder*)raw;
+    if (b != NULL) {
+        free(b->data);
+        b->data = NULL;
+        b->len = 0;
+        b->cap = 0;
+    }
+}
+
+static RT_UNUSED trux_string_builder* rt_string_builder_new(rt_arena* arena) {
+    trux_string_builder* b = (trux_string_builder*)rt_arena_alloc(arena, sizeof(trux_string_builder));
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+    rt_list_allocation* node = (rt_list_allocation*)malloc(sizeof(rt_list_allocation));
+    if (node == NULL) {
+        rt_runtime_fail("allocation failed");
+    }
+    rt_arena_track_list(arena, node, b, rt_string_builder_free);
+    return b;
+}
+
+static RT_UNUSED void rt_string_builder_reserve(trux_string_builder* b, size_t needed) {
+    if (needed <= b->cap) {
+        return;
+    }
+    size_t next_cap = b->cap == 0 ? 64 : b->cap;
+    while (next_cap < needed) {
+        if (next_cap > SIZE_MAX / 2) {
+            next_cap = needed;
+            break;
+        }
+        next_cap *= 2;
+    }
+    uint8_t* next = (uint8_t*)realloc(b->data, next_cap);
+    if (next == NULL) {
+        rt_runtime_fail("allocation failed");
+    }
+    b->data = next;
+    b->cap = next_cap;
+}
+
+static RT_UNUSED void rt_string_builder_append(rt_arena* arena, trux_string_builder* b, rt_string value) {
+    (void)arena;
+    if (b == NULL) {
+        rt_runtime_fail("nil string builder");
+    }
+    if (value.len == 0) {
+        return;
+    }
+    rt_check_string(value);
+    if (b->len > SIZE_MAX - value.len) {
+        rt_runtime_fail("string builder size overflow");
+    }
+    size_t next_len = b->len + value.len;
+    rt_string_builder_reserve(b, next_len);
+    memcpy(b->data + b->len, value.data, value.len);
+    b->len = next_len;
+}
+
+static RT_UNUSED rt_string rt_string_builder_build(rt_arena* arena, trux_string_builder* b) {
+    if (b == NULL) {
+        rt_runtime_fail("nil string builder");
+    }
+    if (b->len == 0) {
+        return RT_LIT(rt_string, NULL, 0);
+    }
+    uint8_t* data = (uint8_t*)rt_arena_alloc(arena, b->len);
+    memcpy(data, b->data, b->len);
+    return RT_LIT(rt_string, data, b->len);
+}
+
+static RT_UNUSED int64_t rt_string_builder_len(rt_arena* arena, trux_string_builder* b) {
+    (void)arena;
+    if (b == NULL) {
+        rt_runtime_fail("nil string builder");
+    }
+    return rt_checked_len_i64(b->len);
+}
+
+static RT_UNUSED void rt_string_builder_reset(rt_arena* arena, trux_string_builder* b) {
+    (void)arena;
+    if (b == NULL) {
+        rt_runtime_fail("nil string builder");
+    }
+    b->len = 0;
+}
+
+static RT_UNUSED trux_string_builder* rt_string_builder_clone(rt_arena* arena, trux_string_builder* b) {
+    if (b == NULL) {
+        return NULL;
+    }
+    trux_string_builder* copy = rt_string_builder_new(arena);
+    if (b->len > 0) {
+        rt_string_builder_reserve(copy, b->len);
+        memcpy(copy->data, b->data, b->len);
+        copy->len = b->len;
+    }
+    return copy;
+}
+
 static RT_UNUSED rt_string rt_string_index(rt_string value, int64_t index) {
     rt_check_string(value);
     size_t checked = rt_check_index(value.len, index);
@@ -1907,6 +2015,65 @@ static thread_local rt_gpu_fault* rt_gpu_debug_fault;
 // parameter may alias an output, regardless of argument evaluation order.
 typedef unsigned long long rt_gpu_access;
 static thread_local std::unordered_map<void*, rt_gpu_access*> rt_gpu_watches;
+
+static RT_UNUSED bool rt_gpu_i64_try_add(int64_t a, int64_t b, int64_t* out) {
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
+        return false;
+    }
+    *out = a + b;
+    return true;
+}
+
+static RT_UNUSED bool rt_gpu_i64_try_mul(int64_t a, int64_t b, int64_t* out) {
+    if (a == 0 || b == 0) {
+        *out = 0;
+        return true;
+    }
+    if ((a == -1 && b == INT64_MIN) || (b == -1 && a == INT64_MIN)) {
+        return false;
+    }
+    if (a > 0) {
+        if (b > 0) {
+            if (a > INT64_MAX / b) return false;
+        } else if (b < INT64_MIN / a) {
+            return false;
+        }
+    } else {
+        if (b > 0) {
+            if (a < INT64_MIN / b) return false;
+        } else if (a < INT64_MAX / b) {
+            return false;
+        }
+    }
+    *out = a * b;
+    return true;
+}
+
+static RT_UNUSED bool rt_gpu_stride_fits(int64_t major, int64_t minor, int64_t minor_dim) {
+    if (minor_dim <= 1) {
+        return major != 0;
+    }
+    if (minor == 0 || major == 0) {
+        return false;
+    }
+    uint64_t abs_major = major < 0 ? (uint64_t)(-(major + 1)) + 1u : (uint64_t)major;
+    uint64_t abs_minor = minor < 0 ? (uint64_t)(-(minor + 1)) + 1u : (uint64_t)minor;
+    return abs_major / abs_minor >= (uint64_t)minor_dim;
+}
+
+static RT_UNUSED bool rt_gpu_2d_independent(int64_t row_stride, int64_t col_stride, int64_t dim_y, int64_t dim_x) {
+    if (dim_y <= 0 || dim_x <= 0) {
+        return true;
+    }
+    if (dim_y == 1) {
+        return dim_x == 1 || col_stride != 0;
+    }
+    if (dim_x == 1) {
+        return row_stride != 0;
+    }
+    return rt_gpu_stride_fits(row_stride, col_stride, dim_x) ||
+           rt_gpu_stride_fits(col_stride, row_stride, dim_y);
+}
 
 #if CUDART_VERSION >= 11020
 static bool rt_gpu_async_alloc_supported(void) {

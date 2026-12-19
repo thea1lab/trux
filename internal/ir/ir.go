@@ -26,9 +26,11 @@ type Program struct {
 }
 
 type Func struct {
-	Independent  bool            `json:",omitempty"`
-	RowStride    string          `json:",omitempty"`
-	BufferWrites map[string]bool `json:",omitempty"`
+	Independent  bool                `json:",omitempty"`
+	RowStride    string              `json:",omitempty"`
+	AccessProofs []KernelAccessProof `json:",omitempty"`
+	TrackReason  string              `json:",omitempty"`
+	BufferWrites map[string]bool     `json:",omitempty"`
 	Name         string
 	Pos          token.Position
 	Kernel       bool
@@ -868,6 +870,19 @@ func (e *JWTCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*JWTCallExpr) exprNode() {}
 
+type StringsCallExpr struct {
+	Kind   types.StringsCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *StringsCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *StringsCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*StringsCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Path   Expr
 	Typ    ast.Type
@@ -1252,7 +1267,7 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 	}
 
 	if fn.Kernel {
-		out.Independent, out.RowStride = b.accesses.independent(out)
+		b.accesses.analyze(out)
 	}
 	return out, nil
 }
@@ -1808,6 +1823,13 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &JWTCallExpr{Kind: jwtSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if stringsSig, ok := b.info.StringsCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &StringsCallExpr{Kind: stringsSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

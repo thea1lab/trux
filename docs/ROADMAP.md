@@ -1,6 +1,6 @@
 # Trux engineering roadmap
 
-The P0 pointer lifetime fixes and MEM-03 loop temporary reclamation are complete. The optimized block example now prints `42` instead of reading an out-of-scope C local, indirect pointer and string parameter stores copy into durable storage, and updating a scalar struct field in the 128-iteration slice benchmark now uses 2.2 MiB instead of 128.9 MiB.
+All P0 and P1 items (pointer lifetimes, loop temporary reclamation, string construction, and GPU access tracking) are complete. The optimized block example now prints `42`, updating a scalar struct field in the 128-iteration slice benchmark uses 2.2 MiB instead of 128.9 MiB, building a 16,000-byte string with `strings.Builder` uses 1.2 MiB instead of 123.1 MiB, and `dst[i + base] = i` on the GPU dropped from 309 to 68 microseconds per launch.
 
 We can keep the C and CUDA backends and the [arena memory model](ARENAS.md). The next priorities are predictable memory use, numeric conversions and types, GPU performance, and the standard library.
 
@@ -105,7 +105,7 @@ The [chunk reuse test](../internal/codegen/c/c_test.go#L2094) verifies that 128 
 
 ### String construction
 
-- [ ] MEM-04. Add a string builder with geometric capacity growth and use it in [transformer token decoding](../examples/projects/tiny_transformer/main.tx#L709).
+- [x] MEM-04. Add a string builder with geometric capacity growth and use it in [transformer token decoding](../examples/projects/tiny_transformer/main.tx#L710).
 
 Save this as `string.tx` to measure repeated concatenation.
 
@@ -131,13 +131,16 @@ for n in 4000 8000 16000; do
 done
 ```
 
-| Final length in bytes | Peak resident memory |
-| ---: | ---: |
-| 4,000 | 8.8 MiB |
-| 8,000 | 31.5 MiB |
-| 16,000 | 123.1 MiB |
+| Final length in bytes | Original `+` peak memory | `strings.Builder` peak memory |
+| ---: | ---: | ---: |
+| 4,000 | 8.8 MiB | 1.5 MiB |
+| 8,000 | 31.5 MiB | 1.5 MiB |
+| 16,000 | 123.1 MiB | 1.2 MiB |
+| 64,000 | not measured | 1.7 MiB |
+| 256,000 | not measured | 1.8 MiB |
+| 1,048,576 | not measured | 3.3 MiB |
 
-[Concatenation](../internal/runtime/c/rt.go#L983) copies the entire prefix on every append. The arena retains the old prefixes, so doubling the output roughly quadruples peak memory. Compare the builder against this baseline. Verify identical contents and linear growth in allocated bytes. Document the cost of repeated `+` in the [memory guide](../website/content/docs/guide/memory.md#L18).
+[Concatenation](../internal/runtime/c/rt.go#L983) copies the entire prefix on every append and retains earlier prefixes in the arena. We added the `strings` standard library package with an arena-tracked, geometrically growing [`trux_string_builder`](../internal/runtime/c/rt.go#L1031) (`strings.builder`, `strings.append`, `strings.build`, `strings.len`, `strings.reset`), switched [`decodeTokens`](../examples/projects/tiny_transformer/main.tx#L710) to use it, and documented the cost of repeated `+` in the [memory guide](../website/content/docs/guide/memory.md#L22). The [builder codegen test](../internal/codegen/c/c_test.go#L2337) checks exact output equality with `+`, direct return allocation into `trux_result_arena`, loop rewinding when appending temporary strings, and `reset`/`clone` lifetimes, and `make transformer` matched all 7,540 reference values with zero text mismatches.
 
 ### Additional memory work
 
@@ -151,20 +154,20 @@ These are follow-up investigations. Measure the impact before choosing limits or
 
 ## P1 GPU access tracking
 
-- [ ] GPU-01. Extend the [independent index analysis](../internal/ir/kernel.go#L36) to recognize safe offsets, strides, rows and batch offsets.
+- [x] GPU-01. Extend the [independent index analysis](../internal/ir/kernel.go#L501) to recognize safe offsets, strides, rows and batch offsets.
 
-We compared two kernels with the same output. The compiler proved that the first kernel writes distinct elements. The second used [runtime tracking](../internal/runtime/c/rt.go#L1923) even when the caller passed zero for `base`.
+We compared two kernels with the same output on the GTX 1660 using the [comparison program](#gpu-comparison-program). Before the change, the compiler proved that `dst[i] = i` writes distinct elements while `dst[i + base] = i` fell back to [runtime tracking](../internal/runtime/c/rt.go#L2090) even when `base` was zero.
 
-| Store | Median time per launch |
-| --- | ---: |
-| `dst[i] = i` | 55 microseconds |
-| `dst[i + base] = i` with `base = 0` | 309 microseconds |
+| Store | Original median time per launch | Median time after fix |
+| --- | ---: | ---: |
+| `dst[i] = i` | 55 microseconds | 72 microseconds |
+| `dst[i + base] = i` with `base = 0` | 309 microseconds | 68 microseconds |
 
-The second path took about 5.6 times as long. The comparison includes the extra arithmetic and tracking. Tracking uses one 64-bit word per watched element, initializes the words and uses atomic operations to record access.
+The [affine index analyzer](../internal/ir/kernel.go#L501) now normalizes thread-invariant polynomials across `let` bindings, recognizing 1D offsets (`i + base`), strides (`i * stride`), batch offsets (`batch * size + i`), and 2D row/column/padded/batch layouts (`row * width + col`, `col * height + row`, `batch * size + row * width + col`). [Launch emission](../internal/codegen/c/c.go#L1685) emits overflow-safe host guards (`stride != 0`, [`rt_gpu_2d_independent`](../internal/runtime/c/rt.go#L2064), and writable-buffer alias checks) and keeps runtime tracking whenever proof fails or a guard is false. Verified by [IR independence tests](../internal/ir/ir_test.go#L758), [launch guard tests](../internal/codegen/c/gpu_test.go#L95), and both debug and optimized CUDA runs of [`TestGPUBufferSafety` and `TestGPUAffineAccessSafety`](../cmd/trux/gpu_safety_test.go#L303).
 
-Use the [comparison program](#gpu-comparison-program) to repeat the measurement. Check stride, dimensions, integer overflow and buffer aliases before skipping tracking. Retain runtime checks whenever the compiler lacks proof. Run the [GPU safety tests](../cmd/trux/gpu_safety_test.go) in both debug and optimized modes, including overlapping accesses and aliases.
+- [x] GPU-02. Explain why each launch needs tracking and which runtime conditions enable the faster path. Update [GPU documentation](GPU.md) and [known limits](OPEN_ISSUES.md) to distinguish bounds checks, compiler proofs and runtime race detection.
 
-- [ ] GPU-02. Explain why each launch needs tracking and which runtime conditions enable the faster path. Update [GPU documentation](GPU.md) and [known limits](OPEN_ISSUES.md) to distinguish bounds checks, compiler proofs and runtime race detection.
+[`Func.ExplainSafety`](../internal/ir/kernel.go#L259) records the exact reason a kernel stays tracked or the runtime stride and alias conditions that enable its fast path, verified by [the IR explanation tests](../internal/ir/ir_test.go#L758). [GPU.md](GPU.md#bounds-checks-compiler-proofs-and-runtime-race-detection) and [OPEN_ISSUES.md](OPEN_ISSUES.md#what-trux-checks) now separate bounds checks, compiler independence proofs with launch guards, and runtime race detection.
 
 ## Compiler and language work
 
@@ -203,12 +206,12 @@ Use the [comparison program](#gpu-comparison-program) to repeat the measurement.
 
 Keep explicit device buffers, transfers, synchronization and automatic local cleanup. Preserve bounds checks, invalidated alias checks, read-only mounted weights and the HTTP worker's pinned workspaces and streams.
 
-- [ ] GPU-03. Benchmark the CNN and transformer with LANG-02. [GPU buffers](../internal/runtime/c/rt.go#L1758) currently use `double` and `int64_t`. One million floats take 8 MB today and would take 4 MB with `float32`. Measure accuracy and throughput separately.
+- [ ] GPU-03. Benchmark the CNN and transformer with LANG-02. [GPU buffers](../internal/runtime/c/rt.go#L1866) currently use `double` and `int64_t`. One million floats take 8 MB today and would take 4 MB with `float32`. Measure accuracy and throughput separately.
 - [ ] GPU-04. Add device functions for reusable kernel logic and reject host-only operations in those functions.
 - [ ] GPU-05. Add reductions for sum, maximum and argmax. Test partial blocks and define how argmax resolves ties.
 - [ ] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
 - [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
-- [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1676) to recognize overlapping ranges before relying on different addresses.
+- [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.
 - [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
 - [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
 - [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.

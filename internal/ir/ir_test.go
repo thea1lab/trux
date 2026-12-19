@@ -754,3 +754,152 @@ func main() int {
 		})
 	}
 }
+
+func TestKernelAffineIndependenceAndExplanations(t *testing.T) {
+	t.Run("1d", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			body        string
+			fast        bool
+			wantExplain string
+		}{
+			{"direct", "dst[i] = i", true, "no runtime guards needed"},
+			{"offset", "dst[i + base] = i", true, "no runtime guards needed"},
+			{"commuted_offset", "dst[base + i] = dst[i + base] + 1", true, "no runtime guards needed"},
+			{"sub_offset", "dst[i - base] = i", true, "no runtime guards needed"},
+			{"const_stride", "dst[i * 2 + base] = i", true, "no runtime guards needed"},
+			{"param_stride", "dst[i * stride] = i", true, "stride != 0"},
+			{"batch_offset", "let off int = batch * size\n dst[off + i] = i", true, "no runtime guards needed"},
+			{"batch_and_stride", "dst[batch * size + i * stride + base] = i", true, "stride != 0"},
+			{"constant_index", "dst[base] = i", false, "does not depend on thread coordinate"},
+			{"cancelled_coord", "dst[i - i + base] = i", false, "does not depend on thread coordinate"},
+			{"mismatched_read_write", "dst[i + base] = dst[i] + 1", false, "different index expressions"},
+			{"nonlinear", "dst[i * i] = i", false, "non-linear product"},
+			{"reassigned_base", "base = 0\n dst[i + base] = i", false, "reassigned or shadowed"},
+			{"modulo", "dst[(i + base) % 4] = i", false, "non-affine operator"},
+			{"data_dependent", "let idx int = src[i]\n dst[idx] = i", false, "non-affine or buffer-dependent"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				src := mustParse(t, `package main
+import "gpu"
+kernel func f(i int, dst gpu.Buffer[int], src gpu.Buffer[int], base int, stride int, batch int, size int) {
+`+tc.body+`
+}
+func main() int {
+  let dst gpu.Buffer[int] = gpu.alloc(16)
+  let src gpu.Buffer[int] = gpu.alloc(16)
+  gpu.launch1d(f, 4, dst, src, 0, 1, 0, 4)
+  return 0
+}`)
+				info, err := semtypes.Check(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				program, err := Build(src, info)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k := program.Kernels[0]
+				if k.Independent != tc.fast {
+					t.Fatalf("independent = %v, want %v (%s)", k.Independent, tc.fast, k.ExplainSafety())
+				}
+				explain := k.ExplainSafety()
+				if tc.fast && tc.wantExplain == "no runtime guards needed" {
+					// This kernel has two buffer parameters (dst, src), so alias check applies.
+					if !containsAll(explain, "fast path when", "do not alias") {
+						t.Fatalf("explain = %q", explain)
+					}
+					return
+				}
+				if !containsAll(explain, tc.wantExplain) {
+					t.Fatalf("explain = %q, want substring %q", explain, tc.wantExplain)
+				}
+			})
+		}
+	})
+
+	t.Run("2d", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			body        string
+			fast        bool
+			wantExplain string
+		}{
+			{"row_major_offset", "dst[batch * size + row * width + col] = row", true, "2D strides (row: width, col: 1)"},
+			{"shifted_row_col", "dst[(row + 1) * width + (col + 2)] = row", true, "2D strides (row: width, col: 1)"},
+			{"col_major", "dst[col * height + row] = col", true, "2D strides (row: 1, col: height)"},
+			{"strided_2d", "dst[(row * width + col) * 2] = row", true, "2D strides (row: 2 * width, col: 2)"},
+			{"missing_row", "dst[col + batch] = col", false, "must depend on both"},
+			{"missing_col", "dst[row * width] = row", false, "must depend on both"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				src := mustParse(t, `package main
+import "gpu"
+kernel func f(row int, col int, dst gpu.Buffer[int], width int, height int, batch int, size int) {
+`+tc.body+`
+}
+func main() int {
+  let dst gpu.Buffer[int] = gpu.alloc(32)
+  gpu.launch2d(f, 2, 2, dst, 2, 2, 0, 4)
+  return 0
+}`)
+				info, err := semtypes.Check(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				program, err := Build(src, info)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k := program.Kernels[0]
+				if k.Independent != tc.fast {
+					t.Fatalf("independent = %v, want %v (%s)", k.Independent, tc.fast, k.ExplainSafety())
+				}
+				if !containsAll(k.ExplainSafety(), tc.wantExplain) {
+					t.Fatalf("explain = %q, want %q", k.ExplainSafety(), tc.wantExplain)
+				}
+			})
+		}
+	})
+
+	t.Run("raw_launch", func(t *testing.T) {
+		src := mustParse(t, `package main
+import "gpu"
+kernel func raw(dst gpu.Buffer[int]) {
+  dst[0] = 1
+}
+func main() int {
+  let dst gpu.Buffer[int] = gpu.alloc(4)
+  gpu.launch(raw, 1, 1, 1, 1, 1, 1, dst)
+  return 0
+}`)
+		info, err := semtypes.Check(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		program, err := Build(src, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := program.Kernels[0]
+		if k.Independent || !containsAll(k.ExplainSafety(), "tracked:", "injected launch coordinates") {
+			t.Fatalf("raw kernel safety = %v %q", k.Independent, k.ExplainSafety())
+		}
+	})
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

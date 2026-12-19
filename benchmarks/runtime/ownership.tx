@@ -1,5 +1,7 @@
 package main
 
+import "strings"
+
 type Box struct {
   xs list[int]
   label string
@@ -141,5 +143,15 @@ func main() int {
     }
   }
   assert(state.saved[0] == 703, "escaped slice field survives loop")
+  let sb *strings.Builder = strings.builder()
+  for let i int = 0; i < 64; i = i + 1 {
+    let piece string = "a" + "b"
+    strings.append(sb, piece)
+  }
+  let built string = strings.build(sb)
+  assert(len(built) == 128 && strings.len(sb) == 128, "string builder output")
+  strings.reset(sb)
+  strings.append(sb, "ok")
+  assert(strings.build(sb) == "ok" && len(built) == 128, "string builder reset preserves previous string")
   return 0
 }

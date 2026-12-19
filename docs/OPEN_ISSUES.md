@@ -5,9 +5,17 @@
 - The compiler tracks nested collection fields separately across copies, branches and loops. It rejects stores
   that would give a writable pointer access to a borrowed collection. Taking the address of one field leaves
   its siblings independent. If ownership is unclear, use `clone`.
-- Kernel reads and writes check the buffer length, including in optimized builds. Use `trux run --debug file.tx`
-  for the first failing source line, index and length. A freed buffer stays invalid through all aliases, even if
-  a later allocation gets the same device address. Mounted tensors are read-only.
+- GPU buffer safety combines three separate checks:
+  - **Bounds checks** run on every kernel read and write, including in optimized builds (`trux run --debug file.tx`
+    prints the failing source line, index and length).
+  - **Compiler independence proofs** analyze `gpu.launch1d` and `gpu.launch2d` kernels for single injective affine
+    indices per writable buffer (offsets, strides, rows, columns and batch offsets) and emit runtime stride and
+    writable-buffer alias guards to select the untracked fast path.
+  - **Runtime race detection** runs automatically whenever the compiler cannot prove independence (raw `gpu.launch`,
+    non-affine or loop-varying indices, or distinct read/write indices on one buffer) or when a launch-time stride or
+    alias guard fails.
+- A freed buffer stays invalid through all aliases, even if a later allocation gets the same device address. Mounted
+  tensors are read-only.
 - HTTP workers keep in-place GPU results. They can skip downloading a fully uploaded input when no kernel
   argument can write it. After `gpu.finish`, read the result with `gpu.ready` in the continuation. The workspace
   must belong to the completed request.
@@ -35,8 +43,10 @@ Omit `--gpu` to run without CUDA. Change the upload size with `--upload-kib`.
 
 ## Remaining limits
 
-- A bounds check cannot tell whether two threads race on a valid index. Write independent elements or swap
-  input and output buffers between launches. Use `gpu.sync()` or copy back before relying on an optimized launch.
+- Bounds checks alone do not detect races between threads on valid indices; runtime race detection catches races
+  within a launch whenever the compiler cannot prove thread-independent writes or a launch guard fails. Kernels that
+  write multiple elements per thread inside a loop (such as row reductions or softmax) still use runtime race tracking
+  even when rows are disjoint. Use `gpu.sync()` or copy back before relying on an optimized launch.
 - Local GPU buffers now have automatic cleanup. Buffers stored in structs, collections or through pointers
   can live until the outermost host call returns. Reuse them or release them early in long-running loops.
 - Ownership checks are conservative for returned collections and indirect stores. A safe program can still

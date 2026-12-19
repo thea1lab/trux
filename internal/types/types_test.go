@@ -1953,3 +1953,37 @@ func main() int { return 0 }`
 		}
 	}
 }
+
+func TestCheckStringsBuilder(t *testing.T) {
+	src := `package main
+import "strings"
+
+func addPart(b *strings.Builder, part string) int {
+    strings.append(b, part)
+    return strings.len(b)
+}
+
+func main() int {
+    let b *strings.Builder = strings.builder()
+    let n int = addPart(b, "hi")
+    let out string = strings.build(b)
+    strings.reset(b)
+    print(n, " ", out)
+    return 0
+}`
+	if _, err := Check(mustParseOrLoadProgram(t, src)); err != nil {
+		t.Fatalf("valid strings.Builder rejected: %v", err)
+	}
+	for _, bad := range []struct {
+		expr string
+		want string
+	}{
+		{`let b strings.Builder = strings.Builder{}`, "cannot instantiate strings.Builder directly"},
+		{`let b *strings.Builder = new(strings.Builder)`, "cannot allocate strings.Builder with new"},
+	} {
+		src := "package main\nimport \"strings\"\nfunc main() int {\n" + bad.expr + "\nreturn 0\n}"
+		if _, err := Check(mustParseOrLoadProgram(t, src)); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Fatalf("%q: got %v, want %q", bad.expr, err, bad.want)
+		}
+	}
+}

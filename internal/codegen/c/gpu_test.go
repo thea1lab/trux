@@ -91,3 +91,73 @@ func main() int {
 		t.Fatalf("got %d iteration scopes, want one for the outer allocation", count)
 	}
 }
+
+func TestGPUAffineLaunchGuards(t *testing.T) {
+	src := mustGenerateC(t, `package main
+import "gpu"
+
+kernel func offset(i int, dst gpu.Buffer[int], base int) {
+    dst[i + base] = i
+}
+
+kernel func strided(i int, dst gpu.Buffer[int], stride int) {
+    dst[i * stride] = i
+}
+
+kernel func addPair(i int, a gpu.Buffer[int], b gpu.Buffer[int], out gpu.Buffer[int]) {
+    out[i] = a[i] + b[i]
+}
+
+kernel func rows2d(row int, col int, dst gpu.Buffer[int], width int) {
+    dst[row * width + col] = row
+}
+
+func runOffset(dst gpu.Buffer[int], base int) int {
+    gpu.launch1d(offset, 4, dst, base)
+    return 0
+}
+
+func runStrided(dst gpu.Buffer[int], stride int) int {
+    gpu.launch1d(strided, 4, dst, stride)
+    return 0
+}
+
+func runAddPair(a gpu.Buffer[int], out gpu.Buffer[int]) int {
+    gpu.launch1d(addPair, 4, a, a, out)
+    return 0
+}
+
+func runRows2d(dst gpu.Buffer[int], width int) int {
+    gpu.launch2d(rows2d, 2, 2, dst, width)
+    return 0
+}
+
+func main() int {
+    let a gpu.Buffer[int] = gpu.alloc(8)
+    let out gpu.Buffer[int] = gpu.alloc(8)
+    runOffset(out, 0)
+    runStrided(out, 2)
+    runAddPair(a, out)
+    runRows2d(out, 4)
+    return 0
+}`)
+	offsetBody := generatedFunctionBody(t, src, "runOffset")
+	if !strings.Contains(offsetBody, "trux_k_6_offset<false><<<") || strings.Contains(offsetBody, "rt_gpu_watch(") {
+		t.Fatalf("single-buffer offset launch should use untracked fast path directly:\n%s", offsetBody)
+	}
+	stridedBody := generatedFunctionBody(t, src, "runStrided")
+	if !strings.Contains(stridedBody, "(trux_v_6_stride) != 0") || !strings.Contains(stridedBody, "trux_k_7_strided<false><<<") {
+		t.Fatalf("strided launch should guard stride != 0:\n%s", stridedBody)
+	}
+	addPairBody := generatedFunctionBody(t, src, "runAddPair")
+	if strings.Contains(addPairBody, "(void*)trux_v_1_a.data != (void*)trux_v_1_a.data") {
+		t.Fatalf("read-only buffer aliases should not block fast path:\n%s", addPairBody)
+	}
+	if !strings.Contains(addPairBody, "(void*)trux_v_3_out.data != (void*)trux_v_1_a.data") {
+		t.Fatalf("writable buffer must still guard against read-only buffer alias:\n%s", addPairBody)
+	}
+	rowsBody := generatedFunctionBody(t, src, "runRows2d")
+	if !strings.Contains(rowsBody, "rt_gpu_2d_independent(trux_v_5_width, 1, 2, 2)") {
+		t.Fatalf("2D launch should guard stride with rt_gpu_2d_independent:\n%s", rowsBody)
+	}
+}

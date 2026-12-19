@@ -3,6 +3,7 @@ package main
 import "gpu"
 import "hostmath.tx"
 import "io"
+import "strings"
 import "time"
 
 // The Tiny Shakespeare model is trained only in Python. This program loads the
@@ -707,11 +708,11 @@ func generateGpu(m DeviceModel, s *DeviceScratch, h HostModel, check int) Stats 
 }
 
 func decodeTokens(vocab string, tokens []int, start int, count int) string {
-  let result string = ""
+  let out *strings.Builder = strings.builder()
   for let i int = 0; i < count; i = i + 1 {
-    result = result + vocab[tokens[start + i]]
+    strings.append(out, vocab[tokens[start + i]])
   }
-  return result
+  return strings.build(out)
 }
 
 func printStats(label string, s Stats) int {

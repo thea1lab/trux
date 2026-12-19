@@ -25,6 +25,7 @@ import "csv"
 | [`jwt`](/docs/stdlib/jwt/) | HS256 signing and verification for API authentication |
 | [`http`](/docs/stdlib/http/) | a plaintext HTTP/1.1 server on Linux using liburing |
 | [`gpu`](/docs/stdlib/gpu/) | CUDA device buffers, kernel launches, and thread coordinates |
+| [`strings`](/docs/guide/memory/#building-strings) | growable string builder (`strings.builder`, `append`, `build`, `len`, `reset`) |
 | [`errors`](/docs/guide/errors/) | creating errors with `errors.new` and retrieving messages with `errors.message` |
 
 {{% alert context="info" %}}

@@ -18,6 +18,31 @@ The price is a few ownership rules, below, that the compiler enforces.
 temporaries don't escape an iteration reuses the same memory on every pass, including when it updates scalar struct
 fields or scalar pointers.
 
+## Building strings in a loop {#building-strings}
+
+Repeating `result = result + part` in a loop copies the entire prefix on every pass. Because `result` stays alive across
+iterations, the function frame cannot rewind and retains every intermediate prefix until the function returns, so memory
+grows quadratically with the number of appends.
+
+Use `strings.Builder` when you build a string incrementally. It grows its backing buffer geometrically, copies appended
+bytes immediately (so temporary strings created inside the loop can still rewind), and frees its buffer automatically
+when the owning arena is released.
+
+```trux
+import "strings"
+
+func joinCopies(part string, n int) string {
+  let b *strings.Builder = strings.builder()
+  for let i int = 0; i < n; i = i + 1 {
+    strings.append(b, part)
+  }
+  return strings.build(b)
+}
+```
+
+Use `strings.len(b)` to read the current byte length and `strings.reset(b)` to reuse the buffer's capacity for another
+string. Each `strings.build(b)` returns an independent immutable string.
+
 **Device memory.** GPU buffers live outside host arenas. Trux releases local buffers on return or at the
 end of a loop iteration. See [buffer lifetimes and early release](/docs/guide/gpu/#device-buffers).
 

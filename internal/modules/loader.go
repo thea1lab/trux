@@ -619,6 +619,10 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 					typ.ResolvedName = "trux_jwt_claims"
 					return nil
 				}
+				if typ.Package == "strings" && typ.Name == "Builder" {
+					typ.ResolvedName = "trux_string_builder"
+					return nil
+				}
 				return l.errorInUnit(unit, pos, "package %q has no struct %q", typ.Package, typ.Name)
 			}
 			var private *structInfo
@@ -685,6 +689,9 @@ func (l *loader) directExportingStructPackage(unit *fileUnit, name string, ctx r
 			}
 			if packageName == "jwt" && name == "Claims" {
 				return "jwt", true
+			}
+			if packageName == "strings" && name == "Builder" {
+				return "strings", true
 			}
 			continue
 		}

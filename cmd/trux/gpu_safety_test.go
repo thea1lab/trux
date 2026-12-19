@@ -299,3 +299,135 @@ int main() {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestGPUAffineAccessSafety(t *testing.T) {
+	requireNVCCAndCUDA(t)
+	path := writeTempSource(t, `package main
+import "gpu"
+import "io"
+
+kernel func offsetCopy(i int, dst gpu.Buffer[int], src gpu.Buffer[int], base int) {
+  dst[i + base] = src[i] + 1
+}
+
+kernel func batchFill(i int, dst gpu.Buffer[int], batch int, size int) {
+  let base int = batch * size
+  dst[base + i] = i + 10
+}
+
+kernel func stridedFill(i int, dst gpu.Buffer[int], stride int, base int) {
+  dst[i * stride + base] = i + 1
+}
+
+kernel func padded2d(row int, col int, dst gpu.Buffer[int], stride int) {
+  dst[row * stride + col] = row * 10 + col + 1
+}
+
+kernel func colMajor2d(row int, col int, dst gpu.Buffer[int], height int) {
+  dst[col * height + row] = row * 10 + col + 1
+}
+
+kernel func strided2d(row int, col int, dst gpu.Buffer[int], rs int, cs int) {
+  dst[row * rs + col * cs] = row * 10 + col
+}
+
+kernel func addReadAlias(i int, a gpu.Buffer[int], b gpu.Buffer[int], out gpu.Buffer[int]) {
+  out[i] = a[i] + b[i]
+}
+
+kernel func compoundStride(i int, dst gpu.Buffer[int], a int, b int) {
+  dst[i * (a * b)] = i
+}
+
+func main() int {
+  let mode int = io.readInt()
+  let srcHost []int = make([]int, 8)
+  for let i int = 0; i < 8; i = i + 1 {
+    srcHost[i] = i + 1
+  }
+  let src gpu.Buffer[int] = gpu.from(srcHost)
+  let dst gpu.Buffer[int] = gpu.alloc(16)
+  let alias gpu.Buffer[int] = src
+  let host []int = make([]int, 16)
+
+  if mode == 1 {
+    gpu.launch1d(offsetCopy, 4, alias, src, 1)
+  } else if mode == 2 {
+    gpu.launch1d(stridedFill, 4, dst, 0, 2)
+  } else if mode == 3 {
+    gpu.launch2d(padded2d, 2, 2, dst, 1)
+  } else if mode == 4 {
+    gpu.launch2d(colMajor2d, 2, 2, dst, 1)
+  } else if mode == 5 {
+    gpu.launch2d(strided2d, 4, 3, dst, 3, 2)
+  } else if mode == 6 {
+    gpu.launch1d(compoundStride, 2, dst, 4000000000, 4000000000)
+  } else {
+    gpu.launch1d(offsetCopy, 4, dst, src, 2)
+    gpu.to(dst, host)
+    assert(host[2] == 2 && host[5] == 5, "offset copy")
+
+    gpu.launch1d(batchFill, 4, dst, 2, 4)
+    gpu.to(dst, host)
+    assert(host[8] == 10 && host[11] == 13, "batch fill")
+
+    gpu.launch1d(stridedFill, 4, dst, 2, 1)
+    gpu.to(dst, host)
+    assert(host[1] == 1 && host[3] == 2 && host[7] == 4, "strided fill")
+
+    gpu.launch2d(padded2d, 2, 2, dst, 4)
+    gpu.to(dst, host)
+    assert(host[0] == 1 && host[1] == 2 && host[4] == 11 && host[5] == 12, "padded 2d")
+
+    gpu.launch2d(colMajor2d, 3, 2, dst, 2)
+    gpu.to(dst, host)
+    assert(host[0] == 1 && host[1] == 11 && host[2] == 2 && host[5] == 13, "col major 2d")
+
+    gpu.launch1d(addReadAlias, 4, src, alias, dst)
+    gpu.to(dst, host)
+    assert(host[0] == 2 && host[3] == 8, "read-read alias fast path")
+  }
+  gpu.sync()
+  return 0
+}`)
+	for _, debug := range []bool{true, false} {
+		result, err := compileFile(path, compileOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		src, err := writeGeneratedFiles(dir, "affine", result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(dir, "affine")
+		if err := compileGenerated(src, exe, generatedCompileOptions{UsesCUDA: true, Debug: debug}); err != nil {
+			t.Fatal(err)
+		}
+		for mode, want := range []string{
+			"",
+			"GPU data race at index",
+			"GPU data race at index 2",
+			"GPU data race at index 1",
+			"GPU data race at index 1",
+			"GPU data race at index 6",
+			"trux runtime error: CUDA",
+		} {
+			t.Run(fmt.Sprintf("debug=%t/mode=%d", debug, mode), func(t *testing.T) {
+				err := runExecutable(io.Discard, strings.NewReader(fmt.Sprint(mode, "\n")), exe)
+				if mode == 0 {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if !debug {
+					want = "trux runtime error: CUDA"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("want %q, got %v", want, err)
+				}
+			})
+		}
+	}
+}

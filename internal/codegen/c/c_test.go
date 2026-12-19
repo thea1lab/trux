@@ -2333,3 +2333,54 @@ func main() int {
 		t.Fatalf("program printed %q with status %d", got, status)
 	}
 }
+
+func TestStringsBuilderLinearGrowthAndLifetimes(t *testing.T) {
+	cSource := mustGenerateC(t, `package main
+import "strings"
+
+func buildDirect(n int) string {
+    let b *strings.Builder = strings.builder()
+    for let i int = 0; i < n; i = i + 1 {
+        let part string = "a" + "b"
+        strings.append(b, part)
+    }
+    return strings.build(b)
+}
+
+func cloneBuilder(prefix string) *strings.Builder {
+    let b *strings.Builder = strings.builder()
+    strings.append(b, prefix)
+    return b
+}
+
+func main() int {
+    let built string = buildDirect(200)
+    let concat string = ""
+    for let i int = 0; i < 200; i = i + 1 {
+        concat = concat + "ab"
+    }
+    assert(built == concat, "builder must match concatenation")
+
+    let b *strings.Builder = cloneBuilder("hello")
+    let snap string = strings.build(b)
+    strings.append(b, " world")
+    let full string = strings.build(b)
+    let beforeReset int = strings.len(b)
+    strings.reset(b)
+    strings.append(b, "next")
+    let afterReset string = strings.build(b)
+    print(len(built), " ", snap, " ", full, " ", beforeReset, " ", afterReset)
+    return 0
+}`)
+	body := generatedFunctionBody(t, cSource, "buildDirect")
+	if !strings.Contains(body, "rt_arena_rewind") {
+		t.Fatalf("strings.append of frame temporary should allow loop rewind:\n%s", body)
+	}
+	if !strings.Contains(body, "rt_string_builder_build(trux_result_arena,") {
+		t.Fatalf("direct return of strings.build should allocate in trux_result_arena:\n%s", body)
+	}
+	stdout, _ := compileAndRunGeneratedC(t, cSource)
+	if stdout != "400 hello hello world 11 next\n" {
+		t.Fatalf("stdout = %q, want %q", stdout, "400 hello hello world 11 next\n")
+	}
+}

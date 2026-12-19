@@ -56,6 +56,7 @@ type Info struct {
 	SQLiteCalls   map[*ast.CallExpr]SQLiteCallSig
 	JSONCalls     map[*ast.CallExpr]JSONCallSig
 	JWTCalls      map[*ast.CallExpr]JWTCallSig
+	StringsCalls  map[*ast.CallExpr]StringsCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
@@ -212,6 +213,20 @@ const (
 
 type JWTCallSig struct {
 	Kind JWTCallKind
+}
+
+type StringsCallKind string
+
+const (
+	StringsCallBuilder StringsCallKind = StringsCallKind(stdlib.CallStringsBuilder)
+	StringsCallAppend  StringsCallKind = StringsCallKind(stdlib.CallStringsAppend)
+	StringsCallBuild   StringsCallKind = StringsCallKind(stdlib.CallStringsBuild)
+	StringsCallLen     StringsCallKind = StringsCallKind(stdlib.CallStringsLen)
+	StringsCallReset   StringsCallKind = StringsCallKind(stdlib.CallStringsReset)
+)
+
+type StringsCallSig struct {
+	Kind StringsCallKind
 }
 
 type HTTPCallKind string
@@ -498,6 +513,7 @@ func Check(program *ast.Program) (*Info, error) {
 			SQLiteCalls:   map[*ast.CallExpr]SQLiteCallSig{},
 			JSONCalls:     map[*ast.CallExpr]JSONCallSig{},
 			JWTCalls:      map[*ast.CallExpr]JWTCallSig{},
+			StringsCalls:  map[*ast.CallExpr]StringsCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -514,6 +530,9 @@ func Check(program *ast.Program) (*Info, error) {
 		if imp.Path == "jwt" {
 			c.info.UsesJWT = true
 			c.registerJWTStructs()
+		}
+		if imp.Path == "strings" {
+			c.registerStringsStructs()
 		}
 	}
 
@@ -606,6 +625,17 @@ func (c *checker) registerJWTStructs() {
 		c.info.Structs["trux_jwt_claims"] = StructSig{
 			Name:        "trux_jwt_claims",
 			DisplayName: "jwt.Claims",
+			Fields:      nil,
+			FieldMap:    map[string]ast.Type{},
+		}
+	}
+}
+
+func (c *checker) registerStringsStructs() {
+	if _, ok := c.info.Structs["trux_string_builder"]; !ok {
+		c.info.Structs["trux_string_builder"] = StructSig{
+			Name:        "trux_string_builder",
+			DisplayName: "strings.Builder",
 			Fields:      nil,
 			FieldMap:    map[string]ast.Type{},
 		}
@@ -1750,6 +1780,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		if expr.Type.Package == "jwt" {
 			return nil, typeError(expr.Start, "cannot instantiate %s directly; use jwt functions", expr.Type)
 		}
+		if expr.Type.Package == "strings" {
+			return nil, typeError(expr.Start, "cannot instantiate %s directly; use strings functions", expr.Type)
+		}
 		if err := c.validateType(expr.Start, expr.Type); err != nil {
 			return nil, err
 		}
@@ -1781,6 +1814,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
 	case *ast.NewExpr:
+		if st, ok := expr.ElemType.(*ast.StructType); ok && st.Package == "strings" && st.Name == "Builder" {
+			return nil, typeError(expr.Start, "cannot allocate %s with new; use strings.builder()", expr.ElemType)
+		}
 		if err := c.validateType(expr.Start, expr.ElemType); err != nil {
 			return nil, err
 		}
@@ -2966,6 +3002,9 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 	} else if member.Package == "jwt" {
 		c.info.UsesJWT = true
 		c.info.JWTCalls[expr] = JWTCallSig{Kind: JWTCallKind(member.Kind)}
+	} else if member.Package == "strings" {
+		c.registerStringsStructs()
+		c.info.StringsCalls[expr] = StringsCallSig{Kind: StringsCallKind(member.Kind)}
 	} else if member.Package == "math" {
 		c.info.MathCalls[expr] = MathCallSig{Kind: MathCallKind(member.Kind)}
 	} else {
@@ -3338,6 +3377,10 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 			c.info.UsesJWT = true
 			c.registerJWTStructs()
 			typ.ResolvedName = "trux_jwt_claims"
+		}
+		if typ.Package == "strings" && typ.Name == "Builder" {
+			c.registerStringsStructs()
+			typ.ResolvedName = "trux_string_builder"
 		}
 		sig, ok := c.info.Structs[typ.TargetName()]
 		if !ok {

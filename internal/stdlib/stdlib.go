@@ -155,6 +155,11 @@ const (
 	CallJWTGetInt             CallKind = "jwtGetInt"
 	CallJWTGetBool            CallKind = "jwtGetBool"
 	CallJWTGetFloat           CallKind = "jwtGetFloat"
+	CallStringsBuilder        CallKind = "stringsBuilder"
+	CallStringsAppend         CallKind = "stringsAppend"
+	CallStringsBuild          CallKind = "stringsBuild"
+	CallStringsLen            CallKind = "stringsLen"
+	CallStringsReset          CallKind = "stringsReset"
 )
 
 type ResultOrigin string
@@ -219,6 +224,8 @@ var (
 	JSONMapType    = &ast.MapType{Key: ast.StringType, Value: ast.StringType}
 
 	JWTClaimsType = &ast.PointerType{Elem: &ast.StructType{Name: "Claims", Package: "jwt", ResolvedName: "trux_jwt_claims"}}
+
+	StringsBuilderType = &ast.PointerType{Elem: &ast.StructType{Name: "Builder", Package: "strings", ResolvedName: "trux_string_builder"}}
 )
 
 var packages = []Package{
@@ -973,6 +980,16 @@ var packages = []Package{
 			{Package: "jwt", Name: "getInt", Kind: CallJWTGetInt, Params: []Param{{Name: "claims", Type: JWTClaimsType}, {Name: "key", Type: ast.StringType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "read an integer claim"},
 			{Package: "jwt", Name: "getBool", Kind: CallJWTGetBool, Params: []Param{{Name: "claims", Type: JWTClaimsType}, {Name: "key", Type: ast.StringType}}, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "read a boolean claim"},
 			{Package: "jwt", Name: "getFloat", Kind: CallJWTGetFloat, Params: []Param{{Name: "claims", Type: JWTClaimsType}, {Name: "key", Type: ast.StringType}}, ReturnType: ast.FloatType, ResultOrigin: ResultOwned, Detail: "read a float claim"},
+		},
+	},
+	{
+		Name: "strings",
+		Members: []Member{
+			{Package: "strings", Name: "builder", Kind: CallStringsBuilder, Params: []Param{}, ReturnType: StringsBuilderType, ResultOrigin: ResultFrameOwned, Detail: "create a new growable string builder"},
+			{Package: "strings", Name: "append", Kind: CallStringsAppend, Params: []Param{{Name: "b", Type: StringsBuilderType}, {Name: "value", Type: ast.StringType}}, StatementOnly: true, Detail: "append a string to a builder"},
+			{Package: "strings", Name: "build", Kind: CallStringsBuild, Params: []Param{{Name: "b", Type: StringsBuilderType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return the accumulated string from a builder"},
+			{Package: "strings", Name: "len", Kind: CallStringsLen, Params: []Param{{Name: "b", Type: StringsBuilderType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return the current byte length of a builder"},
+			{Package: "strings", Name: "reset", Kind: CallStringsReset, Params: []Param{{Name: "b", Type: StringsBuilderType}}, StatementOnly: true, Detail: "clear a builder while keeping its capacity"},
 		},
 	},
 }

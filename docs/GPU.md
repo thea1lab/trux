@@ -40,9 +40,24 @@ host call returns. In a long-running loop, reuse these buffers or call `gpu.free
 `gpu.free` releases memory early and cancels automatic cleanup for that allocation. Subsequent launches,
 copies or frees through any alias fail. Mounted tensors are read-only. The runtime owns them and worker workspaces.
 
-Every kernel access checks the index against the buffer length. Optimized kernels trap on a bad index.
-Use `trux run --debug file.tx` to synchronize each launch and see the source line, index and length.
-Bounds checks cannot detect races between threads accessing the same element.
+### Bounds checks, compiler proofs, and runtime race detection
+
+Trux uses three separate layers to check GPU buffer accesses:
+
+1. **Bounds checks (always on).** Every kernel read and write checks the index against the buffer length, including in
+   optimized builds. Optimized kernels trap on a bad index; `trux run --debug file.tx` synchronizes each launch and
+   prints the failing source line, index, and length.
+2. **Compiler independence proofs and launch guards (fast path).** For `gpu.launch1d` and `gpu.launch2d`, the compiler
+   checks whether every access to each writable buffer uses the same injective affine index in the injected thread
+   coordinates (such as `dst[i]`, `dst[i + base]`, `dst[i * stride]`, `dst[batch * size + i]`, `dst[row * width + col]`,
+   or `dst[col * height + row]`). When the proof succeeds, the launch checks the required runtime conditions before
+   choosing the untracked fast path: non-zero 1D strides, overflow-safe 2D stride separation (`rt_gpu_2d_independent`),
+   and distinct device addresses between each writable buffer and every other buffer argument (read-only inputs may still
+   alias one another).
+3. **Runtime race detection (fallback).** Whenever a kernel uses raw `gpu.launch`, accesses a writable buffer through
+   different or non-affine indices (such as loops over a row or data-dependent subscripts), or fails a runtime stride or
+   alias guard at launch time, the host allocates one 64-bit tracking word per writable element (`rt_gpu_watch`) and the
+   kernel records accesses atomically to trap conflicting writes or read/write races.
 
 Multi-step kernels should keep the device buffers and launch again, instead of copying on every step.
 

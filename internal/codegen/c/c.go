@@ -210,6 +210,16 @@ func exprNeedsFrame(expr ir.Expr) bool {
 			}
 		}
 		return false
+	case *ir.StringsCallExpr:
+		if isDynamicType(expr.Type()) {
+			return true
+		}
+		for _, arg := range expr.Args {
+			if exprNeedsFrame(arg) {
+				return true
+			}
+		}
+		return false
 	case *ir.BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
@@ -511,6 +521,15 @@ func exprPublishesFrame(program *ir.Program, expr ir.Expr, declared map[*ir.Bloc
 			}
 		}
 		return false
+	case *ir.StringsCallExpr:
+		// strings.append copies bytes into the builder's own growable buffer, so
+		// temporary frame strings passed to append do not escape the iteration.
+		for _, arg := range expr.Args {
+			if exprPublishesFrame(program, arg, declared, tainted) {
+				return true
+			}
+		}
+		return false
 	case *ir.BinaryExpr:
 		return exprPublishesFrame(program, expr.Left, declared, tainted) || exprPublishesFrame(program, expr.Right, declared, tainted)
 	case *ir.UnaryExpr:
@@ -648,7 +667,7 @@ func valueReferencesFrame(program *ir.Program, expr ir.Expr, tainted map[*ir.Blo
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *ir.MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr:
+	case *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr:
 		return isDynamicType(expr.Type())
 	case *ir.MathCallExpr:
 		return false
@@ -1090,8 +1109,8 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		}
 		if len(stmt.Values) == 1 {
 			targetArena := e.scratch
-			_, directClone := stmt.Values[0].(*ir.CloneExpr)
-			if directClone {
+			directTarget := allocatesDirectlyInTargetArena(stmt.Values[0])
+			if directTarget {
 				targetArena = resultArena
 			} else if (ast.TypeEqual(stmt.Values[0].Type(), ast.StringType) || isDynamicType(stmt.Values[0].Type())) && !needsReturnCopyOut(stmt.Values[0]) {
 				targetArena = resultArena
@@ -1104,7 +1123,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			}
 			e.writePrelude(out, indent, value.prelude)
 			result := value.value
-			if !directClone && needsReturnCopyOut(stmt.Values[0]) {
+			if !directTarget && needsReturnCopyOut(stmt.Values[0]) {
 				if _, ok := stmt.Values[0].Type().(*ast.TupleType); !ok {
 					result, err = emitClone(stmt.Values[0].Type(), resultArena, result)
 					if err != nil {
@@ -1131,8 +1150,8 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		var fieldInits []string
 		for _, valExpr := range stmt.Values {
 			targetArena := e.scratch
-			_, directClone := valExpr.(*ir.CloneExpr)
-			if directClone {
+			directTarget := allocatesDirectlyInTargetArena(valExpr)
+			if directTarget {
 				targetArena = resultArena
 			} else if (ast.TypeEqual(valExpr.Type(), ast.StringType) || isDynamicType(valExpr.Type())) && !needsReturnCopyOut(valExpr) {
 				targetArena = resultArena
@@ -1143,7 +1162,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			}
 			e.writePrelude(out, indent, val.prelude)
 			res := val.value
-			if !directClone && needsReturnCopyOut(valExpr) {
+			if !directTarget && needsReturnCopyOut(valExpr) {
 				res, err = emitClone(valExpr.Type(), resultArena, res)
 				if err != nil {
 					return err
@@ -1626,6 +1645,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			}
 		}
 		var targets, buffers, guards []string
+		var bufferWrites []bool
 		for i, arg := range stmt.Args {
 			writes := kernel == nil || kernel.BufferWrites == nil || kernel.BufferWrites[kernel.Params[i+stmt.Axes].Name]
 			value, err := e.emitOrderedOperand(arg, e.scratch)
@@ -1647,6 +1667,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 					targets = append(targets, value.value)
 				}
 				buffers = append(buffers, value.value)
+				bufferWrites = append(bufferWrites, writes)
 				value.value = fmt.Sprintf("rt_gpu_arg(%s, %t)", value.value, writes)
 			}
 			args = append(args, value)
@@ -1662,18 +1683,39 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			argValues = append(argValues, arg.value)
 		}
 		if kernel != nil && kernel.Independent {
-			if kernel.RowStride != "" {
-				for i, param := range kernel.Params[stmt.Axes:] {
-					if param.Name == kernel.RowStride {
-						guards = append(guards, fmt.Sprintf("(%s) == (%s)", argValues[i], dimValues[0]))
+			paramArgs := make(map[string]string, len(argValues))
+			for i, param := range kernel.Params[stmt.Axes:] {
+				paramArgs[param.Name] = argValues[i]
+			}
+			seenGuards := make(map[string]bool)
+			addGuard := func(g string) {
+				if g != "" && !seenGuards[g] {
+					seenGuards[g] = true
+					guards = append(guards, g)
+				}
+			}
+			for _, proof := range kernel.AccessProofs {
+				if stmt.Axes == 1 {
+					if _, isConst := proof.RowStride.ConstValue(); !isConst {
+						strideVal, okVar := e.emitUniformGuardExpr(out, indent, proof.RowStride, paramArgs)
+						addGuard(okVar)
+						addGuard(fmt.Sprintf("(%s) != 0", strideVal))
 					}
+				} else if stmt.Axes == 2 {
+					rowVal, rowOk := e.emitUniformGuardExpr(out, indent, proof.RowStride, paramArgs)
+					colVal, colOk := e.emitUniformGuardExpr(out, indent, proof.ColStride, paramArgs)
+					addGuard(rowOk)
+					addGuard(colOk)
+					addGuard(fmt.Sprintf("rt_gpu_2d_independent(%s, %s, %s, %s)", rowVal, colVal, dimValues[1], dimValues[0]))
 				}
 			}
 			// All GPU handles describe whole buffers. Distinct base addresses
-			// therefore prove that a read cannot alias another parameter's write.
+			// prove that a writable buffer cannot alias any other buffer argument.
 			for i, a := range buffers {
-				for _, b := range buffers[:i] {
-					guards = append(guards, fmt.Sprintf("(void*)%s.data != (void*)%s.data", a, b))
+				for j, b := range buffers[:i] {
+					if bufferWrites[i] || bufferWrites[j] {
+						addGuard(fmt.Sprintf("(void*)%s.data != (void*)%s.data", a, b))
+					}
 				}
 			}
 		}
@@ -1924,6 +1966,26 @@ func isOpaqueRuntimePointer(typ ast.Type) bool {
 	return ok && isOpaqueRuntimeStructName(st.TargetName())
 }
 
+func isStringBuilderPointer(typ ast.Type) bool {
+	ptr, ok := typ.(*ast.PointerType)
+	if !ok {
+		return false
+	}
+	st, ok := ptr.Elem.(*ast.StructType)
+	return ok && st.TargetName() == "trux_string_builder"
+}
+
+func allocatesDirectlyInTargetArena(expr ir.Expr) bool {
+	switch expr := expr.(type) {
+	case *ir.CloneExpr:
+		return true
+	case *ir.StringsCallExpr:
+		return expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild
+	default:
+		return false
+	}
+}
+
 func needsReturnCopyOut(expr ir.Expr) bool {
 	if !isDynamicType(expr.Type()) {
 		return false
@@ -2164,6 +2226,9 @@ func (e *funcEmitter) emitStoredOperand(expr ir.Expr, arena string) (emittedExpr
 	switch expr.(type) {
 	case *ir.CloneExpr, *ir.NewExpr, *ir.MakeExpr, *ir.BinaryExpr:
 		// These construct their own backing storage directly in arena.
+		return e.emitOrderedOperand(expr, arena)
+	}
+	if allocatesDirectlyInTargetArena(expr) {
 		return e.emitOrderedOperand(expr, arena)
 	}
 	value, err := e.emitOrderedOperand(expr, e.scratch)
@@ -2622,6 +2687,22 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			jwtValues = append(jwtValues, arg.value)
 		}
 		return emittedExpr{prelude: jwtPrelude, value: fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtValues, ", "))}, nil
+	case *ir.StringsCallExpr:
+		callResultArena := e.scratch
+		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+			callResultArena = targetArena
+		}
+		values := []string{callResultArena}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -2927,7 +3008,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -3316,6 +3397,20 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			jwtArgs = append(jwtArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtArgs, ", ")), nil
+	case *ir.StringsCallExpr:
+		callResultArena := frameArena
+		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+			callResultArena = targetArena
+		}
+		strArgs := []string{callResultArena}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			strArgs = append(strArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(strArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -3454,6 +3549,9 @@ func emitType(typ ast.Type) (string, error) {
 		}
 		if typ.TargetName() == "trux_sqlite_stmt" {
 			return "trux_sqlite_stmt", nil
+		}
+		if typ.TargetName() == "trux_string_builder" {
+			return "trux_string_builder", nil
 		}
 		if isOpaqueRuntimeStruct(typ.TargetName()) {
 			return typ.TargetName(), nil
@@ -4161,7 +4259,7 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 	}
 
 	visitStruct := func(name string) error {
-		if name == "trux_sqlite_db" || name == "trux_sqlite_stmt" || isOpaqueRuntimeStruct(name) {
+		if name == "trux_sqlite_db" || name == "trux_sqlite_stmt" || name == "trux_string_builder" || isOpaqueRuntimeStruct(name) {
 			return nil
 		}
 		if seenStructs[name] {
@@ -4534,6 +4632,12 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 		rtName, err := elemRuntimeName(p)
 		if err != nil {
 			return err
+		}
+		if isStringBuilderPointer(p) {
+			fmt.Fprintf(out, "static RT_UNUSED %s rt_%s_clone(rt_arena* arena, %s value) {\n", cType, rtName, cType)
+			fmt.Fprintln(out, "    return rt_string_builder_clone(arena, value);")
+			fmt.Fprintln(out, "}")
+			continue
 		}
 		if isOpaqueRuntimePointer(p) {
 			fmt.Fprintf(out, "static RT_UNUSED %s rt_%s_clone(rt_arena* arena, %s value) {\n", cType, rtName, cType)
@@ -4945,4 +5049,45 @@ func jsonRuntimeFnName(kind semtypes.JSONCallKind) string {
 	default:
 		panic("unknown json call kind: " + string(kind))
 	}
+}
+
+func stringsRuntimeFnName(kind semtypes.StringsCallKind) string {
+	switch kind {
+	case semtypes.StringsCallBuilder:
+		return "rt_string_builder_new"
+	case semtypes.StringsCallAppend:
+		return "rt_string_builder_append"
+	case semtypes.StringsCallBuild:
+		return "rt_string_builder_build"
+	case semtypes.StringsCallLen:
+		return "rt_string_builder_len"
+	case semtypes.StringsCallReset:
+		return "rt_string_builder_reset"
+	default:
+		panic("unknown strings call kind: " + string(kind))
+	}
+}
+
+func (e *funcEmitter) emitUniformGuardExpr(out *bytes.Buffer, indent string, expr ir.UniformExpr, paramArgs map[string]string) (string, string) {
+	if c, isConst := expr.ConstValue(); isConst {
+		return intLiteral(fmt.Sprintf("%d", c)), ""
+	}
+	if name, isParam := expr.SingleParam(); isParam {
+		return paramArgs[name], ""
+	}
+	valName := fmt.Sprintf("trux_guard_val_%d", e.temp)
+	okName := fmt.Sprintf("trux_guard_ok_%d", e.temp)
+	e.temp++
+	fmt.Fprintf(out, "%sint64_t %s = 0;\n", indent, valName)
+	fmt.Fprintf(out, "%sbool %s = true;\n", indent, okName)
+	for _, term := range expr.Terms {
+		termName := fmt.Sprintf("trux_guard_term_%d", e.temp)
+		e.temp++
+		fmt.Fprintf(out, "%sint64_t %s = %s;\n", indent, termName, intLiteral(fmt.Sprintf("%d", term.Coeff)))
+		for _, v := range term.Vars {
+			fmt.Fprintf(out, "%s%s = %s && rt_gpu_i64_try_mul(%s, %s, &%s);\n", indent, okName, okName, termName, paramArgs[v], termName)
+		}
+		fmt.Fprintf(out, "%s%s = %s && rt_gpu_i64_try_add(%s, %s, &%s);\n", indent, okName, okName, valName, termName, valName)
+	}
+	return valName, okName
 }
