@@ -326,7 +326,10 @@ The [key/value cache](../examples/projects/tiny_transformer/main.tx) reuses earl
 
 The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value and borrows strings and numeric slices for one call. The [native example](../examples/projects/native_stats/main.tx) uses `strtod` and `memchr`. [Tests](../cmd/trux/ffi_test.go) cover adapter signatures, empty input and failure paths.
 
-- [ ] APP-02. Add generics for reusable collections and algorithms.
+- [x] APP-02. Add generics for reusable collections and algorithms.
+
+[Generic host functions](SPECS.md#generic-functions) specialize explicit type arguments before type checking and verification. [Examples](../examples/generic.tx) cover nested calls, slices and numeric comparisons. [Tests](../cmd/trux/generic_test.go) also use a public function with two type parameters.
+
 - [ ] APP-03. Add struct methods and evaluate interfaces against concrete library examples.
 - [ ] APP-04. Add function values for callbacks and reusable algorithms.
 - [ ] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.

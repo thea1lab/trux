@@ -20,6 +20,7 @@ func (e *ParseError) Error() string {
 }
 
 type Parser struct {
+	typeParams        map[string]bool
 	tokens            []token.Token
 	pos               int
 	inConditionHeader bool
@@ -333,6 +334,31 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		return nil, err
 	}
 
+	var typeParams []string
+	if p.match(token.LBracket) {
+		if kernel || device || name.Lexeme == "main" {
+			return nil, p.errorf(name, "only ordinary host functions can have type parameters")
+		}
+		p.typeParams = make(map[string]bool)
+		defer func() { p.typeParams = nil }()
+		for {
+			param, err := p.expect(token.Ident)
+			if err != nil {
+				return nil, err
+			}
+			if p.typeParams[param.Lexeme] || param.Lexeme == "_" {
+				return nil, p.errorf(param, "invalid or duplicate type parameter %q", param.Lexeme)
+			}
+			p.typeParams[param.Lexeme] = true
+			typeParams = append(typeParams, param.Lexeme)
+			if !p.match(token.Comma) {
+				break
+			}
+		}
+		if _, err := p.expect(token.RBracket); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := p.expect(token.LParen); err != nil {
 		return nil, err
 	}
@@ -371,6 +397,7 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 	}
 
 	return &ast.FuncDecl{
+		TypeParams: typeParams,
 		Contracts:  contracts,
 		Pos:        start.Pos,
 		NamePos:    name.Pos,
@@ -414,6 +441,9 @@ func (p *Parser) parseParams() ([]ast.Param, error) {
 }
 
 func (p *Parser) parseType() (ast.Type, error) {
+	if p.check(token.Ident) && p.typeParams[p.current().Lexeme] {
+		return ast.TypeParam(p.advance().Lexeme), nil
+	}
 	switch {
 	case p.match(token.LBracket):
 		if p.match(token.RBracket) {
@@ -1375,6 +1405,9 @@ func (p *Parser) parsePrimary() (ast.Expression, error) {
 			}
 			return &ast.NewExpr{Start: ident.Pos, ElemType: typ}, nil
 		}
+		if p.check(token.LBracket) && p.typeArgumentList() {
+			return p.genericCall(ident, "")
+		}
 		if ident.Lexeme == "make" && p.match(token.LParen) {
 			return p.parseMakeExpr(ident)
 		}
@@ -1392,6 +1425,15 @@ func (p *Parser) parsePrimary() (ast.Expression, error) {
 			return p.parseStructLiteral(ident.Pos, &ast.StructType{Name: ident.Lexeme})
 		}
 		if p.check(token.Dot) && p.peek(1).Type == token.Ident {
+			if p.peek(2).Type == token.LBracket {
+				save := p.pos
+				p.advance()
+				member := p.advance()
+				if p.typeArgumentList() {
+					return p.genericCall(member, ident.Lexeme)
+				}
+				p.pos = save
+			}
 			if p.peek(2).Type == token.LParen {
 				p.advance()
 				member := p.advance()

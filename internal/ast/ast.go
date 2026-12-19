@@ -89,6 +89,7 @@ type Contract struct {
 }
 
 type FuncDecl struct {
+	TypeParams []string `json:",omitempty"`
 	Contracts []Contract `json:",omitempty"`
 
 	Pos        token.Position
@@ -113,6 +114,11 @@ type Type interface {
 	fmt.Stringer
 	typeNode()
 }
+
+type TypeParam string
+
+func (t TypeParam) String() string { return string(t) }
+func (TypeParam) typeNode() {}
 
 type ScalarType string
 
@@ -675,6 +681,7 @@ func (e *FieldExpr) Pos() token.Position { return e.Start }
 func (*FieldExpr) expressionNode() {}
 
 type CallExpr struct {
+	TypeArgs []Type `json:",omitempty"`
 	Start          token.Position
 	Package        string
 	Callee         string

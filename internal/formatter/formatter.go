@@ -217,7 +217,7 @@ func needsSpace(tokens []token.Token, index int, prevprev token.Token, prev toke
 		return false
 	}
 
-	if curr.Type == token.LParen && (prev.Type == token.Ident || isTypeToken(prev.Type)) {
+	if curr.Type == token.LParen && (prev.Type == token.Ident || prev.Type == token.RBracket || isTypeToken(prev.Type)) {
 		return false
 	}
 
@@ -530,6 +530,9 @@ func matchingCloseParen(tokens []token.Token, lparen int, before int) int {
 }
 
 func isFunctionParamsOpenParen(tokens []token.Token, lparen int) bool {
+	if lparen >= 1 && tokens[lparen-1].Type == token.RBracket {
+		lparen = matchingOpenBracket(tokens, lparen-1)
+	}
 	return lparen >= 2 && tokens[lparen-1].Type == token.Ident && tokens[lparen-2].Type == token.Func
 }
 

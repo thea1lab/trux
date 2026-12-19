@@ -10,7 +10,7 @@ export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 sources=(
     examples/{hello,arithmetic,assertions,collections,control_flow,else_if,fibonacci,greet,jagged_lists,loops,range,return_paths,strings}.tx
     examples/projects/{scorebook,verified_scores,verified_loops,native_stats}/main.tx
-    examples/{primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
+    examples/{generic,primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
     examples/modules/mut_parameters/main.tx
     benchmarks/runtime/{map_churn,loop_field,read_csv,string_builder,mut_replace,ownership,nested_lifetimes}.tx
 )

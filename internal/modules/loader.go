@@ -720,7 +720,7 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 
 func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, ctx resolutionContext) error {
 	switch typ := typ.(type) {
-	case nil, ast.ScalarType:
+	case nil, ast.ScalarType, ast.TypeParam:
 		return nil
 	case *ast.ArrayType:
 		return l.rewriteType(unit, pos, typ.Elem, ctx)
@@ -1147,6 +1147,11 @@ func (l *loader) rewriteExprCalls(unit *fileUnit, expr ast.Expression, ctx resol
 		}
 		return l.rewriteExprCalls(unit, expr.Object, ctx)
 	case *ast.CallExpr:
+		for _, t := range expr.TypeArgs {
+			if err := l.rewriteType(unit, expr.Start, t, ctx); err != nil {
+				return err
+			}
+		}
 		for _, arg := range expr.Args {
 			if err := l.rewriteExprCalls(unit, arg, ctx); err != nil {
 				return err

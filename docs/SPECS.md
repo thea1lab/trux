@@ -244,6 +244,22 @@ x = x + 1
 
 Block-local variables are scoped to the block where they are declared.
 
+### Generic functions
+
+An ordinary host function may declare one or more distinct type parameters
+after its name, as in `func first[T](xs []T) T`. Supply the types explicitly
+at each call, including calls across packages. The compiler specializes
+each used combination once before checking types, ownership and contracts.
+Parameters can appear inside collection types, local declarations and
+calls to other generic functions. An operation must be defined for the
+concrete types used. For example, an ordered comparison works on `int` and
+`float`, while a call with an unordered struct fails to type-check.
+
+Templates do not generate executable code until instantiated. An unused
+template has no verified instances. Recursive calls must preserve the
+type arguments. The entry function, kernels and device functions cannot
+declare type parameters.
+
 ## Expressions
 
 Supported expressions include:

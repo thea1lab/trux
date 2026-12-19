@@ -53,6 +53,21 @@ return type. See [GPU programming](/docs/guide/gpu/#kernels) and [Testing](/docs
 
 **Related:** [Returning on every path](#returning-on-every-path), [Modules: `pub func`](/docs/guide/modules/#pub-func).
 
+## Generic functions
+
+Put type parameters in brackets after the function name. `first[int]`
+takes a slice of integers. `identity[string]` returns its string unchanged.
+The two calls to `larger` share a definition and use different numeric
+types.
+
+{{< include "examples/generic.tx" "trux" >}}
+
+Trux checks the body and its contracts for each set of types you use.
+For example, `larger[bool]` fails because `>` requires ordered values.
+Supply the type arguments even when the value arguments make them clear.
+A public generic function uses the same syntax across a package boundary,
+as in `values.first[int](data)`.
+
 ## Specifying a result
 
 Place a contract after the return type. The caller must establish every `requires` clause. For every input that meets those conditions, the function must satisfy every `ensures` clause.

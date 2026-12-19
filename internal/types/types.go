@@ -547,6 +547,9 @@ func (s *scope) assign(name string, local localInfo) bool {
 }
 
 func Check(program *ast.Program) (*Info, error) {
+	if err := specialize(program); err != nil {
+		return nil, err
+	}
 	c := &checker{
 		functions:  make(map[string]*ast.FuncDecl),
 		constDecls: map[string]*ast.ConstDecl{},
@@ -2688,6 +2691,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 }
 
 func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) (ast.Type, error) {
+	if len(expr.TypeArgs) != 0 {
+		return nil, typeError(expr.Start, "%s does not take type arguments", expr.SourceName())
+	}
 	if expr.Package == "ffi" {
 		return c.checkFFI(locals, expr)
 	}

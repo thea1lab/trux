@@ -2067,7 +2067,11 @@ func functionSignature(fn *ast.FuncDecl) string {
 	for _, param := range fn.Params {
 		params = append(params, functionParamSignature(param))
 	}
-	signature := prefix + " " + fn.Name + "(" + strings.Join(params, ", ") + ")"
+	name := fn.Name
+	if len(fn.TypeParams) != 0 {
+		name += "[" + strings.Join(fn.TypeParams, ", ") + "]"
+	}
+	signature := prefix + " " + name + "(" + strings.Join(params, ", ") + ")"
 	if fn.Kernel || fn.ReturnType == nil {
 		return signature
 	}
