@@ -24,6 +24,7 @@ var runtimeTuples = map[string]bool{
 	"trux_tuple_int_error":         true,
 	"trux_tuple_float_error":       true,
 	"trux_tuple_bool_error":        true,
+	"trux_tuple_string_bool":       true,
 	"trux_tuple_string_error":      true,
 	"trux_tuple_list_string_error": true,
 	"trux_tuple_slice_int_error":   true,
@@ -231,7 +232,12 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 		fmt.Fprintln(&out)
 	}
 
-	fmt.Fprintln(&out, "int main(void) {")
+	if program.UsesArgs {
+		fmt.Fprintln(&out, "int main(int argc, char** argv) {")
+		fmt.Fprintln(&out, "    rt_os_set_args(argc, argv);")
+	} else {
+		fmt.Fprintln(&out, "int main(void) {")
+	}
 	fmt.Fprintln(&out, "    rt_stdio_binary();")
 	fmt.Fprintln(&out, "    rt_arena trux_arena;")
 	fmt.Fprintln(&out, "    rt_arena_init(&trux_arena);")

@@ -673,6 +673,25 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_fmt_sprintf(%s, %s, %s, %d)", targetArena, fmtArg.value, arrExpr, count)}, nil
 		}
 		return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_fmt_printf(%s, %s, %s, %d)", e.scratch, fmtArg.value, arrExpr, count)}, nil
+	case *ir.OSCallExpr:
+		if expr.Kind == semtypes.OSCallExit {
+			codeArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: codeArg.prelude, value: fmt.Sprintf("rt_os_exit(%s)", codeArg.value)}, nil
+		}
+		values := []string{targetArena}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", osRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -1018,7 +1037,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1464,6 +1483,23 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			scArgs = append(scArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", strconvRuntimeFnName(expr.Kind), strings.Join(scArgs, ", ")), nil
+	case *ir.OSCallExpr:
+		if expr.Kind == semtypes.OSCallExit {
+			arg, err := emitExpr(expr.Args[0], frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_os_exit(%s)", arg), nil
+		}
+		osArgs := []string{targetArena}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			osArgs = append(osArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", osRuntimeFnName(expr.Kind), strings.Join(osArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -2079,6 +2115,19 @@ func strconvRuntimeFnName(kind semtypes.StrconvCallKind) string {
 		return "rt_strconv_format_bool"
 	default:
 		panic("unknown strconv call kind: " + string(kind))
+	}
+}
+
+func osRuntimeFnName(kind semtypes.OSCallKind) string {
+	switch kind {
+	case semtypes.OSCallArgs:
+		return "rt_os_args"
+	case semtypes.OSCallGetenv:
+		return "rt_os_getenv"
+	case semtypes.OSCallLookupEnv:
+		return "rt_os_lookup_env"
+	default:
+		panic("unknown os call kind: " + string(kind))
 	}
 }
 

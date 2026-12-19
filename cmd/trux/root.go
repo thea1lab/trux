@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -24,6 +25,13 @@ Read the guarantee at https://trux.thea1lab.com/docs/guide/contracts/`,
 
 func execute() {
 	if err := rootCmd.Execute(); err != nil {
+		var exitErr *processExitError
+		if errors.As(err, &exitErr) {
+			if exitErr.stderr != "" {
+				fmt.Fprintln(os.Stderr, exitErr.stderr)
+			}
+			os.Exit(exitErr.code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

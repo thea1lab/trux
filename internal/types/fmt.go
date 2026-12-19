@@ -36,6 +36,20 @@ type FmtCallSig struct {
 	ArgTypes []ast.Type
 }
 
+type OSCallKind string
+
+const (
+	OSCallArgs      OSCallKind = OSCallKind(stdlib.CallOSArgs)
+	OSCallExit      OSCallKind = OSCallKind(stdlib.CallOSExit)
+	OSCallEnv       OSCallKind = OSCallKind(stdlib.CallOSEnv)
+	OSCallGetenv    OSCallKind = OSCallKind(stdlib.CallOSGetenv)
+	OSCallLookupEnv OSCallKind = OSCallKind(stdlib.CallOSLookupEnv)
+)
+
+type OSCallSig struct {
+	Kind OSCallKind
+}
+
 func (c *checker) checkFmtCall(expr *ast.CallExpr, member stdlib.Member, argTypes []ast.Type, allowStatementOnly bool) (ast.Type, Origin, error) {
 	displayName := member.SourceName()
 	if member.StatementOnly && !allowStatementOnly {

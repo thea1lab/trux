@@ -808,6 +808,31 @@ static RT_UNUSED rt_string rt_env_value(int64_t index) {
     (void)index;
     return RT_LIT(rt_string, NULL, 0);
 }
+
+static RT_UNUSED void rt_os_set_args(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+}
+
+static RT_UNUSED rt_list_string* rt_os_args(rt_arena* arena) {
+    return rt_list_string_new(arena, 0);
+}
+
+static RT_UNUSED void rt_os_exit(int64_t code) {
+    (void)code;
+}
+
+static RT_UNUSED rt_string rt_os_getenv(rt_arena* arena, rt_string key) {
+    (void)arena;
+    (void)key;
+    return RT_LIT(rt_string, NULL, 0);
+}
+
+static RT_UNUSED trux_tuple_string_bool rt_os_lookup_env(rt_arena* arena, rt_string key) {
+    (void)arena;
+    (void)key;
+    return RT_LIT(trux_tuple_string_bool, RT_LIT(rt_string, NULL, 0), false);
+}
 #else
 typedef struct {
     rt_string* keys;
@@ -1027,6 +1052,57 @@ static RT_UNUSED rt_string rt_env_key(int64_t index) {
 
 static RT_UNUSED rt_string rt_env_value(int64_t index) {
     return trux_env_table.values[index];
+}
+
+static int trux_os_argc = 0;
+static char** trux_os_argv = NULL;
+
+static RT_UNUSED void rt_os_set_args(int argc, char** argv) {
+    trux_os_argc = argc;
+    trux_os_argv = argv;
+}
+
+static RT_UNUSED rt_list_string* rt_os_args(rt_arena* arena) {
+    size_t count = trux_os_argc > 0 ? (size_t)trux_os_argc : 0;
+    rt_list_string* out = rt_list_string_new(arena, count);
+    for (size_t i = 0; i < count; i++) {
+        const char* s = trux_os_argv[i] != NULL ? trux_os_argv[i] : "";
+        size_t len = strlen(s);
+        rt_string val = RT_LIT(rt_string, NULL, 0);
+        if (len > 0) {
+            uint8_t* copy = (uint8_t*)rt_arena_alloc(arena, len);
+            memcpy(copy, s, len);
+            val = RT_LIT(rt_string, copy, len);
+        }
+        rt_list_string_append(out, val);
+    }
+    return out;
+}
+
+static RT_UNUSED void rt_os_exit(int64_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit((int)code);
+}
+
+static RT_UNUSED rt_string rt_os_getenv(rt_arena* arena, rt_string key) {
+    rt_check_string(key);
+    for (int64_t i = 0; i < trux_env_table.len; i++) {
+        if (rt_string_equal(trux_env_table.keys[i], key)) {
+            return rt_string_clone(arena, trux_env_table.values[i]);
+        }
+    }
+    return RT_LIT(rt_string, NULL, 0);
+}
+
+static RT_UNUSED trux_tuple_string_bool rt_os_lookup_env(rt_arena* arena, rt_string key) {
+    rt_check_string(key);
+    for (int64_t i = 0; i < trux_env_table.len; i++) {
+        if (rt_string_equal(trux_env_table.keys[i], key)) {
+            return RT_LIT(trux_tuple_string_bool, rt_string_clone(arena, trux_env_table.values[i]), true);
+        }
+    }
+    return RT_LIT(trux_tuple_string_bool, RT_LIT(rt_string, NULL, 0), false);
 }
 #endif
 

@@ -481,6 +481,10 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			}
 		case *ir.ExprStmt:
 			c.Pos = t.Pos
+			if osCall, ok := t.Expr.(*ir.OSCallExpr); ok && osCall.Kind == types.OSCallExit {
+				c.eval(s, osCall.Args[0])
+				return false
+			}
 			c.statementValue(s, t.Expr)
 		case *ir.GPUWorkspaceStmt:
 			if c.fn.Name != "main" || mountGuard(c.fn) == nil || pc < 1 || pc >= len(c.fn.Body) || c.fn.Body[pc] != stmt {
@@ -668,6 +672,15 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return c.strconvFormat(s, x)
 	case *ir.FmtCallExpr:
 		return c.fmtCall(s, x)
+	case *ir.OSCallExpr:
+		switch x.Kind {
+		case types.OSCallArgs:
+			return c.unknownList(ast.StringType)
+		case types.OSCallGetenv:
+			c.eval(s, x.Args[0])
+			return c.domain(ast.StringType, 0)
+		}
+		c.stop("unsupported os call")
 	case *ir.NilLiteral:
 		if x.Type() == ast.ErrorType {
 			return point(0)

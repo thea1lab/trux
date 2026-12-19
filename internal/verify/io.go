@@ -51,6 +51,12 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 	case *ir.StrconvCallExpr:
 		v, errVal := c.strconvParse(s, x)
 		return v, errVal, true
+	case *ir.OSCallExpr:
+		if x.Kind == types.OSCallLookupEnv {
+			c.eval(s, x.Args[0])
+			return c.domain(ast.StringType, 0), value{hi: 1}, true
+		}
+		return value{}, value{}, false
 	default:
 		return value{}, value{}, false
 	}

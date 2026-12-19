@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -420,12 +421,30 @@ func appendJWTLinkArgs(args []string, prefix string, nvcc bool) []string {
 	return args
 }
 
+type processExitError struct {
+	code   int
+	stderr string
+	err    error
+}
+
+func (e *processExitError) Error() string {
+	return e.err.Error()
+}
+
+func (e *processExitError) Unwrap() error {
+	return e.err
+}
+
 func runExecutable(out io.Writer, in io.Reader, executablePath string) error {
-	return runExecutableWithErr(out, nil, in, executablePath)
+	return runExecutableWithArgs(out, nil, in, executablePath, nil)
 }
 
 func runExecutableWithErr(out io.Writer, errOut io.Writer, in io.Reader, executablePath string) error {
-	cmd := exec.Command(executablePath)
+	return runExecutableWithArgs(out, errOut, in, executablePath, nil)
+}
+
+func runExecutableWithArgs(out io.Writer, errOut io.Writer, in io.Reader, executablePath string, progArgs []string) error {
+	cmd := exec.Command(executablePath, progArgs...)
 	cmd.Stdout = out
 	if in == nil {
 		in = os.Stdin
@@ -436,10 +455,17 @@ func runExecutableWithErr(out io.Writer, errOut io.Writer, in io.Reader, executa
 	err := cmd.Run()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
+		var wrapped error
 		if msg == "" {
-			return fmt.Errorf("execute %s: %w", executablePath, err)
+			wrapped = fmt.Errorf("execute %s: %w", executablePath, err)
+		} else {
+			wrapped = fmt.Errorf("execute %s: %w\n%s", executablePath, err, msg)
 		}
-		return fmt.Errorf("execute %s: %w\n%s", executablePath, err, msg)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return &processExitError{code: exitErr.ExitCode(), stderr: msg, err: wrapped}
+		}
+		return wrapped
 	}
 	if errOut != nil && stderr.Len() > 0 {
 		_, _ = errOut.Write(stderr.Bytes())

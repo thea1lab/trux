@@ -97,6 +97,9 @@ func (c *checker) local(s scope, t *ir.LetStmt) binding {
 			if sc, isStrCall := t.Value.(*ir.StringsCallExpr); isStrCall && sc.Kind == types.StringsCallSplit {
 				return binding{t.Name, c.builderResult(s, sc)}
 			}
+			if oc, isOSCall := t.Value.(*ir.OSCallExpr); isOSCall && oc.Kind == types.OSCallArgs {
+				return binding{t.Name, c.unknownList(ast.StringType)}
+			}
 		}
 		if nested(t.Value.Type()) {
 			if _, alias := t.Value.(*ir.IdentExpr); alias {

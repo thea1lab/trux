@@ -25,6 +25,7 @@ type Program struct {
 	UsesJSON     bool
 	UsesJWT      bool
 	UsesEnv      bool
+	UsesArgs     bool
 	UsedTypes    []ast.Type
 }
 
@@ -995,6 +996,19 @@ func (e *FmtCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*FmtCallExpr) exprNode() {}
 
+type OSCallExpr struct {
+	Kind   types.OSCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *OSCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *OSCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*OSCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -1273,6 +1287,9 @@ func Build(program *ast.Program, info *types.Info) (*Program, error) {
 		builder.used.note(&ast.TupleType{Types: []ast.Type{ast.StringType, ast.ErrorType}})
 		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.JWTClaimsType, ast.ErrorType}})
 	}
+	if out.UsesEnv {
+		builder.used.note(&ast.MapType{Key: ast.StringType, Value: ast.StringType})
+	}
 	out.UsedTypes = builder.used.list
 	AnalyzeMemory(out)
 	return out, nil
@@ -1374,7 +1391,7 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	for k, v := range b.info.Enums {
 		enums[k] = v
 	}
-	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv}
+	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
 	if out.UsesHTTP && len(b.info.Kernels) > 0 {
@@ -2161,6 +2178,16 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &FmtCallExpr{Kind: fmtSig.Kind, Args: args, ArgTypes: fmtSig.ArgTypes, Typ: typ, Origin: origin}, nil
+		}
+		if osSig, ok := b.info.OSCalls[expr]; ok {
+			if osSig.Kind == types.OSCallEnv {
+				return &EnvExpr{Typ: typ, Origin: origin}, nil
+			}
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &OSCallExpr{Kind: osSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

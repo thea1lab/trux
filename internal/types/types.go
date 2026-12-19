@@ -70,11 +70,13 @@ type Info struct {
 	StringsCalls  map[*ast.CallExpr]StringsCallSig
 	StrconvCalls  map[*ast.CallExpr]StrconvCallSig
 	FmtCalls      map[*ast.CallExpr]FmtCallSig
+	OSCalls       map[*ast.CallExpr]OSCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
 	UsesJWT       bool
 	UsesEnv       bool
+	UsesArgs      bool
 }
 
 type AppendSig struct {
@@ -567,6 +569,7 @@ func Check(program *ast.Program) (*Info, error) {
 			StringsCalls:  map[*ast.CallExpr]StringsCallSig{},
 			StrconvCalls:  map[*ast.CallExpr]StrconvCallSig{},
 			FmtCalls:      map[*ast.CallExpr]FmtCallSig{},
+			OSCalls:       map[*ast.CallExpr]OSCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -3652,6 +3655,15 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 		c.info.StringsCalls[expr] = StringsCallSig{Kind: StringsCallKind(member.Kind)}
 	} else if member.Package == "strconv" {
 		c.info.StrconvCalls[expr] = StrconvCallSig{Kind: StrconvCallKind(member.Kind)}
+	} else if member.Package == "os" {
+		kind := OSCallKind(member.Kind)
+		c.info.OSCalls[expr] = OSCallSig{Kind: kind}
+		if kind == OSCallArgs {
+			c.info.UsesArgs = true
+		}
+		if kind == OSCallEnv || kind == OSCallGetenv || kind == OSCallLookupEnv {
+			c.info.UsesEnv = true
+		}
 	} else if member.Package == "math" {
 		c.info.MathCalls[expr] = MathCallSig{Kind: MathCallKind(member.Kind)}
 	} else {

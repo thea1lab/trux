@@ -707,6 +707,14 @@ Formatted string construction and stdout output require `import "fmt"`:
 - `fmt.println(args...)` writes space-separated default-formatted values followed by a newline (statement-only).
 - Supported verbs are `%%`, `%v` (any printable type), `%d`, `%x`, `%X` (integers), `%f`, `%g` (floats), `%t` (bool), and `%s` (string, error, or enum variant name), with optional `-`, `+`, space, `0`, width, and `.precision` modifiers. Literal format strings are checked at compile time for verb count and argument type compatibility.
 
+## Process, arguments, and environment (`os`)
+
+Process arguments, exit status control, and environment inspection require `import "os"`:
+
+- `os.args() list[string]` returns a fresh list of the process command-line arguments starting with the executable path (`args[0]`). Pass arguments under `trux run` after `--`, e.g. `trux run app.tx -- arg1 arg2`.
+- `os.exit(code int)` (statement-only) flushes `stdout` and `stderr` and exits the process immediately with exit status `code` without running deferred calls. `trux run` propagates non-zero exit codes from `main()` and `os.exit`.
+- `os.env() map[string]string`, `os.getenv(key string) string`, and `os.lookupEnv(key string) (string, bool)` read the same `.env`-overlaid process environment snapshot as `io.env()`, loaded once before `main`.
+
 ## Time
 
 Time operations require `import "time"`:

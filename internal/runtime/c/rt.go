@@ -133,6 +133,11 @@ typedef struct {
     rt_error f1;
 } trux_tuple_bool_error;
 
+typedef struct {
+    rt_string f0;
+    bool f1;
+} trux_tuple_string_bool;
+
 typedef struct rt_arena_chunk {
     struct rt_arena_chunk* next;
     size_t cap;

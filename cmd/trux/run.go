@@ -25,20 +25,20 @@ var (
 )
 
 var runCmd = &cobra.Command{
-	Use:          "run <file.tx>",
+	Use:          "run <file.tx> [-- args...]",
 	Short:        "Compile and run a trux program",
 	Long:         "Compile the given .tx file to C, invoke the C compiler, execute the resulting binary, and print its output.",
-	Args:         cobra.ExactArgs(1),
+	Args:         cobra.MinimumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runFileWithOptions(cmd.OutOrStdout(), args[0], runOptions{
-
 			Debug:         runDebug,
 			ExplainMemory: runExplainMemory,
 			ExplainGPU:    runExplainGPU,
 			MemoryStats:   runMemoryStats,
 			ErrOut:        cmd.ErrOrStderr(),
 			Stdin:         cmd.InOrStdin(),
+			Args:          args[1:],
 		})
 	},
 }
@@ -59,6 +59,7 @@ type runOptions struct {
 	MemoryStats   bool
 	ErrOut        io.Writer
 	Stdin         io.Reader
+	Args          []string
 }
 
 func runFile(out io.Writer, path string) error {
@@ -82,14 +83,18 @@ func runFileWithOptions(out io.Writer, path string, opts runOptions) error {
 		return err
 	}
 
-	return runCompiledResultWithErr(out, opts.ErrOut, opts.Stdin, result)
+	return runCompiledResultWithArgs(out, opts.ErrOut, opts.Stdin, result, opts.Args)
 }
 
 func runCompiledResult(out io.Writer, in io.Reader, result *compileResult) error {
-	return runCompiledResultWithErr(out, nil, in, result)
+	return runCompiledResultWithArgs(out, nil, in, result, nil)
 }
 
 func runCompiledResultWithErr(out io.Writer, errOut io.Writer, in io.Reader, result *compileResult) error {
+	return runCompiledResultWithArgs(out, errOut, in, result, nil)
+}
+
+func runCompiledResultWithArgs(out io.Writer, errOut io.Writer, in io.Reader, result *compileResult, progArgs []string) error {
 	tmpDir, err := os.MkdirTemp("", "trux-run-*")
 	if err != nil {
 		return fmt.Errorf("create run temp dir: %w", err)
@@ -113,7 +118,7 @@ func runCompiledResultWithErr(out io.Writer, errOut io.Writer, in io.Reader, res
 		return err
 	}
 
-	return runExecutableWithErr(out, errOut, in, executablePath)
+	return runExecutableWithArgs(out, errOut, in, executablePath, progArgs)
 }
 
 func formatSourceError(path string, src string, sources map[string]string, err error) error {

@@ -191,6 +191,11 @@ const (
 	CallFmtSprintf            CallKind = "fmtSprintf"
 	CallFmtPrintf             CallKind = "fmtPrintf"
 	CallFmtPrintln            CallKind = "fmtPrintln"
+	CallOSArgs                CallKind = "osArgs"
+	CallOSExit                CallKind = "osExit"
+	CallOSEnv                 CallKind = "osEnv"
+	CallOSGetenv              CallKind = "osGetenv"
+	CallOSLookupEnv           CallKind = "osLookupEnv"
 )
 
 type ResultOrigin string
@@ -1075,6 +1080,16 @@ var packages = []Package{
 			{Package: "fmt", Name: "sprintf", Kind: CallFmtSprintf, Params: []Param{{Name: "format", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format values according to a format string"},
 			{Package: "fmt", Name: "printf", Kind: CallFmtPrintf, Params: []Param{{Name: "format", Type: ast.StringType}}, StatementOnly: true, Detail: "write formatted output to stdout"},
 			{Package: "fmt", Name: "println", Kind: CallFmtPrintln, Params: []Param{}, StatementOnly: true, Detail: "write space-separated values followed by a newline to stdout"},
+		},
+	},
+	{
+		Name: "os",
+		Members: []Member{
+			{Package: "os", Name: "args", Kind: CallOSArgs, Params: []Param{}, ReturnType: &ast.ListType{Elem: ast.StringType}, ResultOrigin: ResultFrameOwned, Detail: "return command-line arguments including program path"},
+			{Package: "os", Name: "exit", Kind: CallOSExit, Params: []Param{{Name: "code", Type: ast.IntType}}, StatementOnly: true, Detail: "exit the process immediately with the given status code"},
+			{Package: "os", Name: "env", Kind: CallOSEnv, Params: []Param{}, ReturnType: &ast.MapType{Key: ast.StringType, Value: ast.StringType}, ResultOrigin: ResultFrameOwned, Detail: "return a copy of the process environment merged with .env"},
+			{Package: "os", Name: "getenv", Kind: CallOSGetenv, Params: []Param{{Name: "key", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return the environment value for key or empty string if unset"},
+			{Package: "os", Name: "lookupEnv", Kind: CallOSLookupEnv, Params: []Param{{Name: "key", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.StringType, ast.BoolType}}, ResultOrigin: ResultFrameOwned, Detail: "look up an environment key, returning (value, found)"},
 		},
 	},
 }
