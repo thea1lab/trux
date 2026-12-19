@@ -607,6 +607,72 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			values = append(values, emitArg.value)
 		}
 		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.StrconvCallExpr:
+		values := []string{targetArena}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", strconvRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.FmtCallExpr:
+		var prelude []string
+		if expr.Kind == semtypes.FmtCallPrintln {
+			arrExpr, count := "NULL", 0
+			if len(expr.Args) > 0 {
+				var wrapped []string
+				for i, arg := range expr.Args {
+					emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+					if err != nil {
+						return emittedExpr{}, err
+					}
+					prelude = append(prelude, emitArg.prelude...)
+					wrapped = append(wrapped, emitFmtArgWrap(expr.ArgTypes[i], emitArg.value))
+				}
+				arrName := fmt.Sprintf("trux_fmt_args_%d", e.temp)
+				e.temp++
+				prelude = append(prelude, fmt.Sprintf("rt_fmt_arg %s[%d];", arrName, len(wrapped)))
+				for idx, w := range wrapped {
+					prelude = append(prelude, fmt.Sprintf("%s[%d] = %s;", arrName, idx, w))
+				}
+				arrExpr = arrName
+				count = len(wrapped)
+			}
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_fmt_println(%s, %s, %d)", e.scratch, arrExpr, count)}, nil
+		}
+		fmtArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		prelude = append(prelude, fmtArg.prelude...)
+		arrExpr, count := "NULL", 0
+		if len(expr.Args) > 1 {
+			var wrapped []string
+			for i := 1; i < len(expr.Args); i++ {
+				emitArg, err := e.emitOrderedOperand(expr.Args[i], e.scratch)
+				if err != nil {
+					return emittedExpr{}, err
+				}
+				prelude = append(prelude, emitArg.prelude...)
+				wrapped = append(wrapped, emitFmtArgWrap(expr.ArgTypes[i], emitArg.value))
+			}
+			arrName := fmt.Sprintf("trux_fmt_args_%d", e.temp)
+			e.temp++
+			prelude = append(prelude, fmt.Sprintf("rt_fmt_arg %s[%d];", arrName, len(wrapped)))
+			for idx, w := range wrapped {
+				prelude = append(prelude, fmt.Sprintf("%s[%d] = %s;", arrName, idx, w))
+			}
+			arrExpr = arrName
+			count = len(wrapped)
+		}
+		if expr.Kind == semtypes.FmtCallSprintf {
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_fmt_sprintf(%s, %s, %s, %d)", targetArena, fmtArg.value, arrExpr, count)}, nil
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_fmt_printf(%s, %s, %s, %d)", e.scratch, fmtArg.value, arrExpr, count)}, nil
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -952,7 +1018,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1388,6 +1454,16 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			strArgs = append(strArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(strArgs, ", ")), nil
+	case *ir.StrconvCallExpr:
+		scArgs := []string{targetArena}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			scArgs = append(scArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", strconvRuntimeFnName(expr.Kind), strings.Join(scArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -1980,5 +2056,50 @@ func stringsRuntimeFnName(kind semtypes.StringsCallKind) string {
 		return "rt_strings_repeat"
 	default:
 		panic("unknown strings call kind: " + string(kind))
+	}
+}
+
+func strconvRuntimeFnName(kind semtypes.StrconvCallKind) string {
+	switch kind {
+	case semtypes.StrconvCallParseInt:
+		return "rt_strconv_parse_int"
+	case semtypes.StrconvCallParseIntBase:
+		return "rt_strconv_parse_int_base"
+	case semtypes.StrconvCallParseFloat:
+		return "rt_strconv_parse_float"
+	case semtypes.StrconvCallParseBool:
+		return "rt_strconv_parse_bool"
+	case semtypes.StrconvCallFormatInt:
+		return "rt_strconv_format_int"
+	case semtypes.StrconvCallFormatIntBase:
+		return "rt_strconv_format_int_base"
+	case semtypes.StrconvCallFormatFloat:
+		return "rt_strconv_format_float"
+	case semtypes.StrconvCallFormatBool:
+		return "rt_strconv_format_bool"
+	default:
+		panic("unknown strconv call kind: " + string(kind))
+	}
+}
+
+func emitFmtArgWrap(typ ast.Type, value string) string {
+	if et, isEnum := typ.(*ast.EnumType); isEnum {
+		return fmt.Sprintf("rt_fmt_arg_str(%s(%s))", mangleEnumNameHelper(et.TargetName()), value)
+	}
+	switch {
+	case ast.IsSignedIntType(typ):
+		return fmt.Sprintf("rt_fmt_arg_i64((int64_t)(%s))", value)
+	case ast.IsUnsignedIntType(typ):
+		return fmt.Sprintf("rt_fmt_arg_u64((uint64_t)(%s))", value)
+	case ast.IsFloatType(typ):
+		return fmt.Sprintf("rt_fmt_arg_f64((double)(%s))", value)
+	case ast.TypeEqual(typ, ast.BoolType):
+		return fmt.Sprintf("rt_fmt_arg_bool(%s)", value)
+	case ast.TypeEqual(typ, ast.StringType):
+		return fmt.Sprintf("rt_fmt_arg_str(%s)", value)
+	case ast.TypeEqual(typ, ast.ErrorType):
+		return fmt.Sprintf("rt_fmt_arg_err(%s)", value)
+	default:
+		panic("unsupported fmt arg type: " + typ.String())
 	}
 }

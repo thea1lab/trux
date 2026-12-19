@@ -5,7 +5,7 @@ if (rt_gpu_2d_independent(trux_v_1_n, 1, trux_v_1_n, trux_v_1_n) && (void*)trux_
     trux_k_12_matmulKernel<<<dim3(rt_gpu_launch_dim(trux_v_1_n, 16), rt_gpu_launch_dim(trux_v_1_n, 16), 1u), dim3(16u, 16u, 1u), 0, rt_gpu_launch_stream()>>>(trux_v_1_n, trux_v_1_n, rt_gpu_arg(trux_v_2_dA, false), rt_gpu_arg(trux_v_2_dB, false), rt_gpu_arg(trux_v_4_dOut, true), trux_v_1_n);
 }
 rt_gpu_check_launch();
-#line 106 "gpu_matrix_multiply.tx"
+#line 98 "gpu_matrix_multiply.tx"
 rt_gpu_sync();
-#line 107 "gpu_matrix_multiply.tx"
+#line 99 "gpu_matrix_multiply.tx"
 rt_gpu_copy_to_host_int(trux_v_4_dOut, trux_v_6_gpuOut);

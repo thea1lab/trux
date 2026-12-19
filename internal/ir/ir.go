@@ -968,6 +968,33 @@ func (e *StringsCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*StringsCallExpr) exprNode() {}
 
+type StrconvCallExpr struct {
+	Kind   types.StrconvCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *StrconvCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *StrconvCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*StrconvCallExpr) exprNode() {}
+
+type FmtCallExpr struct {
+	Kind     types.FmtCallKind
+	Args     []Expr
+	ArgTypes []ast.Type
+	Typ      ast.Type
+	Origin   types.Origin
+}
+
+func (e *FmtCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *FmtCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*FmtCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -2120,6 +2147,20 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &StringsCallExpr{Kind: stringsSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if strconvSig, ok := b.info.StrconvCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &StrconvCallExpr{Kind: strconvSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if fmtSig, ok := b.info.FmtCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &FmtCallExpr{Kind: fmtSig.Kind, Args: args, ArgTypes: fmtSig.ArgTypes, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

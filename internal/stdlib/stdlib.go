@@ -180,6 +180,17 @@ const (
 	CallStringsToLower        CallKind = "stringsToLower"
 	CallStringsToUpper        CallKind = "stringsToUpper"
 	CallStringsRepeat         CallKind = "stringsRepeat"
+	CallStrconvParseInt       CallKind = "strconvParseInt"
+	CallStrconvParseIntBase   CallKind = "strconvParseIntBase"
+	CallStrconvParseFloat     CallKind = "strconvParseFloat"
+	CallStrconvParseBool      CallKind = "strconvParseBool"
+	CallStrconvFormatInt      CallKind = "strconvFormatInt"
+	CallStrconvFormatIntBase  CallKind = "strconvFormatIntBase"
+	CallStrconvFormatFloat    CallKind = "strconvFormatFloat"
+	CallStrconvFormatBool     CallKind = "strconvFormatBool"
+	CallFmtSprintf            CallKind = "fmtSprintf"
+	CallFmtPrintf             CallKind = "fmtPrintf"
+	CallFmtPrintln            CallKind = "fmtPrintln"
 )
 
 type ResultOrigin string
@@ -1043,6 +1054,27 @@ var packages = []Package{
 			{Package: "strings", Name: "toLower", Kind: CallStringsToLower, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return an ASCII lowercase copy of s"},
 			{Package: "strings", Name: "toUpper", Kind: CallStringsToUpper, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return an ASCII uppercase copy of s"},
 			{Package: "strings", Name: "repeat", Kind: CallStringsRepeat, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "count", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "repeat s count times"},
+		},
+	},
+	{
+		Name: "strconv",
+		Members: []Member{
+			{Package: "strconv", Name: "parseInt", Kind: CallStrconvParseInt, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "parse a base-10 integer string into (int, error)"},
+			{Package: "strconv", Name: "parseIntBase", Kind: CallStrconvParseIntBase, Params: []Param{{Name: "s", Type: ast.StringType}, {Name: "base", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "parse an integer string in base 2..36 into (int, error)"},
+			{Package: "strconv", Name: "parseFloat", Kind: CallStrconvParseFloat, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.FloatType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "parse a floating-point string into (float, error)"},
+			{Package: "strconv", Name: "parseBool", Kind: CallStrconvParseBool, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.BoolType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "parse \"true\" or \"false\" into (bool, error)"},
+			{Package: "strconv", Name: "formatInt", Kind: CallStrconvFormatInt, Params: []Param{{Name: "value", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format an int in base 10"},
+			{Package: "strconv", Name: "formatIntBase", Kind: CallStrconvFormatIntBase, Params: []Param{{Name: "value", Type: ast.IntType}, {Name: "base", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format an int in base 2..36"},
+			{Package: "strconv", Name: "formatFloat", Kind: CallStrconvFormatFloat, Params: []Param{{Name: "value", Type: ast.FloatType}, {Name: "precision", Type: ast.IntType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format a float with fixed precision (or compact when precision < 0)"},
+			{Package: "strconv", Name: "formatBool", Kind: CallStrconvFormatBool, Params: []Param{{Name: "value", Type: ast.BoolType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format a bool as \"true\" or \"false\""},
+		},
+	},
+	{
+		Name: "fmt",
+		Members: []Member{
+			{Package: "fmt", Name: "sprintf", Kind: CallFmtSprintf, Params: []Param{{Name: "format", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "format values according to a format string"},
+			{Package: "fmt", Name: "printf", Kind: CallFmtPrintf, Params: []Param{{Name: "format", Type: ast.StringType}}, StatementOnly: true, Detail: "write formatted output to stdout"},
+			{Package: "fmt", Name: "println", Kind: CallFmtPrintln, Params: []Param{}, StatementOnly: true, Detail: "write space-separated values followed by a newline to stdout"},
 		},
 	},
 }

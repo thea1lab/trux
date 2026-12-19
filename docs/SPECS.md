@@ -690,6 +690,23 @@ String processing operations require `import "strings"`:
 - **Replacement:** `strings.replace(s, old, new, count)` replaces up to `count` non-overlapping occurrences (`count < 0` replaces all; `count == 0` returns a copy); `strings.replaceAll(s, old, new)` replaces all occurrences.
 - **Inspection and case:** `strings.hasPrefix(s, prefix)`, `strings.hasSuffix(s, suffix)`, `strings.index(s, sub)` (`-1` if missing), `strings.count(s, sub)`, `strings.toLower(s)`, `strings.toUpper(s)`, and `strings.repeat(s, count)` (`count >= 0`).
 
+## Numeric conversions (`strconv`) and formatted output (`fmt`)
+
+Numeric parsing and string formatting require `import "strconv"`:
+
+- `strconv.parseInt(s string) (int, error)` parses a strict base-10 signed 64-bit integer with overflow checks.
+- `strconv.parseIntBase(s string, base int) (int, error)` parses an integer in base 2..36.
+- `strconv.parseFloat(s string) (float, error)` parses a strict IEEE 754 `float` without surrounding whitespace or trailing characters.
+- `strconv.parseBool(s string) (bool, error)` accepts `"true"` or `"false"`.
+- `strconv.formatInt(value int) string`, `strconv.formatIntBase(value int, base int) string` (base 2..36), `strconv.formatFloat(value float, precision int) string` (fixed precision when `precision >= 0`, compact `%g` when `precision < 0`), and `strconv.formatBool(value bool) string`.
+
+Formatted string construction and stdout output require `import "fmt"`:
+
+- `fmt.sprintf(format string, args...) string` formats values into a new string.
+- `fmt.printf(format string, args...)` writes formatted text to stdout without an automatic trailing newline (statement-only).
+- `fmt.println(args...)` writes space-separated default-formatted values followed by a newline (statement-only).
+- Supported verbs are `%%`, `%v` (any printable type), `%d`, `%x`, `%X` (integers), `%f`, `%g` (floats), `%t` (bool), and `%s` (string, error, or enum variant name), with optional `-`, `+`, space, `0`, width, and `.precision` modifiers. Literal format strings are checked at compile time for verb count and argument type compatibility.
+
 ## Time
 
 Time operations require `import "time"`:

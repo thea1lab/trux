@@ -2,7 +2,7 @@ package c
 
 const HeaderName = "trux_runtime.h"
 
-const Source = rtCoreSource + rtArenaSource + rtIOBaseSource + rtStringsSource + rtCollectionsSource + rtStringsExtraSource + rtGPUSource + rtIOExtraSource
+const Source = rtCoreSource + rtArenaSource + rtIOBaseSource + rtStringsSource + rtFmtSource + rtCollectionsSource + rtStringsExtraSource + rtGPUSource + rtIOExtraSource
 
 const rtCoreSource = `#ifndef TRUX_RUNTIME_H
 #define TRUX_RUNTIME_H
@@ -122,6 +122,16 @@ typedef struct {
     int64_t f0;
     rt_error f1;
 } trux_tuple_int_error;
+
+typedef struct {
+    double f0;
+    rt_error f1;
+} trux_tuple_float_error;
+
+typedef struct {
+    bool f0;
+    rt_error f1;
+} trux_tuple_bool_error;
 
 typedef struct rt_arena_chunk {
     struct rt_arena_chunk* next;

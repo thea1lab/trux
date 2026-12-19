@@ -1,5 +1,6 @@
 package main
 
+import "fmt"
 import "gpu"
 import "time"
 
@@ -31,22 +32,12 @@ kernel func jacobiKernel(row int, col int, currentGrid gpu.Buffer[int], nextGrid
 }
 
 // printSeconds prints a nanosecond duration as seconds.milliseconds.
-// Trux has no int-to-float cast, so the millisecond part is padded by hand.
 func printSeconds(label string, nanos int) int
   ensures result == 0
 {
   let seconds int = nanos / 1000000000
-  let remainder int = nanos % 1000000000
-  let millis int = remainder / 1000000
-
-  if millis < 10 {
-    print(label, seconds, ".00", millis, " s")
-  } else if millis < 100 {
-    print(label, seconds, ".0", millis, " s")
-  } else {
-    print(label, seconds, ".", millis, " s")
-  }
-
+  let millis int = (nanos % 1000000000) / 1000000
+  fmt.printf("%s%d.%03d s\n", label, seconds, millis)
   return 0
 }
 

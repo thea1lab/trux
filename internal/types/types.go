@@ -68,6 +68,8 @@ type Info struct {
 	JSONCalls     map[*ast.CallExpr]JSONCallSig
 	JWTCalls      map[*ast.CallExpr]JWTCallSig
 	StringsCalls  map[*ast.CallExpr]StringsCallSig
+	StrconvCalls  map[*ast.CallExpr]StrconvCallSig
+	FmtCalls      map[*ast.CallExpr]FmtCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
@@ -563,6 +565,8 @@ func Check(program *ast.Program) (*Info, error) {
 			JSONCalls:     map[*ast.CallExpr]JSONCallSig{},
 			JWTCalls:      map[*ast.CallExpr]JWTCallSig{},
 			StringsCalls:  map[*ast.CallExpr]StringsCallSig{},
+			StrconvCalls:  map[*ast.CallExpr]StrconvCallSig{},
+			FmtCalls:      map[*ast.CallExpr]FmtCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -3617,6 +3621,9 @@ func (c *checker) checkGPULaunch(locals *scope, expr *ast.CallExpr, allowStateme
 }
 
 func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argTypes []ast.Type, allowStatementOnly bool) (ast.Type, Origin, error) {
+	if member.Package == "fmt" {
+		return c.checkFmtCall(expr, member, argTypes, allowStatementOnly)
+	}
 	displayName := member.SourceName()
 	if member.StatementOnly && !allowStatementOnly {
 		return nil, "", typeError(expr.Start, "%s can only be used as a statement", displayName)
@@ -3643,6 +3650,8 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 	} else if member.Package == "strings" {
 		c.registerStringsStructs()
 		c.info.StringsCalls[expr] = StringsCallSig{Kind: StringsCallKind(member.Kind)}
+	} else if member.Package == "strconv" {
+		c.info.StrconvCalls[expr] = StrconvCallSig{Kind: StrconvCallKind(member.Kind)}
 	} else if member.Package == "math" {
 		c.info.MathCalls[expr] = MathCallSig{Kind: MathCallKind(member.Kind)}
 	} else {

@@ -497,6 +497,10 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 			return true
 		}
 		return false
+	case *StrconvCallExpr:
+		return true
+	case *FmtCallExpr:
+		return expr.Kind == semtypes.FmtCallSprintf
 	case *BinaryExpr:
 		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
 	case *ErrorsNewExpr:
@@ -1046,6 +1050,10 @@ func exprNeedsFrame(expr Expr) bool {
 			}
 		}
 		return false
+	case *StrconvCallExpr:
+		return true
+	case *FmtCallExpr:
+		return true
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
@@ -1499,6 +1507,20 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			}
 		}
 		return ""
+	case *StrconvCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
+	case *FmtCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *BinaryExpr:
 		if reason := exprPublishReason(program, expr.Left, declared, tainted); reason != "" {
 			return reason
@@ -1676,7 +1698,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr:
+	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr:
 		return IsDynamicType(expr.Type())
 	case *MathCallExpr:
 		return false

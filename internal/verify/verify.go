@@ -664,6 +664,10 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return *err.message
 	case *ir.StringsCallExpr:
 		return c.builderResult(s, x)
+	case *ir.StrconvCallExpr:
+		return c.strconvFormat(s, x)
+	case *ir.FmtCallExpr:
+		return c.fmtCall(s, x)
 	case *ir.NilLiteral:
 		if x.Type() == ast.ErrorType {
 			return point(0)

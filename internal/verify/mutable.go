@@ -29,6 +29,9 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 	if b, ok := e.(*ir.StringsCallExpr); ok && c.builderChange(s, b) {
 		return value{}
 	}
+	if f, ok := e.(*ir.FmtCallExpr); ok {
+		return c.fmtCall(s, f)
+	}
 	if msg, ok := e.(*ir.JSONCallExpr); ok {
 		c.editJSON(s, msg)
 		return value{}

@@ -1,8 +1,10 @@
 package main
 
+import "fmt"
 import "gpu"
 import "hostmath.tx"
 import "io"
+import "strconv"
 import "time"
 
 kernel func embedK(i int, tokens gpu.Buffer[int], tokEmb gpu.Buffer[float], posEmb gpu.Buffer[float], out gpu.Buffer[float], width int)
@@ -268,38 +270,12 @@ func unescapePrompt(raw string) string
   return out
 }
 
-func findDigit(ch string) int
-  ensures result >= -1 && result <= 9
-{
-  let digits string = "0123456789"
-  for let i int = 0; i < 10; i = i + 1 {
-    if digits[i] == ch {
-      return i
-    }
-  }
-  return -1
-}
-
 func parseTokens(raw string) int
   ensures result >= -1 && result <= 1024
 {
-  if len(raw) > 4 {
+  let count int, err error = strconv.parseInt(raw)
+  if err != nil || count < 0 || count > 1024 {
     return -1
-  }
-  let count int = 0
-  for let i int = 0; i < len(raw); i = i + 1
-    invariant i >= 0
-    invariant count >= 0 && count <= 1024
-    decreases 4 - i
-  {
-    let digit int = findDigit(raw[i])
-    if digit < 0 {
-      return -1
-    }
-    count = count * 10 + digit
-    if count > 1024 {
-      return -1
-    }
   }
   return count
 }
@@ -314,11 +290,7 @@ func printRatio(label string, cpuNanos int, gpuNanos int) int
   let hundredths int = cpuNanos * 100 / gpuNanos
   let whole int = hundredths / 100
   let fraction int = hundredths % 100
-  if fraction < 10 {
-    print(label, " ", whole, ".0", fraction, "x")
-  } else {
-    print(label, " ", whole, ".", fraction, "x")
-  }
+  fmt.printf("%s %d.%02dx\n", label, whole, fraction)
   return 0
 }
 
