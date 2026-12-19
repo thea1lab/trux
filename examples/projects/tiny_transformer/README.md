@@ -114,9 +114,35 @@ To exercise the shift, run `PROMPT=JULIET TOKENS=125 trux run main.tx`
 from this directory. Check for `inference transfers 1 up 1 down` and
 `inference token mismatches 0`.
 
+## Cached inference
+
+The first pass computes the whole prompt and stores a key and value for
+each layer and position. Each subsequent pass projects one new row and
+attends to the stored prefix. Once the 128-token window shifts, every
+retained token has a different absolute position. The next pass rebuilds
+both caches to account for the new position embeddings.
+
+A validation pass downloads the last row of logits at each step. The
+example compares those values with the full GPU pass, including after a
+shift. The timed inference pass keeps the context on the GPU. It uploads
+the prompt once and downloads the generated IDs once.
+
+CUDA events measure prefill through the first token selection, then the
+remaining steps. A one-token request has no decode interval. On a GTX
+1660 the default prompt produced these results in one run.
+
+```text
+cached prefill microseconds 1478
+cached decode microseconds per token 2095
+inference transfers 1 up 1 down
+cached values checked 7020
+cached values outside 1e-9 0
+inference token mismatches 0
+```
+
 ## CPU vs GPU
 
-Both paths warm up before timing. Generation includes trace capture. Each step recomputes the full context, with 25 launches, synchronization and a copy of the GPU logits back to the host. The prefill measurement runs a single 116-token context. These numbers describe the run above and will vary with the hardware and load.
+Both reference paths warm up before timing. Their generation timings include trace capture. Each step recomputes the full context, with 25 launches, synchronization and a copy of the GPU logits back to the host. The prefill measurement runs a single 116-token context. These numbers describe the run above and will vary with the hardware and load.
 
 | Pass | CPU | GPU | CPU / GPU |
 | --- | ---: | ---: | ---: |

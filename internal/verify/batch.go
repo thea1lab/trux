@@ -15,6 +15,7 @@ type batchBuffer struct {
 	writes                *value
 }
 type batch struct {
+	cache *cacheProof
 	*checker
 	env      scope
 	buffers  map[string]*batchBuffer
@@ -53,7 +54,9 @@ func (c *checker) proveBatch() {
 	b := batch{checker: c, buffers: map[string]*batchBuffer{}, borrowed: map[string]bool{}}
 	for i, p := range f.Params {
 		v := c.domain(ast.IntType, 1)
-		if i > 0 && !(generation && i == 3) {
+		if generation && i == 5 {
+			v = value{hi: 1}
+		} else if i > 0 && !(generation && i == 3) {
 			t := p.Type.(*ast.SliceType)
 			v = value{grid: &grid{op: "table", w: int64(c.tableLength(p.Name)), h: 1, elem: c.domain(t.Elem, 0)}}
 		}
@@ -79,7 +82,7 @@ func (c *checker) proveBatch() {
 	}
 	b.rows = n.hi
 	for i, p := range f.Params[1:] {
-		if generation && i == 2 {
+		if generation && (i == 2 || i == 4) {
 			continue
 		}
 		g := b.env[i+1].v.grid
@@ -107,7 +110,7 @@ func (c *checker) proveBatch() {
 	}
 	changes := map[int]value{}
 	for i, p := range f.Params {
-		if i < 2 || generation && i == 3 {
+		if i < 2 || generation && (i == 3 || i == 5) {
 			continue
 		}
 		buf := b.buffers[p.Name]
@@ -126,7 +129,7 @@ func (c *checker) batchCall(s scope, x *ir.CallExpr, f *ir.Func) value {
 	args := scope{{f.Params[0].Name, c.eval(s, x.Args[0])}}
 	slots := map[int]int{}
 	for i, a := range x.Args[1:] {
-		if i == 2 && generationFunction(f) {
+		if (i == 2 || i == 4) && generationFunction(f) {
 			args = append(args, binding{f.Params[i+1].Name, c.eval(s, a)})
 			continue
 		}
@@ -266,7 +269,11 @@ func (b *batch) prefix(e ir.Expr, width int64) *batchBuffer {
 // Multiplication of nonnegative integer constants and n yields a
 // monomial. Compare its coefficient and degree, checking all partial products.
 func (b *batch) monomial(e ir.Expr) (int64, int) {
-	if named(e, b.env[0].name) {
+	rows := b.env[0].name
+	if b.cache != nil {
+		rows = b.cache.rows
+	}
+	if named(e, rows) {
 		return 1, 1
 	}
 	if x, ok := e.(*ir.BinaryExpr); ok && x.Operator == "*" {
@@ -314,6 +321,11 @@ func (b *batch) layer(device bool, name string, lanes ir.Expr, args []ir.Expr) {
 	op := attentionOp(f)
 	if op == "" || f.Kernel != device || len(args)+1 != len(f.Params) || b.check(name).Status != "proven" {
 		b.stop("unproven attention operator")
+	}
+	if b.cache != nil {
+		args = b.cacheArgs(op, args)
+	} else if op == "cachedScores" || op == "cachedWeighted" || op == "cachedSoftmax" || op == "cachedToken" {
+		b.stop("cached attention requires an initialized prefix")
 	}
 	dst := b.buffer(args[outputPosition(op)], device)
 	dim := func(i int) int64 {
@@ -403,14 +415,24 @@ func (b *batch) layer(device bool, name string, lanes ir.Expr, args []ir.Expr) {
 			result = add(dst.elem, result)
 		}
 		b.put(dst, out, 0, result)
-	case "causalScores", "weightedRows":
-		b.extent(args[3], 1, 1)
+	case "causalScores", "weightedRows", "cachedScores", "cachedWeighted":
+		if b.cache == nil {
+			b.extent(args[3], 1, 1)
+		}
 		heads, w := dim(4), dim(5)
 		if w%heads != 0 || heads*b.rows*b.rows > 1<<30 {
 			b.stop("invalid attention heads")
 		}
-		if op == "causalScores" {
-			b.extent(lanes, heads, 2)
+		if op == "causalScores" || op == "cachedScores" {
+			if op == "cachedScores" {
+				product, ok := lanes.(*ir.BinaryExpr)
+				if !ok || product.Operator != "*" || !named(product.Right, b.env[0].name) {
+					b.stop("expected one score per active query and key")
+				}
+				b.extent(product.Left, heads, 1)
+			} else {
+				b.extent(lanes, heads, 2)
+			}
 			dots := sum(mul(matrix(0, w), matrix(1, w)), w/heads)
 			b.put(dst, 0, heads, mul(dots, scalar(6)))
 		} else {
@@ -421,8 +443,10 @@ func (b *batch) layer(device bool, name string, lanes ir.Expr, args []ir.Expr) {
 			}
 			b.put(dst, w, 0, sum(mul(src.elem, matrix(1, w)), b.rows))
 		}
-	case "causalSoftmax":
-		b.extent(args[1], 1, 1)
+	case "causalSoftmax", "cachedSoftmax":
+		if b.cache == nil {
+			b.extent(args[1], 1, 1)
+		}
 		b.extent(lanes, dst.heads, 1)
 		// Each prefix contains its maximum. One exponential is exactly
 		// exp(0)=1, the others lie in [0,1]. Thus sum >= 1 and inv <= 1.

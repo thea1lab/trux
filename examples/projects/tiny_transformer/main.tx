@@ -222,10 +222,10 @@ func forwardGpu(n int, tokens []int, mut logits []float) int
 }
 
 // One lane owns the token window. A strict comparison keeps the first tie.
-kernel func selectK(i int, logits gpu.Buffer[float], tokens gpu.Buffer[int], generated gpu.Buffer[int], length int, vocabSize int, step int, capacity int)
-  ensures greedyToken(logits, tokens, generated, length, vocabSize, step, capacity)
+kernel func selectK(i int, logits gpu.Buffer[float], tokens gpu.Buffer[int], generated gpu.Buffer[int], length int, vocabSize int, step int, capacity int, rows int)
+  ensures cachedToken(logits, tokens, generated, length, vocabSize, step, capacity, rows)
 {
-  let base int = (length - 1) * vocabSize
+  let base int = (rows - 1) * vocabSize
   let best float = logits[base]
   let id int = 0
   for let col int = 1; col < vocabSize; col = col + 1 {
@@ -246,11 +246,72 @@ kernel func selectK(i int, logits gpu.Buffer[float], tokens gpu.Buffer[int], gen
   tokens[dest] = id
 }
 
-func generateGpu(n int, tokens []int, mut generated []int, steps int) int
+kernel func cachedScoresK(i int, q gpu.Buffer[float], k gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int, scale float, rows int)
+  ensures cachedScores(q, k, out, length, heads, width, scale, rows)
+{
+  let perHead int = rows * length
+  let h int = i / perHead
+  let rem int = i - h * perHead
+  let t int = rem / length
+  let keyIdx int = rem - t * length
+  if keyIdx <= t + (length - rows) {
+    let headDim int = width / heads
+    let headOffset int = h * headDim
+    let qBase int = t * width + headOffset
+    let kBase int = keyIdx * width + headOffset
+    let sum float = 0.0
+    for let d int = 0; d < headDim; d = d + 1 {
+      sum = sum + q[qBase + d] * k[kBase + d]
+    }
+    out[i] = sum * scale
+  }
+}
+
+kernel func cachedSoftmaxK(i int, scores gpu.Buffer[float], length int, rows int)
+  ensures cachedSoftmax(scores, length, rows)
+{
+  let h int = i / rows
+  let t int = i - h * rows
+  let base int = (h *rows + t) * length
+  let best float = scores[base]
+  for let keyIdx int = 1; keyIdx <= t + (length - rows); keyIdx = keyIdx + 1 {
+    if scores[base + keyIdx] > best {
+      best = scores[base + keyIdx]
+    }
+  }
+  let sum float = 0.0
+  for let keyIdx int = 0; keyIdx <= t + (length - rows); keyIdx = keyIdx + 1 {
+    let e float = exp(scores[base + keyIdx] - best)
+    scores[base + keyIdx] = e
+    sum = sum + e
+  }
+  let inv float = 1.0 / sum
+  for let keyIdx int = 0; keyIdx <= t + (length - rows); keyIdx = keyIdx + 1 {
+    scores[base + keyIdx] = scores[base + keyIdx] * inv
+  }
+}
+
+kernel func cachedWeightedK(i int, scores gpu.Buffer[float], v gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int, rows int)
+  ensures cachedWeighted(scores, v, out, length, heads, width, rows)
+{
+  let t int = i / width
+  let d int = i - t * width
+  let headDim int = width / heads
+  let h int = d / headDim
+  let base int = (h *rows + t) * length
+  let sum float = 0.0
+  for let keyIdx int = 0; keyIdx <= t + (length - rows); keyIdx = keyIdx + 1 {
+    sum = sum + scores[base + keyIdx] * v[keyIdx * width + d]
+  }
+  out[i] = sum
+}
+
+func generateGpu(n int, tokens []int, mut generated []int, steps int, mut trace []float, capture bool) int
   requires n >= 1 && n <= 128
   requires len(tokens) == 128
   requires len(generated) == 1024
   requires steps >= 1 && steps <= 1024
+  requires len(trace) == 66560
   requires allBetween(tokens, 0, 64)
   ensures result == 0
 {
@@ -266,41 +327,63 @@ func generateGpu(n int, tokens []int, mut generated []int, steps int) int
   let dX gpu.Buffer[float] = gpu.borrowFloat("x")
   let dXn gpu.Buffer[float] = gpu.borrowFloat("xn")
   let dQ gpu.Buffer[float] = gpu.borrowFloat("q")
-  let dK gpu.Buffer[float] = gpu.borrowFloat("k")
-  let dV gpu.Buffer[float] = gpu.borrowFloat("v")
+  let dK gpu.Buffer[float] = gpu.borrowFloat("key_cache")
+  let dV gpu.Buffer[float] = gpu.borrowFloat("value_cache")
   let dAttn gpu.Buffer[float] = gpu.borrowFloat("attn")
   let dScores gpu.Buffer[float] = gpu.borrowFloat("scores")
   let dH gpu.Buffer[float] = gpu.borrowFloat("h")
   let dLogits gpu.Buffer[float] = gpu.borrowFloat("logits")
 
   let dGenerated gpu.Buffer[int] = gpu.borrowInt("generated")
+  let start int = 0
   gpu.copyToDevice(tokens[0:n], dTokens)
+  gpu.record("begin")
   for let step int = 0; step < steps; step = step + 1 {
-    gpu.launch1d(embedK, n *width, dTokens, gpu.floats("tok_emb"), gpu.floats("pos_emb"), dX, width)
+    // The first pass fills every row. Later passes project only the new row.
+    let rows int = n - start
+    gpu.launch1d(embedK, rows *width, gpu.view(dTokens, start, n), gpu.floats("tok_emb"), gpu.view(gpu.floats("pos_emb"), start *width, n *width), dX, width)
 
     for let layer int = 0; layer < layers; layer = layer + 1 {
-      gpu.launch1d(layerNormK, n, dX, gpu.floats("ln1_g"), gpu.floats("ln1_b"), dXn, width, layer *width, invWidth, lnEps)
-      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wq"), gpu.floats("bq"), dQ, width, width, layer *width *width, layer *width, 0)
-      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wk"), gpu.floats("bk"), dK, width, width, layer *width *width, layer *width, 0)
-      gpu.launch1d(linearK, n *width, dXn, gpu.floats("wv"), gpu.floats("bv"), dV, width, width, layer *width *width, layer *width, 0)
-      gpu.launch1d(scoresK, heads *n *n, dQ, dK, dScores, n, heads, width, attnScale)
-      gpu.launch1d(softmaxK, heads *n, dScores, n)
-      gpu.launch1d(weightedK, n *width, dScores, dV, dAttn, n, heads, width)
-      gpu.launch1d(linearAddK, n *width, dAttn, gpu.floats("wo"), gpu.floats("bo"), dX, width, width, layer *width *width, layer *width)
-      gpu.launch1d(layerNormK, n, dX, gpu.floats("ln2_g"), gpu.floats("ln2_b"), dXn, width, layer *width, invWidth, lnEps)
-      gpu.launch1d(linearK, n *hidden, dXn, gpu.floats("w1"), gpu.floats("b1"), dH, width, hidden, layer *hidden *width, layer *hidden, 1)
-      gpu.launch1d(linearAddK, n *width, dH, gpu.floats("w2"), gpu.floats("b2"), dX, hidden, width, layer *width *hidden, layer *width)
+      let base int = layer * 128 * width
+      gpu.launch1d(layerNormK, rows, dX, gpu.floats("ln1_g"), gpu.floats("ln1_b"), dXn, width, layer *width, invWidth, lnEps)
+      gpu.launch1d(linearK, rows *width, dXn, gpu.floats("wq"), gpu.floats("bq"), dQ, width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(linearK, rows *width, dXn, gpu.floats("wk"), gpu.floats("bk"), gpu.view(dK, base + start *width, base + n *width), width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(linearK, rows *width, dXn, gpu.floats("wv"), gpu.floats("bv"), gpu.view(dV, base + start *width, base + n *width), width, width, layer *width *width, layer *width, 0)
+      gpu.launch1d(cachedScoresK, heads *rows *n, dQ, gpu.view(dK, base, base + n *width), dScores, n, heads, width, attnScale, rows)
+      gpu.launch1d(cachedSoftmaxK, heads *rows, dScores, n, rows)
+      gpu.launch1d(cachedWeightedK, rows *width, dScores, gpu.view(dV, base, base + n *width), dAttn, n, heads, width, rows)
+      gpu.launch1d(linearAddK, rows *width, dAttn, gpu.floats("wo"), gpu.floats("bo"), dX, width, width, layer *width *width, layer *width)
+      gpu.launch1d(layerNormK, rows, dX, gpu.floats("ln2_g"), gpu.floats("ln2_b"), dXn, width, layer *width, invWidth, lnEps)
+      gpu.launch1d(linearK, rows *hidden, dXn, gpu.floats("w1"), gpu.floats("b1"), dH, width, hidden, layer *hidden *width, layer *hidden, 1)
+      gpu.launch1d(linearAddK, rows *width, dH, gpu.floats("w2"), gpu.floats("b2"), dX, hidden, width, layer *width *hidden, layer *width)
     }
 
-    gpu.launch1d(layerNormK, n, dX, gpu.floats("lnf_g"), gpu.floats("lnf_b"), dXn, width, 0, invWidth, lnEps)
-    gpu.launch1d(linearK, n *vocabSize, dXn, gpu.floats("wout"), gpu.floats("bout"), dLogits, width, vocabSize, 0, 0, 0)
-    gpu.launch1d(selectK, 1, dLogits, dTokens, dGenerated, n, vocabSize, step, 128)
+    gpu.launch1d(layerNormK, rows, dX, gpu.floats("lnf_g"), gpu.floats("lnf_b"), dXn, width, 0, invWidth, lnEps)
+    gpu.launch1d(linearK, rows *vocabSize, dXn, gpu.floats("wout"), gpu.floats("bout"), dLogits, width, vocabSize, 0, 0, 0)
+    if capture {
+      gpu.sync()
+      gpu.to(gpu.view(dLogits, (rows - 1) * vocabSize, rows *vocabSize), trace[step *vocabSize:(step + 1) * vocabSize])
+    }
+    gpu.launch1d(selectK, 1, dLogits, dTokens, dGenerated, n, vocabSize, step, 128, rows)
+    if step == 0 {
+      gpu.record("prefilled")
+    }
+    // Shifting changes every absolute position embedding. Rebuild the cache.
+    start = 0
     if n < 128 {
+      start = n
       n = n + 1
     }
   }
+  gpu.record("end")
   gpu.sync()
   gpu.to(dGenerated, generated[0:steps])
+  if !capture {
+    print("cached prefill microseconds ", gpu.elapsedMicros("begin", "prefilled"))
+    if steps > 1 {
+      print("cached decode microseconds per token ", gpu.elapsedMicros("prefilled", "end") / (steps - 1))
+    }
+  }
   return 0
 }
 
@@ -389,6 +472,8 @@ func main() int
   gpu.workspaceFloat("x", 16384)
   gpu.workspaceFloat("xn", 16384)
   gpu.workspaceFloat("q", 16384)
+  gpu.workspaceFloat("key_cache", 32768)
+  gpu.workspaceFloat("value_cache", 32768)
   gpu.workspaceFloat("k", 16384)
   gpu.workspaceFloat("v", 16384)
   gpu.workspaceFloat("attn", 16384)
@@ -559,10 +644,12 @@ func main() int
 
   // Inference keeps logits and the rolling window on the device.
   let generated []int = make([]int, 1024)
+  let cachedSteps []float = make([]float, 66560)
+  generateGpu(promptLen, initial, generated, genLen, cachedSteps, true)
   let uploads int = gpu.uploadCount()
   let downloads int = gpu.downloadCount()
   let inferStart int = time.monotonicNanos()
-  generateGpu(promptLen, initial, generated, genLen)
+  generateGpu(promptLen, initial, generated, genLen, cachedSteps, false)
   let inferTime int = time.monotonicNanos() - inferStart
   let sent int = gpu.uploadCount() - uploads
   let received int = gpu.downloadCount() - downloads
@@ -666,13 +753,22 @@ func main() int
       gpuOutside = gpuOutside + 1
     }
   }
+  let cachedOutside int = 0
   let countSteps int = genLen * 65
   for let j int = 0; j < countSteps; j = j + 1
     invariant j >= 0
     invariant cpuOutside >= 0 && cpuOutside <= 74880
     invariant gpuOutside >= 0 && gpuOutside <= 74880
+    invariant cachedOutside >= 0 && cachedOutside <= 66560
     decreases 66560 - j
   {
+    let cachedDiff float = cachedSteps[j] - gpuSteps[j]
+    if cachedDiff < 0.0 {
+      cachedDiff = 0.0 - cachedDiff
+    }
+    if cachedDiff > 0.000000001 && cachedOutside < 66560 {
+      cachedOutside = cachedOutside + 1
+    }
     let expected float = cpuSteps[j]
     if fixture && j < 7020 {
       expected = fixtureSteps[j]
@@ -705,6 +801,8 @@ func main() int
     print("cpu max logit difference ", cpuMax)
     print("cpu token mismatches ", cpuMismatch)
   }
+  print("cached values checked ", countSteps)
+  print("cached values outside 1e-9 ", cachedOutside)
   print("gpu values checked ", values)
   print("gpu values outside 1e-9 ", gpuOutside)
   print("gpu max logit difference ", gpuMax)
@@ -719,7 +817,7 @@ func main() int
   print("gpu prefill nanos ", gpuPrefill)
   printRatio("cpu/gpu generation", cpuNanos, gpuNanos)
   printRatio("cpu/gpu prefill", cpuPrefill, gpuPrefill)
-  if cpuOutside + gpuOutside + cpuMismatch + gpuMismatch + inferenceMismatch + textMismatch != 0 {
+  if cachedOutside + cpuOutside + gpuOutside + cpuMismatch + gpuMismatch + inferenceMismatch + textMismatch != 0 {
     print("Trux CPU and GPU or the Python exporter disagree")
     return 1
   }

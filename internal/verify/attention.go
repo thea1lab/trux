@@ -20,9 +20,9 @@ func attentionOp(f *ir.Func) string {
 
 func outputPosition(op string) int {
 	switch op {
-	case "causalSoftmax":
+	case "causalSoftmax", "cachedSoftmax":
 		return 0
-	case "weightedRows", "causalScores":
+	case "weightedRows", "causalScores", "cachedWeighted", "cachedScores":
 		return 2
 	}
 	return 3
@@ -142,9 +142,13 @@ func (d *derivation) lane(op string, i pattern) {
 	}
 	one := func(e ir.Expr) bool { x, ok := e.(*ir.FloatLiteral); return ok && x.Value == "1.0" }
 	switch op {
-	case "greedyToken":
+	case "greedyToken", "cachedToken":
 		d.require(d.fn.Kernel)
-		base := v(d.let(mul(sub(a(3), integer("1")), a(4))))
+		rows := a(3)
+		if op == "cachedToken" {
+			rows = a(7)
+		}
+		base := v(d.let(mul(sub(rows, integer("1")), a(4))))
 		best := d.let(at(n[0], base))
 		id := d.let(integer("0"))
 		d.each("1", "<", a(4), func(col pattern) {
@@ -197,11 +201,19 @@ func (d *derivation) lane(op string, i pattern) {
 			idx := add(a(5), k)
 			d.store(n[3], add(base, k), add(mul(mul(sub(read(k), mean), inv), at(n[1], idx)), at(n[2], idx)))
 		})
-	case "causalScores":
-		square := v(d.let(mul(a(3), a(3))))
+	case "causalScores", "cachedScores":
+		rows := a(3)
+		if op == "cachedScores" {
+			rows = a(7)
+		}
+		square := v(d.let(mul(rows, a(3))))
 		h, rem := split(i, square)
 		t, key := split(rem, a(3))
-		d.branch(binary(key, "<=", t), func() {
+		limit := t
+		if op == "cachedScores" {
+			limit = add(t, sub(a(3), rows))
+		}
+		d.branch(binary(key, "<=", limit), func() {
 			dim := v(d.let(div(a(5), a(4))))
 			off := v(d.let(mul(h, dim)))
 			q := v(d.let(add(mul(t, a(5)), off)))
@@ -210,9 +222,16 @@ func (d *derivation) lane(op string, i pattern) {
 			d.each("0", "<", dim, func(j pattern) { d.assign(sum, add(v(sum), mul(at(n[0], add(q, j)), at(n[1], add(k, j))))) })
 			d.store(n[2], i, mul(v(sum), a(6)))
 		})
-	case "causalSoftmax":
-		h, t := split(i, a(1))
-		base := v(d.let(mul(add(mul(h, a(1)), t), a(1))))
+	case "causalSoftmax", "cachedSoftmax":
+		rows := a(1)
+		if op == "cachedSoftmax" {
+			rows = a(2)
+		}
+		h, t := split(i, rows)
+		base := v(d.let(mul(add(mul(h, rows), t), a(1))))
+		if op == "cachedSoftmax" {
+			t = add(t, sub(a(1), rows))
+		}
 		best := d.let(at(n[0], base))
 		read := func(k pattern) pattern { return at(n[0], add(base, k)) }
 		d.each("1", "<=", t, func(k pattern) {
@@ -226,11 +245,18 @@ func (d *derivation) lane(op string, i pattern) {
 		})
 		inv := v(d.let(div(one, v(sum))))
 		d.each("0", "<=", t, func(k pattern) { d.store(n[0], add(base, k), mul(read(k), inv)) })
-	case "weightedRows":
+	case "weightedRows", "cachedWeighted":
+		rows := a(3)
+		if op == "cachedWeighted" {
+			rows = a(6)
+		}
 		t, col := split(i, a(5))
 		dim := v(d.let(div(a(5), a(4))))
 		h := v(d.let(div(col, dim)))
-		base := v(d.let(mul(add(mul(h, a(3)), t), a(3))))
+		base := v(d.let(mul(add(mul(h, rows), t), a(3))))
+		if op == "cachedWeighted" {
+			t = add(t, sub(a(3), rows))
+		}
 		sum := d.let(floatZero)
 		d.each("0", "<=", t, func(k pattern) {
 			d.assign(sum, add(v(sum), mul(at(n[0], add(base, k)), at(n[1], add(mul(k, a(5)), col)))))

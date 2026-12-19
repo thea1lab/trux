@@ -308,13 +308,15 @@ The [tensor package](SPECS.md#tensor-operations) adds contiguous shapes, leading
 
 ### Transformer generation
 
-The [generation loop](../examples/projects/tiny_transformer/main.tx#L650) downloads sequence logits, selects the next token on the CPU and uploads the updated context. The [forward pass](../examples/projects/tiny_transformer/main.tx#L485) also recomputes earlier positions.
+The [transformer example](../examples/projects/tiny_transformer/README.md) keeps a full CPU and GPU reference path alongside cached GPU inference.
 
 - [x] MODEL-01. Keep full logits for reference validation. For inference, run argmax and token updates on the device, then download generated tokens. Count transfers and check token equality.
 
 The [device generation loop](../examples/projects/tiny_transformer/main.tx) keeps token selection and context updates on the GPU. The reference run matched all 108 tokens and all 7,540 logits within `1e-9`. Inference recorded one prompt upload and one token download. [Tests](../cmd/trux/generation_test.go) check a single step, context rollover and malformed launches.
 
-- [ ] MODEL-02. Add a key/value cache for attention. Compare cached and uncached logits, including when the context window fills. Measure prefill and time per generated token separately.
+- [x] MODEL-02. Add a key/value cache for attention. Compare cached and uncached logits, including when the context window fills. Measure prefill and time per generated token separately.
+
+The [key/value cache](../examples/projects/tiny_transformer/main.tx) reuses earlier rows until a shift changes their absolute positions. On the GTX 1660, all 7,020 cached generation logits matched the uncached run within `1e-9`. The same check passed for 260 values across a context rollover. One run measured 1,478 µs for prefill and 2,095 µs per subsequent token.
 
 ## Larger applications
 
