@@ -62,7 +62,7 @@ Using a standard package without importing it is also an error; see
 
 {{< include "website/outputs/hello.txt" "text" >}}
 
-Declare the expected exit status in an `ensures` clause. The entry point accepts no `requires` clauses. Only the entry file may define `main`. Programs cannot read command-line arguments.
+Declare the expected exit status in an `ensures` clause. The entry point accepts no `requires` clauses. Only the entry file may define `main`. To read command-line arguments, import `os` and call `os.args()`. The first element contains the executable path. Pass additional arguments with `trux run main.tx -- input.csv`.
 
 **Common mistakes.** Forgetting `main`:
 

@@ -107,6 +107,7 @@ func runCompiledResultWithArgs(out io.Writer, errOut io.Writer, in io.Reader, re
 	}
 	executablePath := filepath.Join(tmpDir, "main")
 	if err := compileGenerated(cPath, executablePath, generatedCompileOptions{
+		Partitions:  result.Partitions,
 		UsesCUDA:    result.UsesCUDA,
 		UsesHTTP:    result.UsesHTTP,
 		UsesSQLite:  result.UsesSQLite,

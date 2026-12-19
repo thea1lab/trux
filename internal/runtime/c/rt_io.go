@@ -841,7 +841,13 @@ typedef struct {
     int64_t cap;
 } rt_env_table;
 
+#ifdef TRUX_PACKAGE_IMPORT
+extern rt_env_table trux_env_table;
+#elif defined(TRUX_PACKAGE_ROOT)
+rt_env_table trux_env_table;
+#else
 static rt_env_table trux_env_table;
+#endif
 
 static RT_UNUSED void rt_env_fail(const char* message) {
     fprintf(stderr, "trux runtime error: %s\n", message);
@@ -1054,8 +1060,16 @@ static RT_UNUSED rt_string rt_env_value(int64_t index) {
     return trux_env_table.values[index];
 }
 
+#ifdef TRUX_PACKAGE_IMPORT
+extern int trux_os_argc;
+extern char** trux_os_argv;
+#elif defined(TRUX_PACKAGE_ROOT)
+int trux_os_argc = 0;
+char** trux_os_argv = NULL;
+#else
 static int trux_os_argc = 0;
 static char** trux_os_argv = NULL;
+#endif
 
 static RT_UNUSED void rt_os_set_args(int argc, char** argv) {
     trux_os_argc = argc;

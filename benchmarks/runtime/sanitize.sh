@@ -10,7 +10,7 @@ export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 sources=(
     examples/{hello,arithmetic,assertions,collections,control_flow,else_if,fibonacci,greet,jagged_lists,loops,range,return_paths,strings}.tx
     examples/projects/{scorebook,verified_scores,verified_loops,native_stats}/main.tx
-    examples/{generic,primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
+    examples/{callbacks,methods,try,generic,primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
     examples/modules/mut_parameters/main.tx
     benchmarks/runtime/{map_churn,loop_field,read_csv,string_builder,mut_replace,ownership,nested_lifetimes}.tx
 )
@@ -35,3 +35,11 @@ for source in "${sources[@]}"; do
     fi
     echo "checked $source"
 done
+
+# Exercise the cross-package ABI, including a string returned by a sibling.
+./bin/trux emit-c --separate --out-dir "$work" examples/projects/gradebook/main.tx >/dev/null
+"${CC:-cc}" -std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined \
+    "$work"/main_pkg_*.c -lm -o "$work/gradebook"
+"$work/gradebook" > "$work/output"
+printf 'pass\n' | diff -u - "$work/output"
+echo "checked examples/projects/gradebook/main.tx (separate compilation)"

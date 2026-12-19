@@ -105,11 +105,11 @@ errors currently don't.
 | malformed stdin input | `invalid int input` | [Standard library](/docs/stdlib/#runtime-errors) |
 | CUDA call failed | `CUDA <operation> failed: …` | [GPU](/docs/guide/gpu/#kernel-errors) |
 
-Under `trux run`, a failed program is followed by `execute <temp path>: exit status N`, printed by `trux` itself:
+The verifier catches some of these failures before execution. Here it finds an input that would divide by zero.
 
 {{< include "website/outputs/errors/operators_divide_by_zero.txt" "text" >}}
 
-**Common mistakes.** Expecting exceptions or `try`/`catch`. Trux uses Go-style explicit `error` values for fallible
+Use `try` to propagate an error or inspect it with `if`. Trux uses explicit `error` values for fallible
 operations (such as file and CSV IO), and reserves runtime panics for unrecoverable programmer errors (such as
 integer overflow, index out of bounds, nil pointer dereference, or a failed `assert`).
 
@@ -124,8 +124,8 @@ integer overflow, index out of bounds, nil pointer dereference, or a failed `ass
 **How to use it.** Return `0` for success. A runtime error always exits with `1`.
 
 - A binary made with `trux build -o app main.tx` exits with exactly the value `main` returned.
-- `trux run` exits with `0` when the program returned `0`, and with `1` otherwise, after printing
-  `execute …: exit status N` with the program's real code `N`.
+- `trux run` forwards the program's exit code, including a code supplied by `os.exit`.
+- Returning from `main` runs deferred cleanup. Calling `os.exit` skips it.
 - `trux test` exits with `1` when any test fails.
 
 **Related:** [CLI: exit statuses](/docs/cli/#exit-statuses).

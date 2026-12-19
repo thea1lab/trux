@@ -17,9 +17,10 @@ import (
 const internalPrefix = "__trux_"
 
 type Result struct {
-	EntryPath string
-	Program   *ast.Program
-	Sources   map[string]string
+	PackageIDs map[string]int // Entry package is zero. Siblings share an ID.
+	EntryPath  string
+	Program    *ast.Program
+	Sources    map[string]string
 }
 
 type Error struct {
@@ -109,7 +110,7 @@ type importSet struct {
 }
 
 type loader struct {
-	manifests map[string]*manifest
+	manifests          map[string]*manifest
 	loaded             map[string]*fileUnit
 	sources            map[string]string
 	overlays           map[string]string
@@ -157,7 +158,14 @@ func load(entryPath string, sources map[string]string, includeTestEntries bool) 
 	}
 
 	program := &ast.Program{PackageName: entry.program.PackageName}
+	packages := map[packageKey]int{}
+	ids := map[string]int{}
 	for _, unit := range l.order {
+		key := unit.packageKey()
+		if _, ok := packages[key]; !ok {
+			packages[key] = len(packages)
+		}
+		ids[unit.path] = packages[key]
 		program.Imports = append(program.Imports, unit.program.Imports...)
 		program.Consts = append(program.Consts, unit.program.Consts...)
 		program.Structs = append(program.Structs, unit.program.Structs...)
@@ -166,9 +174,10 @@ func load(entryPath string, sources map[string]string, includeTestEntries bool) 
 	}
 
 	return &Result{
-		EntryPath: entry.path,
-		Program:   program,
-		Sources:   l.sources,
+		EntryPath:  entry.path,
+		PackageIDs: ids,
+		Program:    program,
+		Sources:    l.sources,
 	}, nil
 }
 

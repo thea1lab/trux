@@ -1263,10 +1263,11 @@ trux emit-c main.tx
 
 `emit-c` writes `<stem>.c` or `<stem>.cu` plus the runtime headers needed by that program to `out/<stem>/` by default. Pass `--out-dir DIR` to choose the output directory.
 
-## Future Ideas
+## Package builds
 
-`pub func` and package-qualified calls are implemented. See [MODULES.md](MODULES.md).
-
-These ideas are not implemented and should not drive current language usage:
-
-- multi-file C output
+`pub func` and package-qualified calls are implemented. The compiler
+verifies the entire loaded program before native compilation. Multi-package
+host programs can reuse unchanged objects. `trux emit-c --separate` writes
+a shared header and one C file per package containing functions. See
+[separate compilation](MODULES.md#separate-compilation) for supported
+configurations and cache invalidation.

@@ -1,14 +1,16 @@
 # Trux engineering roadmap
 
-All P0 and P1 items (pointer lifetimes, loop temporary reclamation, string construction, and GPU access tracking) are complete. The optimized block example now prints `42`, updating a scalar struct field in the 128-iteration slice benchmark uses 2.2 MiB instead of 128.9 MiB, building a 16,000-byte string with `strings.Builder` uses 1.2 MiB instead of 123.1 MiB, and `dst[i + base] = i` on the GPU dropped from 309 to 68 microseconds per launch.
+The numbered roadmap is complete. Multi-GPU execution remains conditional on a workload that needs it. The interface review found no common ownership model for the candidate libraries. See [GPU programming](#gpu-programming-and-inference) and [larger applications](#larger-applications) for both decisions.
 
-We can keep the C and CUDA backends and the [arena memory model](ARENAS.md). The next priorities are predictable memory use, numeric conversions and types, GPU performance, and the standard library.
+The initial memory and GPU fixes produced measurable changes. The optimized block example now prints `42`, updating a scalar struct field in the 128-iteration slice benchmark uses 2.2 MiB instead of 128.9 MiB, building a 16,000-byte string with `strings.Builder` uses 1.2 MiB instead of 123.1 MiB, and `dst[i + base] = i` on the GPU dropped from 309 to 68 microseconds per launch.
+
+Trux retains its C and CUDA backends and [arena memory model](ARENAS.md). The [build inventory](VERIFICATION_STATUS.md) lists the examples and benchmarks covered by mandatory proofs.
 
 ## How to use this tracker
 
-The review covers commit `3cdfc96` on December 18, 2026. We reproduced MEM-01 through MEM-04 and measured GPU-01. The remaining work is a proposed sequence. Names and APIs in the proposals are open for discussion.
+The review covers commit `3cdfc96` on December 18, 2026. We reproduced MEM-01 through MEM-04 and measured GPU-01. The numbered items record the subsequent changes. The original review below preserves its initial priorities and measurements.
 
-| Priority | Work | Evidence to collect |
+| Original priority | Work | Evidence |
 | --- | --- | --- |
 | P0 | [Pointer lifetimes](#p0-pointer-lifetimes) | Regression test and generated C |
 | P1 | [Memory use](#p1-memory-use) | Peak memory as the workload grows |
@@ -17,7 +19,7 @@ The review covers commit `3cdfc96` on December 18, 2026. We reproduced MEM-01 th
 | Next | [GPU programming and inference](#gpu-programming-and-inference) | CPU comparisons and transfer counts |
 | Later | [Larger applications](#larger-applications) | Designs and end-to-end examples |
 
-When we close an item, check its box and add a link to the change and the test or measurement that verifies it. Keep the original numbers below so we can compare results. See [verification and known limits](OPEN_ISSUES.md) for dependencies and test commands.
+Each numbered item links to its implementation, tests or measurements. See [verification and known limits](OPEN_ISSUES.md) for dependencies and test commands.
 
 ## Findings and causes
 
@@ -348,7 +350,9 @@ The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value an
 
 [Local manifests](MODULES.md) resolve direct dependencies and directory imports recursively. The [gradebook](../examples/projects/gradebook/main.tx) loads a split package and a second module. [Tests](../internal/modules/manifest_test.go) cover cycles, boundary errors and unsaved sources.
 
-- [ ] APP-07. Add separate compilation and test incremental rebuilds across packages.
+- [x] APP-07. Add separate compilation and test incremental rebuilds across packages.
+
+[Separate host compilation](MODULES.md#separate-compilation) reuses verified package objects. A [three-package build](../cmd/trux/packages_test.go) compiled three objects initially, zero on a repeat, one after changing a body and three after changing the shared declarations. A failed proof stopped the build before reuse. The [sanitizer suite](../benchmarks/runtime/sanitize.sh) also compiles and links the gradebook as three C files.
 
 We can defer garbage collection, reference counting, a user-facing borrow checker, an LLVM migration, custom CPU or GPU compilers, a general concurrency scheduler and additional GPU backends. Revisit these choices when a measured workload or a language requirement justifies the added complexity.
 

@@ -1,6 +1,6 @@
 # Mandatory proof coverage
 
-**All 56 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 242 distinct function and kernel declarations proven, with zero unchecked. That includes imports and unused helpers.
+**All 69 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 278 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
 
 Run these commands from the repository root.
 
@@ -10,16 +10,16 @@ make verify-programs
 ./benchmarks/runtime/sanitize.sh
 ```
 
-The first command checks the proof examples, six Trux tests, scalar proof certificates and native comparisons. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 30 migrated programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
+The first command checks the proof examples, seven Trux tests, scalar proof certificates and native comparisons. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 36 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
 
 ## Which programs build?
 
 | Location | Passing entry points |
 | --- | --- |
-| `examples/` | `arithmetic`, `assertions`, `collections`, `control_flow`, `else_if`, `fibonacci`, `gpu_matrix_multiply`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings` |
+| `examples/` | `arithmetic`, `assertions`, `callbacks`, `collections`, `control_flow`, `else_if`, `fibonacci`, `generic`, `gpu_device`, `gpu_histogram`, `gpu_matrix_multiply`, `gpu_reductions`, `gpu_streams`, `gpu_tensor`, `gpu_tiled`, `gpu_views`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `methods`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings`, `try` |
 | `examples/greeting/` | `main.tx` and the separate greeting test |
 | `examples/modules/` | `basic`, `mut_parameters`, `private_names`, `same_package_math`, `transitive` |
-| `examples/projects/` | `csv_quoting`, `csv_roster`, `digits_server`, `file_notes`, `http_multi_file`, `http_server`, `interactive_counter`, `io_basics`, both `mnist_mlp` programs, `rotate_image`, `scorebook`, `shakespeare_server`, `tiny_transformer`, `verified_loops`, `verified_scores` |
+| `examples/projects/` | `csv_quoting`, `csv_roster`, `digits_server`, `file_notes`, `gradebook`, `http_multi_file`, `http_server`, `interactive_counter`, `io_basics`, both `mnist_mlp` programs, `native_stats`, `rotate_image`, `scorebook`, `shakespeare_server`, `tiny_transformer`, `verified_loops`, `verified_scores` |
 | `benchmarks/digits/` | `server` |
 | `benchmarks/http/` | `mixed`, `server` |
 | `benchmarks/runtime/` | `loop_field`, `map_churn`, `mut_replace`, `nested_lifetimes`, `ownership`, `read_csv`, `string_builder` |

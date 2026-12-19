@@ -71,17 +71,19 @@ make verify-core
 
 ## Proof coverage
 
-Trux is experimental. [Track which programs build](docs/VERIFICATION_STATUS.md) with `make verify-programs`. All 56 example and benchmark entry points now build with mandatory proofs, including HTTP services, CUDA kernels and model inference. This inventory excludes intentional errors. The following list describes the wider language and backend. Only features with proof rules are available in a build.
+Trux is experimental. [Track which programs build](docs/VERIFICATION_STATUS.md) with `make verify-programs`. All 69 example and benchmark entry points now build with mandatory proofs, including HTTP services, CUDA kernels and model inference. This inventory excludes intentional errors. The following list describes the wider language and backend. Only features with proof rules are available in a build.
 
-- explicit types: `int`, `float`, `string`, `bool`, `error`, structs `type Name struct`, pointers `*T`, arrays `[N]T`, slices `[]T`, lists `list[T]`, and maps `map[K]V`
+- explicit types including `int`, `int32`, `uint8`, `uint32`, `float`, `float32`, `string`, `bool`, `error`, structs `type Name struct`, pointers `*T`, arrays `[N]T`, slices `[]T`, lists `list[T]`, and maps `map[K]V`
 - multiple return values `(T1, T2)` and Go-style explicit error handling with `nil` and package `errors`
-- no implicit conversions; conditions must be `bool`
+- explicit numeric conversions and boolean conditions
 - checked integer overflow, division by zero, bounds, and nil pointer dereferences, reported as `trux runtime error`
 - arena-based memory with simple ownership rules (`mut` parameters, pointers, `new(T)`, `clone`) instead of a garbage collector
-- multi-file programs with relative imports, `pub func`, and `pub type ... struct`
+- [generic functions](examples/generic.tx), [struct methods](examples/methods.tx), [callbacks](examples/callbacks.tx), enums and exhaustive switches
+- [error propagation](examples/try.tx) with `try` and deferred cleanup
+- [package manifests](docs/MODULES.md), directory imports and incremental host compilation
 - built-in unit tests: `.test.tx` files run by `trux test`
 - standard packages for stdin, files, and directories (`io`), CSV (`csv`), PPM images (`image`), errors (`errors`), clocks (`time`), HTTP servers (`http`), and HS256 tokens (`jwt`)
-- GPU kernels written in Trux with `kernel func`, compiled as CUDA
+- CUDA kernels with [device functions](examples/gpu_device.tx), [shared memory](examples/gpu_tiled.tx), [atomics](examples/gpu_histogram.tx), [streams](examples/gpu_streams.tx) and [tensor operations](examples/gpu_tensor.tx)
 
 ## Install and build
 
@@ -106,6 +108,7 @@ make build              # or: go build -o bin/trux ./cmd/trux
 ```bash
 ./bin/trux run examples/hello.tx                  # compile and run
 ./bin/trux build -o hello examples/hello.tx       # build an executable
+./bin/trux emit-c --separate examples/projects/gradebook/main.tx
 ./bin/trux emit-c examples/hello.tx               # write the generated C to out/hello/
 ./bin/trux run --debug examples/hello.tx          # dump every compiler phase to tmp/trux-debug/hello/
 ./bin/trux test examples/projects                 # skip intentional failures in examples/errors/

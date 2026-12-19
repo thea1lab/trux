@@ -23,12 +23,12 @@ Flags:
   -v, --version   version for trux
 ```
 
-Every command accepts `-h` / `--help`. Errors are printed to stderr and make `trux` exit with status `1`.
+Every command accepts `-h` / `--help`. Compiler errors go to stderr and set the exit status to `1`.
 
 ## `trux run`
 
 ```text
-trux run [--debug] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx>
+trux run [--debug] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx> [-- args...]
 ```
 
 Compiles the program, builds it with the C (or CUDA) compiler in a temporary directory, runs it, and deletes the temporary
@@ -41,8 +41,10 @@ files. Standard input is forwarded to the program and its output is printed.
 | `--explain-gpu` | Print GPU kernel independence proofs, runtime guard conditions, and launch summaries to stderr. |
 | `--memory-stats` | Compile with runtime memory accounting and print allocated bytes, peak live bytes, chunk pool retention/reuses, and copy counts by arena to stderr on exit. |
 
-If the program exits with a non-zero status, `trux run` prints `execute <path>: exit status N` along with the program's
-stderr, and exits with status `1`.
+To pass program arguments, put them after `--`. For example,
+`trux run main.tx -- input.csv --verbose` makes both arguments available
+through `os.args()`. The first element holds the executable path.
+`trux run` forwards the program's exit code and diagnostic output.
 
 ### Debug output
 
@@ -108,7 +110,7 @@ Independently check the source snapshot, input partitions and scalar proof resul
 ## `trux emit-c`
 
 ```text
-trux emit-c [--out-dir DIR] <file.tx>
+trux emit-c [--separate] [--out-dir DIR] <file.tx>
 ```
 
 Writes the generated source and the runtime headers it needs, then prints their paths. Nothing is compiled.
@@ -116,8 +118,9 @@ Writes the generated source and the runtime headers it needs, then prints their 
 | Flag | Description |
 | --- | --- |
 | `--out-dir DIR` | Where to write the files. Defaults to `out/<name>/`, where `<name>` is the file name without `.tx`. |
+| `--separate` | Emit `<name>_pkg_N.c` files and `trux_packages.h` for [supported host packages](/docs/design-notes/modules/#separate-compilation). |
 
-The output is:
+Default output includes these files.
 
 - `<name>.c` for normal programs, or `<name>.cu` if the program declares a `kernel func`
 - `trux_runtime.h`, the runtime header (always)
@@ -190,4 +193,5 @@ source <(trux completion bash)
 | Situation | `trux` exit status |
 | --- | --- |
 | Success | `0` |
-| Compile error, C compiler failure, failing tests, or the program exited non-zero | `1` |
+| Compile error, C compiler failure or failing tests | `1` |
+| Program exits with code `N` under `trux run` | `N` |

@@ -122,7 +122,16 @@ type collectionFamily struct {
 	cloneFn string
 }
 
+// Partitions collects the same emitted functions as the standalone source,
+// grouped by source package. The first unit owns main and process state.
+type Partitions struct {
+	PackageIDs map[string]int
+	Header     string
+	Sources    []string
+}
+
 type Options struct {
+	Partitions     *Partitions
 	SourceRoot     string
 	BenchTarget    string
 	BenchMinMillis int64
@@ -180,7 +189,13 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 			return "", err
 		}
 		envMap = name
+		fmt.Fprintln(&out, "#ifdef TRUX_PACKAGE_IMPORT")
+		fmt.Fprintf(&out, "extern rt_map_%s* trux_env_snapshot;\n", envMap)
+		fmt.Fprintln(&out, "#elif defined(TRUX_PACKAGE_ROOT)")
+		fmt.Fprintf(&out, "rt_map_%s* trux_env_snapshot;\n", envMap)
+		fmt.Fprintln(&out, "#else")
 		fmt.Fprintf(&out, "static rt_map_%s* trux_env_snapshot;\n", envMap)
+		fmt.Fprintln(&out, "#endif")
 	}
 
 	tuples, err := collectTupleTypes(program)
@@ -258,13 +273,28 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 		fmt.Fprintln(&out)
 	}
 
+	parts := opts.Partitions
+	var units []bytes.Buffer
+	if parts != nil {
+		count := 1
+		for _, id := range parts.PackageIDs {
+			count = max(count, id+1)
+		}
+		units = make([]bytes.Buffer, count)
+		parts.Header = out.String()
+	}
 	for _, fn := range program.Functions {
+		start := out.Len()
 		if err := emitFunc(&out, program, fn, opts); err != nil {
 			return "", err
 		}
 		fmt.Fprintln(&out)
+		if parts != nil {
+			units[parts.PackageIDs[fn.Pos.File]].Write(out.Bytes()[start:])
+		}
 	}
 
+	mainStart := out.Len()
 	if program.UsesArgs {
 		fmt.Fprintln(&out, "int main(int argc, char** argv) {")
 		fmt.Fprintln(&out, "    rt_os_set_args(argc, argv);")
@@ -349,6 +379,21 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	fmt.Fprintln(&out, "    return (int)trux_exit_code;")
 	fmt.Fprintln(&out, "}")
 
+	if parts != nil {
+		units[0].Write(out.Bytes()[mainStart:])
+		parts.Sources = nil
+		for i := range units {
+			if units[i].Len() == 0 {
+				continue
+			}
+			role := "IMPORT"
+			if i == 0 {
+				role = "ROOT"
+			}
+			source := "#define TRUX_PACKAGE_" + role + " 1\n#include \"trux_packages.h\"\n" + units[i].String()
+			parts.Sources = append(parts.Sources, source)
+		}
+	}
 	return out.String(), nil
 }
 

@@ -6,7 +6,7 @@ weight: 300
 cards: false
 ---
 
-Trux ships a handful of built-in packages. Each one has to be imported by its bare name before use:
+Import each built-in package by name before calling its functions.
 
 ```trux
 import "io"
@@ -27,7 +27,13 @@ import "csv"
 | [`tensor`](/docs/stdlib/tensor/) | Shapes, views and matrix operations on GPU buffers |
 | [`ffi`](/docs/stdlib/ffi/) | Native C adapters with borrowed inputs and checked results |
 | [`gpu`](/docs/stdlib/gpu/) | CUDA device buffers, kernel launches, and thread coordinates |
-| [`strings`](/docs/guide/memory/#building-strings) | growable string builder (`strings.builder`, `append`, `build`, `len`, `reset`) |
+| [`strings`](/docs/design-notes/specs/#strings) | splitting, joining, searching, replacing and [building strings](/docs/guide/memory/#building-strings) |
+| [`strconv` and `fmt`](/docs/design-notes/specs/#numeric-conversions-strconv-and-formatted-output-fmt) | numeric conversions and formatted output |
+| [`os`](/docs/design-notes/specs/#process-arguments-and-environment-os) | command-line arguments, exit codes and environment variables |
+| [`bytes`](/docs/design-notes/specs/#byte-buffers-binary-encoding-hex-and-base64-bytes) | byte buffers, binary values, hex and Base64 |
+| [`sort` and `rand`](/docs/design-notes/specs/#sorting-searching-and-reproducible-randomness-sort-and-rand) | sorting, searching and reproducible random numbers |
+| [`testing`](/docs/design-notes/specs/#test-runner-benchmarks-and-assertions-testing) | assertions and benchmarks |
+| [`net`](/docs/design-notes/specs/#networking-and-http-client-net) | TCP, UDP and HTTP client operations |
 | [`errors`](/docs/guide/errors/) | creating errors with `errors.new` and retrieving messages with `errors.message` |
 
 {{% alert context="info" %}}
@@ -48,6 +54,8 @@ Besides packages, a few **builtins** are always available without an import:
 | `assert(cond, message)` | stop with exit status `1` and an error message if `cond` is `false` (statement only) |
 | `len(x)` | length of a string, array, slice, list, or map |
 | `append(list, value)` | add an element to a list (statement only) |
+| `cap(list)`, `reserve(list, n)` | read the capacity or reserve space for at least `n` elements |
+| `remove(list, index)`, `pop(list)` | remove and return the chosen element or the last element |
 | `make([]T, n)` | create a zero-filled slice of length `n` |
 | `clone(x)` | deep copy of a string, array, slice, or list |
 

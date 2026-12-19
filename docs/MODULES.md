@@ -94,7 +94,36 @@ imports the dependency that supplies `limits.passing`.
   declarations across packages. The prefix `__trux_` is reserved.
 - The only `main` function must be in the entry file.
 
-## Generated code
+## Separate compilation
 
-The compiler resolves names and verifies contracts over one combined
-program. The C backend emits a program source and a runtime header.
+Trux verifies the complete program on every build. For a host program
+with several packages, it then groups functions by package, compiles
+each group to an object and links the executable. Siblings share one
+object. The entry package owns the process arguments and environment
+snapshot. All packages use the same type declarations and prototypes.
+
+To inspect the sources, start with an empty output directory.
+
+```sh
+trux emit-c --separate --out-dir out/grades examples/projects/gradebook/main.tx
+cc -std=c11 -O2 -ffp-contract=off out/grades/main_pkg_*.c -lm -o out/grades/gradebook
+out/grades/gradebook
+```
+
+The default `emit-c` command keeps the combined source for existing tools.
+CUDA, native adapters, memory statistics and programs using HTTP, networking,
+SQLite, JSON or JWT use the combined backend. Their runtime implementations
+can depend on state or definitions local to a single translation unit.
+
+### Incremental rebuilds
+
+The compiler preprocesses each unit with the configured C compiler.
+The cache key covers the resulting source, headers, compiler version,
+target macros and optimization flags. An unchanged unit can reuse its
+object. A changed function body usually rebuilds just its package.
+Changing the shared declarations can invalidate every package.
+
+Objects live under `trux/packages-v1` in the user cache directory.
+Writes are atomic. A missing or damaged object is rebuilt. If the cache
+is unavailable the compiler builds all objects locally. The link step
+always runs. Deleting the package cache is safe between builds.

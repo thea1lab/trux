@@ -29,7 +29,8 @@ flowchart TD
 
 - Relative `.tx` imports are resolved from the importing file's directory and canonicalized, so each file is loaded once.
 - Importing a file also loads its same-directory siblings that declare the same package.
-- Bare imports (`"io"`, `"gpu"`, ...) are checked against the list of standard packages; they don't load any files.
+- Standard packages such as `io` and `gpu` are built in.
+- Directory imports load one package at a time. A `trux.mod` file maps module names to local source trees.
 - Cycles are detected and reported with the full import chain.
 
 Each file is lexed and parsed separately (steps 2 and 3), then merged (step 4).
@@ -94,7 +95,9 @@ At a call, the verifier checks the callee and establishes its preconditions befo
 `trux verify` stops after the report. A verified build passes the same checked IR to the C generator only after every function passes. Contracts generate no runtime code. Explicit assertions and existing runtime guards remain. The [correctness guarantee](/docs/guide/contracts/) assumes the frontend and verifier are correct and leaves native translation outside the proof.
 
 ## 7. Generating C {#generating-c}
-`internal/codegen/c` writes one C source file for the whole program.
+`internal/codegen/c` emits a combined source for `emit-c`. It also groups
+host functions by source package for [separate compilation](/docs/design-notes/modules/#separate-compilation).
+A shared header defines the types and declares the functions.
 
 ### Types
 
@@ -171,7 +174,8 @@ Things to notice:
 
 | Program | Command |
 | --- | --- |
-| no kernels | `$CC -std=c11 -O2 -march=native -mtune=native -ffp-contract=off main.c -o main -lm` (`-O0` with `--debug`; default `CC=cc`) |
+| host program with one translation unit | `$CC -std=c11 -O2 -march=native -mtune=native -ffp-contract=off main.c -o main -lm` (`-O0` with `--debug`; default `CC=cc`) |
+| multi-package host build | preprocess each unit, reuse or compile its object and link all objects with `-lm` |
 | uses `http` | the same, plus `-D_GNU_SOURCE -pthread -luring`; `trux_http_runtime.h` is included |
 | declares a `kernel func` | `$NVCC main.cu -o main -O2 -arch=native --fmad=false -Xcompiler -ffp-contract=off --extra-device-vectorization -Xcompiler -O2,-march=native` (default `NVCC=nvcc`) |
 | kernel and `http` | the CUDA command, plus `-D_GNU_SOURCE -Xcompiler -pthread -luring`. `nvcc` does not accept `-pthread` itself |

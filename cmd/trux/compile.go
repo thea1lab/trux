@@ -27,11 +27,11 @@ import (
 type backendFixture interface{ backendTest() }
 
 type compileOptions struct {
-	fixture       backendFixture
-	Debug         bool
-	DebugOut      io.Writer
-	ExplainMemory bool
-	ExplainGPU    bool
+	fixture        backendFixture
+	Debug          bool
+	DebugOut       io.Writer
+	ExplainMemory  bool
+	ExplainGPU     bool
 	MemoryStats    bool
 	ExplainOut     io.Writer
 	BenchTarget    string
@@ -40,9 +40,9 @@ type compileOptions struct {
 }
 
 type buildOptions struct {
-	fixture       backendFixture
-	ExplainMemory bool
-	ExplainGPU    bool
+	fixture        backendFixture
+	ExplainMemory  bool
+	ExplainGPU     bool
 	MemoryStats    bool
 	ExplainOut     io.Writer
 	BenchTarget    string
@@ -51,6 +51,7 @@ type buildOptions struct {
 }
 
 type compileResult struct {
+	Partitions        *codegenc.Partitions
 	CSource           string
 	RuntimeHeaderName string
 	RuntimeHeader     string
@@ -70,6 +71,7 @@ type runtimeHeader struct {
 }
 
 type generatedCompileOptions struct {
+	Partitions  *codegenc.Partitions
 	UsesCUDA    bool
 	UsesHTTP    bool
 	UsesSQLite  bool
@@ -130,7 +132,20 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 		fmt.Fprint(opts.ExplainOut, ir.FormatGPUReport(typedIR, sourceRoot))
 	}
 
+	// Backends with device code, native adapters or additional process-wide
+	// runtime state continue to use a single translation unit.
+	var parts *codegenc.Partitions
+	if !typedIR.UsesCUDA() && !typedIR.UsesHTTP && !typedIR.UsesNet && !typedIR.UsesSQLite &&
+		!typedIR.UsesJSON && !typedIR.UsesJWT && len(typedIR.NativeHeaders) == 0 && !opts.MemoryStats {
+		for _, id := range loaded.PackageIDs {
+			if id != 0 {
+				parts = &codegenc.Partitions{PackageIDs: loaded.PackageIDs}
+				break
+			}
+		}
+	}
 	cSource, err := codegenc.GenerateWithOptions(typedIR, codegenc.Options{
+		Partitions:     parts,
 		SourceRoot:     sourceRoot,
 		BenchTarget:    opts.BenchTarget,
 		BenchMinMillis: opts.BenchMinMillis,
@@ -175,6 +190,7 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 
 	return &compileResult{
 		CSource:           cSource,
+		Partitions:        parts,
 		RuntimeHeaderName: runtimec.HeaderName,
 		RuntimeHeader:     runtimec.Source,
 		RuntimeHeaders:    headers,
@@ -225,6 +241,7 @@ func buildFileWithOptions(sourcePath string, outputPath string, opts buildOption
 	defer os.RemoveAll(dir)
 	destination := filepath.Join(dir, "app")
 	err = compileGenerated(cPath, destination, generatedCompileOptions{
+		Partitions:  result.Partitions,
 		UsesCUDA:    result.UsesCUDA,
 		UsesHTTP:    result.UsesHTTP,
 		UsesSQLite:  result.UsesSQLite,
@@ -252,9 +269,9 @@ func compileC(sourcePath string, outputPath string) error {
 	})
 }
 
-func writeGeneratedFiles(dir string, stem string, result *compileResult) (string, error) {
+func writeGeneratedHeaders(dir string, result *compileResult) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create output dir: %w", err)
+		return fmt.Errorf("create output dir: %w", err)
 	}
 	headers := result.RuntimeHeaders
 	if len(headers) == 0 && result.RuntimeHeaderName != "" {
@@ -266,10 +283,17 @@ func writeGeneratedFiles(dir string, stem string, result *compileResult) (string
 		}
 		headerPath := filepath.Join(dir, header.Name)
 		if err := os.WriteFile(headerPath, []byte(header.Source), 0o644); err != nil {
-			return "", fmt.Errorf("write runtime header %s: %w", header.Name, err)
+			return fmt.Errorf("write runtime header %s: %w", header.Name, err)
 		}
 	}
 
+	return nil
+}
+
+func writeGeneratedFiles(dir string, stem string, result *compileResult) (string, error) {
+	if err := writeGeneratedHeaders(dir, result); err != nil {
+		return "", err
+	}
 	ext := ".c"
 	if result.UsesCUDA {
 		ext = ".cu"
@@ -285,6 +309,9 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 	compiler := os.Getenv("CC")
 	if compiler == "" {
 		compiler = "cc"
+	}
+	if opts.Partitions != nil && len(opts.Partitions.Sources) > 1 {
+		return compilePackages(compiler, filepath.Dir(sourcePath), outputPath, opts.Partitions, opts.Debug)
 	}
 	args := []string{"-std=c11", sourcePath, "-o", outputPath}
 	if opts.Debug {

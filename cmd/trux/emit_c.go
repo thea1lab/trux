@@ -9,6 +9,7 @@ import (
 )
 
 var emitCOutDir string
+var emitSeparate bool
 
 var emitCCmd = &cobra.Command{
 	Use:          "emit-c <file.tx>",
@@ -25,11 +26,27 @@ var emitCCmd = &cobra.Command{
 		if outDir == "" {
 			outDir = filepath.Join("out", stem)
 		}
-		sourcePath, err := writeGeneratedFiles(outDir, stem, result)
-		if err != nil {
-			return err
+		if emitSeparate {
+			if result.Partitions == nil || len(result.Partitions.Sources) < 2 {
+				return fmt.Errorf("--separate requires a multi-package host program with a shared C runtime")
+			}
+			if err := writeGeneratedHeaders(outDir, result); err != nil {
+				return err
+			}
+			paths, err := writePackages(outDir, stem, result.Partitions)
+			if err != nil {
+				return err
+			}
+			for _, path := range paths {
+				fmt.Fprintln(cmd.OutOrStdout(), path)
+			}
+		} else {
+			sourcePath, err := writeGeneratedFiles(outDir, stem, result)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), sourcePath)
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), sourcePath)
 		headers := result.RuntimeHeaders
 		if len(headers) == 0 && result.RuntimeHeaderName != "" {
 			headers = []runtimeHeader{{Name: result.RuntimeHeaderName, Source: result.RuntimeHeader}}
@@ -44,6 +61,7 @@ var emitCCmd = &cobra.Command{
 }
 
 func init() {
+	emitCCmd.Flags().BoolVar(&emitSeparate, "separate", false, "emit one C file per host package and a shared header")
 	emitCCmd.Flags().StringVar(&emitCOutDir, "out-dir", "", "directory for generated source and runtime header")
 	rootCmd.AddCommand(emitCCmd)
 }

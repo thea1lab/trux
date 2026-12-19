@@ -66,8 +66,8 @@ Write `import "calc.tx"` for a source file. Import cycles are rejected with the 
 
 Errors in an imported file are reported with that file's path, line, and column.
 
-**When you don't need it.** A program that fits comfortably in one file. Imports are not a way to share code between
-projects: there are no package artifacts or search paths.
+For a program that fits in one file, import only the standard packages you use.
+To share source across projects, declare the local dependency in `trux.mod`.
 
 **Related:** [Program structure: imports](/docs/guide/program-structure/#imports).
 
@@ -168,7 +168,13 @@ types of all of them.
 | `examples/modules/same_package_math` | one package across several files sharing `Pair`, imported through two paths |
 | `examples/modules/mut_parameters` | `mut` collection/map parameters and `*Queue` struct pointers across package boundaries |
 
-## Limits
+## Building packages
 
-All files are merged into **one** generated C file. Separate compilation and reusable package
-artifacts are not implemented. See [Modules design](/docs/design-notes/modules/).
+Trux verifies the whole program on each build. For multi-package host
+programs it can reuse unchanged native objects. Try changing the body of
+`passes` and rebuilding the gradebook. Changing a declaration in the shared
+header can cause a wider rebuild.
+
+Use `trux emit-c --separate examples/projects/gradebook/main.tx` to inspect
+the three C files and their shared header. See [Modules design](/docs/design-notes/modules/#separate-compilation)
+for the cache rules and backends that use a combined source.

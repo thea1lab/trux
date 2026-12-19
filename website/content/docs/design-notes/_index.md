@@ -15,7 +15,7 @@ they predate this site, so some of them use a terser style than the guide.
 | [Mandatory proof coverage](/docs/design-notes/verification-status/) | passing builds and remaining work |
 | [Contract verification](/docs/internals/compilation/#verification) | how the compiler proves function contracts and replays counterexamples |
 | [Arenas](/docs/design-notes/arenas/) | the arena memory model, borrowed and owned returns, `mut`, and `clone` |
-| [Modules design](/docs/design-notes/modules/) | how imports and packages are loaded and merged, and the plan toward separate compilation |
+| [Modules design](/docs/design-notes/modules/) | manifest resolution, package visibility and incremental native builds |
 | [GPU design](/docs/design-notes/gpu/) | the CUDA model: device buffers, kernels, and launches |
 | [IO packages](/docs/design-notes/io/) | why IO lives in the `io` and `csv` packages and how they are lowered |
 | [HTTP package](/docs/design-notes/http/) | the HTTP server's runtime model, limits, and HTTPS through a reverse proxy |
