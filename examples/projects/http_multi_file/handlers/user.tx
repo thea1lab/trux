@@ -8,21 +8,31 @@ type UserView struct {
   role string
 }
 
-func formatUserJson(u *UserView) string {
+func formatUserJson(u UserView) string
+  requires len(u.id) <= 11000000
+  requires len(u.authUser) <= 11000000
+  requires len(u.role) <= 11000000
+  ensures len(result) >= 30
+  ensures len(result) < 34000000
+{
   return "{\"id\":\"" + u.id + "\",\"auth_user\":\"" + u.authUser + "\",\"role\":\"" + u.role + "\"}\n"
 }
 
-pub func getUser(request int) int {
+pub func getUser(request int) int
+  ensures result == 0
+{
   let view UserView = UserView{
     id: http.param(request, "id"),
     authUser: http.context(request, "userId"),
     role: http.context(request, "role"),
   }
-  http.json(request, 200, formatUserJson(&view))
+  http.json(request, 200, formatUserJson(view))
   return 0
 }
 
-pub func updateUser(request int) int {
+pub func updateUser(request int) int
+  ensures result == 0
+{
   let id string = http.param(request, "id")
   let body string = http.body(request)
   let resp string = "{\"updated_id\":\"" + id + "\",\"payload\":" + body + "}\n"

@@ -59,7 +59,16 @@ func (s *StructDecl) TargetName() string {
 	return s.Name
 }
 
+type Contract struct {
+	Synthetic bool `json:",omitempty"`
+	Pos       token.Position
+	Kind      string
+	Condition Expression
+}
+
 type FuncDecl struct {
+	Contracts []Contract `json:",omitempty"`
+
 	Pos        token.Position
 	NamePos    token.Position
 	Name       string
@@ -406,6 +415,7 @@ func (s *IfStmt) Pos() token.Position { return s.Start }
 func (*IfStmt) statementNode() {}
 
 type ForStmt struct {
+	Contracts []Contract `json:",omitempty"`
 	Start     token.Position
 	Init      Statement
 	Condition Expression
@@ -666,3 +676,9 @@ type SliceExpr struct {
 func (e *SliceExpr) Pos() token.Position { return e.Start }
 
 func (*SliceExpr) expressionNode() {}
+
+// A test succeeds exactly when it reaches its implicit return without
+// failing an assertion. The harness gives that return a fixed zero status.
+func TestPostcondition(pos token.Position) []Contract {
+	return []Contract{{Synthetic: true, Pos: pos, Kind: "ensures", Condition: &BinaryExpr{Start: pos, Operator: "==", Left: &IdentExpr{Start: pos, Name: "result"}, Right: &IntLiteral{Start: pos, Value: "0"}}}}
+}

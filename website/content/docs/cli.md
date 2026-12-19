@@ -16,6 +16,7 @@ Available Commands:
   help        Help about any command
   run         Compile and run a trux program
   test        Run trux unit tests
+  verify      Prove function contracts without generating C
 
 Flags:
   -h, --help      help for trux
@@ -62,7 +63,7 @@ The directory is cleared each time. This is the quickest way to see what each co
 ## `trux build`
 
 ```text
-trux build [-o <output>] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx>
+trux build [--verified] [-o <output>] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx>
 ```
 
 Compiles the program to a native executable at `<output>`. The `-o` / `--output` flag is required unless `--explain-memory`
@@ -71,9 +72,38 @@ or `--explain-gpu` is passed to inspect compiler diagnostics without writing a b
 | Flag | Description |
 | --- | --- |
 | `-o`, `--output` | Output executable path. |
+| `--verified` | Run the same checks as `verify --all` before generating host C. Replace the output only after compilation succeeds. |
 | `--explain-memory` | Print arena selection, copy reasons, and loop rewind decisions to stdout. |
 | `--explain-gpu` | Print GPU kernel independence proofs, runtime guard conditions, and launch summaries to stdout. |
 | `--memory-stats` | Compile runtime memory statistics reporting into the output executable. |
+
+Every loaded function must have a proven `ensures` clause. This includes unused helpers, imports and `main`. The entry point cannot have preconditions. The compiler checks formatting on the same source snapshot it lowers to typed IR. Missing, disproven and inconclusive proofs stop `verify`, `build`, `run`, `emit-c` and `test` before C generation. Test functions and the generated harness get an implicit zero exit status contract. All their assertions must hold. The compatibility flags `--all` and `--verified` default to true and cannot disable verification.
+
+## `trux verify`
+
+```text
+trux verify [--all] [--json] [--certificate <new-file>] <file.tx>
+```
+
+For returning functions a proof establishes termination, absence of modeled traps and satisfaction of each postcondition for every allowed input. A service contract checks registration and response paths while permitting indefinite service. See [Contracts and proofs](/docs/guide/contracts/) for supported operations and assumptions.
+
+Trux checks formatting on the entry file and its imports and proves every function on typed IR. Empty target sets, failed contracts and inconclusive proofs fail the command. The command needs no C compiler.
+
+Use `--json` for the proof report. A `disproven` result includes a replayed counterexample. An `unknown` result means the verifier could not establish the property. Use `--certificate` to create a new scalar proof file. An existing file or an unsupported program fails certificate generation.
+
+```bash
+trux verify examples/projects/scorebook/main.tx
+trux verify --all examples/projects/verified_scores/main.tx
+trux build --verified -o scores examples/projects/verified_scores/main.tx
+```
+
+## `trux check-proof`
+
+```text
+trux check-proof [--native] <file.tx> <certificate.json>
+```
+
+Independently check the source snapshot, input partitions and scalar proof results. With `--native`, also run the main verifier and compare sampled native results at `-O0` and `-O2`. See [the certificate example](/docs/guide/contracts/#check-a-proof-independently).
 
 ## `trux emit-c`
 
@@ -107,14 +137,15 @@ See [compiler flags](/docs/internals/compilation/#calling-the-c-compiler) for HT
 ## `trux fmt`
 
 ```text
-trux fmt <file.tx>
-trux fmt -r [dir]
+trux fmt [--check] <file.tx>
+trux fmt [--check] -r [dir]
 ```
 
 Formats Trux source in place. Files that are already formatted are left untouched.
 
 | Flag | Description |
 | --- | --- |
+| `--check` | Report the first formatting difference and exit unsuccessfully without editing files. |
 | `-r`, `--recursive` | Format every `.tx` file under `dir` (default: the current directory), skipping `.git` and `node_modules`. |
 
 Without `-r`, exactly one `.tx` file is required. A file that does not parse is reported and left unchanged.

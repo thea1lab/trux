@@ -3,24 +3,39 @@ package main
 import "queue.tx"
 import "stack.tx"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Imported functions can expose `mut` parameters too.
   let items list[int] = list[int]{10}
-  print(stack.push(items, 20), " ", items[1])
+  let size int = stack.push(items, 20)
+  print(size, " ", items[1])
 
   let xs [3]int = [3]int{0, 0, 0}
-  print(stack.setMiddle(xs, 4), " ", xs[1])
-  print(stack.setFirst(xs[:], 7), " ", xs[0])
+  let middle int = stack.setMiddle(xs, 4)
+  print(middle, " ", xs[1])
+  let first int = stack.setFirst(xs[:], 7)
+  print(first, " ", xs[0])
 
   let counts map[string]int = make(map[string]int)
-  print(stack.bump(counts, "ops"), " ", stack.bump(counts, "ops"))
+  let hits int = stack.bump(counts, "ops")
+  let moreHits int = stack.bump(counts, "ops")
+  print(hits, " ", moreHits)
 
   // Imported structs can be mutated through pointers across package boundaries.
   let q queue.Queue = queue.Queue{values: list[int]{}, head: 0}
   let firstSize int = queue.enqueue(&q, 10)
   let secondSize int = queue.enqueue(&q, 20)
-  print(firstSize, " ", secondSize, " ", queue.queued(&q))
-  print(queue.dequeue(&q), " ", queue.dequeue(&q), " ", queue.queued(&q))
+  let pending int = queue.queued(&q)
+  print(firstSize, " ", secondSize, " ", pending)
+  let front int = queue.dequeue(&q)
+  let back int = queue.dequeue(&q)
+  let remaining int = queue.queued(&q)
+  print(front, " ", back, " ", remaining)
 
+  assert(middle == 4 && first == 7 && xs[0] == 7 && xs[1] == 4, "array and slice writes")
+  assert(size == 2 && items[1] == 20, "list writes")
+  assert(hits == 1 && moreHits == 2 && counts["ops"] == 2, "count")
+  assert(pending == 2 && front == 10 && back == 20 && remaining == 0, "queue")
   return 0
 }

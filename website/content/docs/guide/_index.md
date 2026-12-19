@@ -9,8 +9,9 @@ cards: false
 This guide covers every feature of the language. If you know Go or C, most of Trux will look familiar. The differences
 that matter most:
 
-- **Types are always written.** `let count int = 0`, never `count := 0`.
-- **No implicit conversions.** `1 + 2.0` is a compile error, and there is no cast between `int` and `float`.
+- [Function contracts](/docs/guide/contracts/) let you state what must hold before a call and what the function must return. A verified build proves them for every loaded function.
+- Declare a variable with `let count int = 0` or let Trux infer the type with `let count = 0`.
+- **No implicit conversions.** `1 + 2.0` is a compile error.
 - **Newlines end statements.** Semicolons appear only in the three-part `for` header.
 - Use `mut` for a collection that the function changes. See [ownership limits](/docs/guide/memory/#borrowing-limits).
 - On the CPU, integer overflow, integer division by zero, a bad index, a nil pointer dereference, or a failed `assert`
@@ -32,6 +33,7 @@ or [write a GPU kernel](/docs/guide/gpu/). If you're working with an assistant, 
 | [Variables](/docs/guide/variables/) | `let`, assignment, field/pointer/map assignment, comma-ok lookup, scope |
 | [Operators and expressions](/docs/guide/operators/) | arithmetic, checked integer math, `&x`, `*p`, comparison, logic, `in` |
 | [Functions](/docs/guide/functions/) | parameters, returns, recursion, `mut` parameters, pointer parameters |
+| [Contracts and proofs](/docs/guide/contracts/) | `requires`, `ensures`, `result`, counterexamples and verified builds |
 | [Control flow](/docs/guide/control-flow/) | `if`, the three `for` forms, `break`, `continue`, `assert` |
 | [Arrays, slices, lists, and maps](/docs/guide/collections/) | `[N]T`, `[]T`, `list[T]`, `map[K]V`, `make`, `append`, `delete`, `keys`, `values`, bounds checks |
 | [Memory and ownership](/docs/guide/memory/) | arenas, borrowing, `new(T)`, `clone` |

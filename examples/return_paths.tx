@@ -1,6 +1,8 @@
 package main
 
-func pick(flag bool) int {
+func pick(flag bool) int
+  ensures (flag && result == 42) || (!flag && result == 7)
+{
   if flag {
     return 42
   } else {
@@ -8,7 +10,9 @@ func pick(flag bool) int {
   }
 }
 
-func firstBig(limit int) int {
+func firstBig(limit int) int
+  ensures (limit > 4 && result == 4) || (limit <= 4 && result == 0)
+{
   let i int = 0
   for i < limit {
     if i > 3 {
@@ -20,7 +24,9 @@ func firstBig(limit int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   print(pick(true))
   print(pick(false))
   print(firstBig(6))

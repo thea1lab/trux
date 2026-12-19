@@ -5,10 +5,12 @@ icon: "fact_check"
 weight: 1000
 ---
 
+A unit test runs the compiled program on chosen inputs. A [contract proof](/docs/guide/contracts/) covers every allowed input under the typed IR rules. The scorebook uses both. Its five tests check sample calculations, and its contract specifies the exact result of `capScore` for every `int`.
+
 ## Test files and test functions
 
 **What it is.** A file ending in `.test.tx` holds test functions: functions whose names start with `test`. `trux test`
-finds, compiles, and runs them.
+proves each generated test harness before compiling it. The harness supplies a zero exit status contract. Every assertion must be proven and each ordinary helper needs an explicit postcondition.
 
 **Why.** Tests are plain Trux with `assert`, so there is no framework to learn and no extra dependency.
 
@@ -63,7 +65,7 @@ PASS examples/projects/scorebook/scores.test.tx testTotalAndAverage
 5 passed, 0 failed
 ```
 
-**Common mistakes.** When a test fails, the summary is followed by each failure with its trace and error, and the
+**Common mistakes.** A failed proof in any loaded test prevents the entire harness from compiling. Each test that uses that harness reports the same failed proof, even if its own assertion was proven. When a test fails, the summary is followed by each failure with its trace and error, and the
 command exits with status `1`:
 
 {{< include "examples/errors/testing_failure/math.test.tx" "trux" >}}

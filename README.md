@@ -2,48 +2,76 @@
   <img src="assets/logo/trux-wordmark.svg" alt="Trux" height="64">
 </h1>
 
-**Trux is a small, Go-inspired programming language that compiles to C, and to CUDA for GPU kernels.**
+**Trux requires a mathematical proof for every loaded function before generating C.** That includes `main`, imported functions and unused helpers. An inconclusive proof stops the build.
 
-The compiler is written in Go and builds every stage by hand: lexer, parser, type checker, typed IR, and a C/CUDA
-backend. The generated C is compiled with your system's C compiler into an ordinary native executable. Trux is a
-learning project for people who want to see how a compiler works end to end; it borrows syntax ideas from Go but is not
-Go-compatible.
+[Documentation](https://trux.thea1lab.com/) · [Correctness guarantee](docs/CORRECTNESS.md) · [Verified example](examples/projects/verified_scores/main.tx)
 
-📖 **Documentation: <https://trux.thea1lab.com/>**
+## One proof for every possible score
 
-## A quick look
+A score below zero becomes zero. A score above 100 becomes 100. Every other score must stay exactly the same. We can write that rule in one line.
+
+```go
+func capScore(score int) int
+  ensures result == min(100, max(0, score))
+{
+  if score > 100 {
+    return 100
+  }
+  if score < 0 {
+    return 0
+  }
+  return score
+}
+```
+
+Trux proves this rule for **all 2⁶⁴ signed 64-bit inputs**. Change the first guard to `score > 99` and the proof still passes. Change it to `score > 98` and Trux shows exactly where the answers differ.
+
+```text
+score = 99, result = 100, expected = 99
+```
+
+Try the [complete program](examples/projects/verified_scores/main.tx) from the repository root with Go and a C11 compiler.
+
+```bash
+go build -o bin/trux ./cmd/trux
+./bin/trux verify --all examples/projects/verified_scores/main.tx
+./bin/trux build --verified -o scores examples/projects/verified_scores/main.tx
+./scores
+```
+
+For returning functions the verifier checks termination, modeled safety conditions and your postconditions for all allowed inputs on typed intermediate representation (IR). The guarantee depends on the frontend, verifier, C toolchain and runtime. A proof of `ensures result == 0` on `main` says nothing about the text it prints.
+
+## Try a loop proof
 
 ```go
 package main
 
-import "io"
-
-func greet(name string) string {
-  return "hello, " + name
-}
-
-func main() int {
-  let name string = io.readLine()
-  let scores list[int] = list[int]{72, 88, 95}
-
-  let total int = 0
-  for let i int = 0; i < len(scores); i = i + 1 {
-    total = total + scores[i]
+func countdown(n int) int
+  requires n >= 0
+  ensures result == 0
+{
+  let left = n
+  for left > 0
+    invariant left >= 0
+    decreases left
+  {
+    left -= 1
   }
-
-  print(greet(name))
-  print("average: ", total / len(scores))
-  return 0
+  return left
 }
 ```
 
-```console
-$ echo Ada | trux run greet.tx
-hello, Ada
-average: 85
+The invariant holds when the loop starts and after every iteration. The nonnegative counter decreases by one whenever the loop continues. Together these facts prove termination and a final value of zero.
+
+```sh
+make verify-core
+./bin/trux run examples/projects/verified_loops/main.tx
+./bin/trux test examples/projects/scorebook
 ```
 
-Highlights:
+## Proof coverage
+
+Trux is experimental. [Track which programs build](docs/VERIFICATION_STATUS.md) with `make verify-programs`. All 56 example and benchmark entry points now build with mandatory proofs, including HTTP services, CUDA kernels and model inference. This inventory excludes intentional errors. The following list describes the wider language and backend. Only features with proof rules are available in a build.
 
 - explicit types: `int`, `float`, `string`, `bool`, `error`, structs `type Name struct`, pointers `*T`, arrays `[N]T`, slices `[]T`, lists `list[T]`, and maps `map[K]V`
 - multiple return values `(T1, T2)` and Go-style explicit error handling with `nil` and package `errors`
@@ -81,13 +109,15 @@ make build              # or: go build -o bin/trux ./cmd/trux
 ./bin/trux emit-c examples/hello.tx               # write the generated C to out/hello/
 ./bin/trux run --debug examples/hello.tx          # dump every compiler phase to tmp/trux-debug/hello/
 ./bin/trux test examples/projects                 # skip intentional failures in examples/errors/
-./bin/trux fmt -r                                 # format all .tx files
+./bin/trux verify --all examples/projects/verified_scores/main.tx
+./bin/trux build --verified -o scores examples/projects/verified_scores/main.tx
+./bin/trux fmt --check examples/hello.tx          # check formatting without editing
 ```
 
-Programs that declare a `kernel func` are emitted as CUDA and compiled with `nvcc`; everything else goes through `cc`:
+Every executable follows the same path.
 
 ```text
-source -> lexer -> parser -> AST -> type checker -> typed IR -> C or CUDA -> cc/$CC or nvcc/$NVCC -> executable
+source -> formatting and type checks -> typed IR -> prove every function -> C -> cc/$CC -> executable
 ```
 
 ## Documentation
@@ -97,22 +127,23 @@ The website covers everything from installation to compiler internals:
 | Section | |
 | --- | --- |
 | [Getting started](https://trux.thea1lab.com/docs/getting-started/) | install, first program, editor setup |
+| [Contracts and proofs](https://trux.thea1lab.com/docs/guide/contracts/) | prove a result, reproduce a counterexample and read the guarantee |
 | [Language guide](https://trux.thea1lab.com/docs/guide/) | every feature: what it is, how to use it, and the real errors it produces |
 | [Standard library](https://trux.thea1lab.com/docs/stdlib/) | `io`, `csv`, `image`, `time`, `math`, `json`, `sqlite`, `http`, `gpu`, `jwt`, `errors` |
 | [Examples](https://trux.thea1lab.com/docs/examples/) | every program in `examples/`, with its output |
-| [CLI reference](https://trux.thea1lab.com/docs/cli/) | `run`, `build`, `emit-c`, `fmt`, `test` |
+| [CLI reference](https://trux.thea1lab.com/docs/cli/) | `run`, `build`, `emit-c`, `fmt`, `test`, `verify`, `check-proof` |
 | [How it works](https://trux.thea1lab.com/docs/internals/) | the compilation pipeline, generated C and CUDA, codebase tour |
 | [FAQ](https://trux.thea1lab.com/docs/faq/) | limitations and common errors |
 
 The site is built with [Hugo](https://gohugo.io) and the [Lotus Docs](https://lotusdocs.dev) theme from the pages in
-[`website/`](website/). The compact language specification is [`docs/SPECS.md`](docs/SPECS.md), and the other files in
-[`docs/`](docs/) are design notes (arenas, modules, GPU, IO, HTTP, ...); the site publishes them under "Design notes".
+[`website/`](website/). The compact language specification is [`docs/SPECS.md`](docs/SPECS.md), and the site publishes selected
+[design notes](docs/) on arenas, modules, GPU, IO and HTTP.
 
 ## Project layout
 
 ```text
 cmd/trux/            the trux command line tool
-internal/            compiler: lexer, parser, ast, modules, types, ir, codegen/c, runtime/c, formatter, stdlib
+internal/            compiler: lexer, parser, ast, modules, types, ir, verify, codegen/c, runtime/c, formatter, stdlib
 examples/            runnable examples, module examples, small projects, and errors/ (programs that fail on purpose)
 tooling/             trux-lsp language server and the VS Code extension
 docs/                language specification and design notes
@@ -123,7 +154,9 @@ website/             documentation site (Hugo + Lotus Docs): config, pages, reco
 
 ```bash
 make test          # Go suite, including generated programs
-make verify        # Linux checks, fuzzing, the race detector and C sanitizers
+make verify-core   # proofs, native certificate comparisons and Trux tests
+make verify        # full suite, including native builds and sanitizers
+make bench-verify  # measure cold proofs on the scorebook and 1,000 functions
 make bench         # CPU and CUDA examples with result checks
 make bench-runtime # CPU time and peak memory on Linux
 make soak-http     # Two 60-second runs with a 256 MiB server limit

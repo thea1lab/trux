@@ -2,46 +2,115 @@ package main
 
 import "sqlite"
 
-func main() int {
-    let db *sqlite.DB, err error = sqlite.open(":memory:")
-    if err != nil {
-        print("Failed to open database")
-        return 1
-    }
+func main() int
+  ensures result == 0 || result == 1
+{
+  let db *sqlite.DB, err error = sqlite.open(":memory:")
+  if err != nil {
+    print("Failed to open database")
+    return 1
+  }
 
-    let _ error = sqlite.exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT, score FLOAT);")
+  let createErr error = sqlite.exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT, score FLOAT);")
 
-    let stmt *sqlite.Stmt, perr error = sqlite.prepare(db, "INSERT INTO users (name, role, score) VALUES (?, ?, ?);")
-    if perr != nil {
-        print("Failed to prepare statement")
-        return 1
-    }
-
-    let _ error = sqlite.bindText(stmt, 1, "Alice")
-    let _ error = sqlite.bindText(stmt, 2, "Admin")
-    let _ error = sqlite.bindFloat(stmt, 3, 98.5)
-    let _, _ error = sqlite.step(stmt)
-
-    let _ error = sqlite.reset(stmt)
-    let _ error = sqlite.clearBindings(stmt)
-    let _ error = sqlite.bindText(stmt, 1, "Bob")
-    let _ error = sqlite.bindText(stmt, 2, "Engineer")
-    let _ error = sqlite.bindFloat(stmt, 3, 92.0)
-    let _, _ error = sqlite.step(stmt)
-
-    let _ error = sqlite.finalize(stmt)
-
-    let rows list[map[string]string], qerr error = sqlite.query(db, "SELECT id, name, role, score FROM users ORDER BY score DESC;")
-    if qerr != nil {
-        print("Query failed")
-        return 1
-    }
-
-    for let i int = 0; i < len(rows); i = i + 1 {
-        let row map[string]string = rows[i]
-        print(row["name"], " | ", row["role"], " | ", row["score"])
-    }
-
+  if createErr != nil {
     let _ error = sqlite.close(db)
-    return 0
+    return 1
+  }
+  let stmt *sqlite.Stmt, perr error = sqlite.prepare(db, "INSERT INTO users (name, role, score) VALUES (?, ?, ?);")
+  if perr != nil {
+    print("Failed to prepare statement")
+    let _ error = sqlite.close(db)
+    return 1
+  }
+
+  let opErr1 error = sqlite.bindText(stmt, 1, "Alice")
+  if opErr1 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr2 error = sqlite.bindText(stmt, 2, "Admin")
+  if opErr2 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr3 error = sqlite.bindFloat(stmt, 3, 98.5)
+  if opErr3 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let _, opErr4 error = sqlite.step(stmt)
+  if opErr4 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+
+  let opErr5 error = sqlite.reset(stmt)
+  if opErr5 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr6 error = sqlite.clearBindings(stmt)
+  if opErr6 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr7 error = sqlite.bindText(stmt, 1, "Bob")
+  if opErr7 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr8 error = sqlite.bindText(stmt, 2, "Engineer")
+  if opErr8 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let opErr9 error = sqlite.bindFloat(stmt, 3, 92.0)
+  if opErr9 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+  let _, opErr10 error = sqlite.step(stmt)
+  if opErr10 != nil {
+    let _ error = sqlite.finalize(stmt)
+    let _ error = sqlite.close(db)
+    return 1
+  }
+
+  let finalizeErr error = sqlite.finalize(stmt)
+  if finalizeErr != nil {
+    let _ error = sqlite.close(db)
+    return 1
+  }
+
+  let rows list[map[string]string], qerr error = sqlite.query(db, "SELECT id, name, role, score FROM users ORDER BY score DESC;")
+  if qerr != nil {
+    print("Query failed")
+    let _ error = sqlite.close(db)
+    return 1
+  }
+
+  for let row in rows {
+    let name string, hasName bool = row["name"]
+    let role string, hasRole bool = row["role"]
+    let score string, hasScore bool = row["score"]
+    if !hasName || !hasRole || !hasScore {
+      let _ error = sqlite.close(db)
+      return 1
+    }
+    print(name, " | ", role, " | ", score)
+  }
+
+  let closeErr error = sqlite.close(db)
+  if closeErr != nil { return 1 }
+  return 0
 }

@@ -16,8 +16,11 @@ flowchart TD
     PA --> MG["4. Merge into one program<br/>internal/modules"]
     MG --> TC["5. Type check: types and ownership<br/>internal/types"]
     TC --> IR["6. Build typed IR<br/>internal/ir"]
-    IR --> CG["7. Generate C or CUDA<br/>internal/codegen/c"]
-    CG --> TOOL["8. cc / $CC or nvcc / $NVCC<br/>cmd/trux"]
+    IR --> V["Prove every function<br/>internal/verify"]
+    V -- verify --> STOP["Report and exit"]
+    V -- failed --> FAIL["Stop before C"]
+    V -- proven build --> CG["7. Generate C<br/>internal/codegen/c"]
+    CG --> TOOL["8. cc / $CC<br/>cmd/trux"]
     TOOL --> EXE["native executable"]
 ```
 
@@ -81,6 +84,14 @@ the IR:
 - the set of collection types used by the program is collected, so the backend knows which C types to define.
 
 The code generator only ever reads the IR, never the AST.
+
+## Proving contracts on typed IR {#verification}
+
+`trux verify` and `trux build --verified` first compare the formatted source with the loaded bytes for the entry file and all dependencies. Both use the compiler's type checker and IR builder. The verifier tracks integer ranges and value identities, narrows them at branches and checks each reachable return against the declared postconditions. It checks arithmetic operations for overflow and zero divisors.
+
+At a call, the verifier checks the callee and establishes its preconditions before using its postconditions. A separate evaluator tries concrete inputs to reproduce a failed obligation. If no witness establishes a violation, the checker reports `unknown`. The default work limit is 100,000 units per function. Exhaustion also gives `unknown`.
+
+`trux verify` stops after the report. A verified build passes the same checked IR to the C generator only after every function passes. Contracts generate no runtime code. Explicit assertions and existing runtime guards remain. The [correctness guarantee](/docs/guide/contracts/) assumes the frontend and verifier are correct and leaves native translation outside the proof.
 
 ## 7. Generating C {#generating-c}
 `internal/codegen/c` writes one C source file for the whole program.
@@ -160,9 +171,9 @@ Things to notice:
 
 | Program | Command |
 | --- | --- |
-| no kernels | `$CC -std=c11 -O2 -march=native -mtune=native main.c -o main -lm` (`-O0` with `--debug`; default `CC=cc`) |
+| no kernels | `$CC -std=c11 -O2 -march=native -mtune=native -ffp-contract=off main.c -o main -lm` (`-O0` with `--debug`; default `CC=cc`) |
 | uses `http` | the same, plus `-D_GNU_SOURCE -pthread -luring`; `trux_http_runtime.h` is included |
-| declares a `kernel func` | `$NVCC main.cu -o main -O2 -arch=native -use_fast_math --extra-device-vectorization -Xcompiler -O2,-march=native` (default `NVCC=nvcc`) |
+| declares a `kernel func` | `$NVCC main.cu -o main -O2 -arch=native --fmad=false -Xcompiler -ffp-contract=off --extra-device-vectorization -Xcompiler -O2,-march=native` (default `NVCC=nvcc`) |
 | kernel and `http` | the CUDA command, plus `-D_GNU_SOURCE -Xcompiler -pthread -luring`. `nvcc` does not accept `-pthread` itself |
 | kernel and `json` or `jwt` | the CUDA command also links the cached `yyjson` object built with `$CC`. `jwt` adds the same `-ljwt`, jansson, and OpenSSL flags as a CPU build |
 
@@ -175,7 +186,7 @@ When a program declares at least one `kernel func`, the generated file is `.cu` 
 
 Each kernel becomes a `__global__` function. Here is the kernel from `examples/gpu_matrix_multiply.tx`:
 
-{{< include "examples/gpu_matrix_multiply.tx:15:23" "trux" >}}
+{{< include "examples/gpu_matrix_multiply.tx:15:25" "trux" >}}
 
 {{< include "website/outputs/generated/matmul_kernel.cu" "cpp" >}}
 
@@ -201,4 +212,4 @@ alias removes the allocation from automatic cleanup. CUDA API errors are turned 
 ## Formatting and the language server
 
 `internal/formatter` reuses the lexer and parser to pretty-print source (`trux fmt`), and `tooling/lsp` reuses the parser,
-module loader, and type checker to publish diagnostics in editors. See the [codebase tour](/docs/internals/architecture/).
+module loader, type checker and verifier to publish diagnostics in editors. See the [codebase tour](/docs/internals/architecture/).

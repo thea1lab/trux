@@ -40,7 +40,8 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | | Launches with an explicit CUDA grid and block. Guard extra threads yourself. Buffer indexes are still checked (statement only). |
 | `gpu.sync()` | | Waits for the HTTP worker stream or, outside a worker, for the device. See [`gpu.sync`](/docs/guide/gpu/#gpu-sync). |
 | `gpu.free(device)` | | Releases an allocation early and invalidates all aliases. Trux automatically releases local buffers on return or at the end of a loop iteration. Fails for a mounted tensor, workspace or freed buffer (statement only). |
-| `gpu.mount(path string)` | | Loads a TXM1 file once and copies each tensor to the device (statement only). |
+| `gpu.tryMount(path string, layout string)` | `bool` | Validates the TXM1 file against a [literal layout](/docs/design-notes/txm/#checked-model-layouts) before upload. Use the startup guard in `main`. |
+| `gpu.mount(path string)` | | The unchecked loader has no proof rule. Use `gpu.tryMount` in programs. |
 | `gpu.workspaceFloat(name string, n int)` | | Allocates one reused float workspace per worker (statement only). Call it before `http.listen`. |
 | `gpu.workspaceInt(name string, n int)` | | Same for `int` (statement only). |
 | `gpu.floats(name string)` | `gpu.Buffer[float]` | Read-only device memory of a mounted float tensor. |

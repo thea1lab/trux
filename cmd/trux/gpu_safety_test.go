@@ -133,7 +133,7 @@ func main() int {
   return 0
 }`)
 	for _, debug := range []bool{true, false} {
-		result, err := compileFile(path, compileOptions{})
+		result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +253,7 @@ func main() int {
   gpu.to(box.data, host)
   return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func main() int {
   return 0
 }`)
 	for _, debug := range []bool{true, false} {
-		result, err := compileFile(path, compileOptions{})
+		result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 		if err != nil {
 			t.Fatal(err)
 		}

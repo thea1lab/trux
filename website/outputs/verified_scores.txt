@@ -1,0 +1,4 @@
+3 checked, 0 unchecked. Roots: capScore, curve, main
+examples/projects/verified_scores/main.tx:3:1: capScore contract proven
+examples/projects/verified_scores/main.tx:15:1: curve contract proven
+examples/projects/verified_scores/main.tx:23:1: main contract proven

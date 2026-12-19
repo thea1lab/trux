@@ -155,7 +155,7 @@
         },
         {
           "name": "support.function.builtin.trux",
-          "match": "\\b(print|assert|len|clone|append|make|new|delete|keys|values)(?=\\s*\\()"
+          "match": "\\b(print|assert|len|clone|append|make|new|delete|keys|values|serving|scales|matmul|jacobi|rotateRGB|conv3Relu|fitsConv3|rbf|fitsDense|denseLayer|fitsTensor|embedding|normalizeRows|projection|residual|causalScores|causalSoftmax|weightedRows|ramp|fitsRamp|allBetween|min|max)(?=\\s*\\()"
         },
         {
           "name": "meta.function-call.qualified.trux",
@@ -180,6 +180,10 @@
     },
     "keywords": {
       "patterns": [
+        {
+          "name": "keyword.control.trux",
+          "match": "^\\s*(requires|ensures|invariant|decreases)\\b"
+        },
         {
           "name": "keyword.control.trux",
           "match": "\\b(if|else|for|return|break|continue)\\b"

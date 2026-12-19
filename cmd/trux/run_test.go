@@ -25,7 +25,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	want := "xxxx\n4\n64\nok\n64\n"
@@ -227,7 +227,7 @@ func main() int {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeTempSource(t, tt.src)
 			var out bytes.Buffer
-			if err := runFile(&out, path); err != nil {
+			if err := runBackendFixture(&out, path); err != nil {
 				t.Fatal(err)
 			}
 			if out.String() != tt.want {
@@ -285,7 +285,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"posts":[{"body":"row-zero","author":"user-row-zero"},{"body":"row-one","author":"user-row-one"},{"body":"row-two","author":"user-row-two"}]}` + "\nafter-write\n"
@@ -323,7 +323,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "7\ngolden_ember_1\n" {
@@ -394,7 +394,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -449,7 +449,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "7\nhello-box\n" {
@@ -502,7 +502,7 @@ func main() int {
     return 0
 }`
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func main() int {
 	}
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "14\n14\n" {
@@ -552,7 +552,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "7\nhello-box\n" {
@@ -626,7 +626,7 @@ func main() int {
     return 0
 }`
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func main() int {
 	}
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "14\n14\n" {
@@ -659,7 +659,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func main() int {
     return 0
 }`, port))
 	outputPath := filepath.Join(t.TempDir(), "server")
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -934,7 +934,7 @@ func main() int {
     return 0
 }`, port))
 	outputPath := filepath.Join(t.TempDir(), "server")
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1083,7 +1083,7 @@ func TestBuildCommandCompilesAndRunsHTTPMultiFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainContentStr := strings.Replace(string(mainContent), "8080", strconv.Itoa(port), 1)
+	mainContentStr := strings.ReplaceAll(string(mainContent), "8080", strconv.Itoa(port))
 	if err := os.WriteFile(filepath.Join(tempDir, "main.tx"), []byte(mainContentStr), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1243,7 +1243,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1302,7 +1302,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1339,7 +1339,7 @@ pub func label() string {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, mainPath)
+	err := runBackendFixture(&out, mainPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1365,7 +1365,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFileWithOptions(&out, path, runOptions{Stdin: strings.NewReader("Ada\n41\n2.5\ntrue\n")})
+	err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Stdin: strings.NewReader("Ada\n41\n2.5\ntrue\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1442,7 +1442,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1519,7 +1519,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1607,7 +1607,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1641,7 +1641,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -1796,7 +1796,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	want := "20\nxxxx\n3\n4\nab ab\n3\nhi\n20\n12\n10\n8\n11\n"
@@ -1823,7 +1823,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "a!!!!!\n" {
@@ -1893,7 +1893,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFileWithOptions(&out, path, runOptions{Stdin: strings.NewReader("1\n1\n0\n")})
+	err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Stdin: strings.NewReader("1\n1\n0\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1921,7 +1921,7 @@ kernel func fill(out gpu.Buffer[int], n int) {
 func main() int {
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1988,7 +1988,7 @@ func main() int {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeTempSource(t, tt.src)
 			var out bytes.Buffer
-			err := runFileWithOptions(&out, path, runOptions{Stdin: strings.NewReader(tt.stdin)})
+			err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Stdin: strings.NewReader(tt.stdin)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2012,7 +2012,7 @@ kernel func fill(out gpu.Buffer[int], n int, enabled bool) {
 func main() int {
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2031,7 +2031,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "2\n2\n" {
@@ -2072,7 +2072,7 @@ func main() int {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeTempSource(t, tt.src)
 			var out bytes.Buffer
-			err := runFile(&out, path)
+			err := runBackendFixture(&out, path)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want %s", err, tt.want)
 			}
@@ -2091,7 +2091,7 @@ kernel func fill(out gpu.Buffer[int], n int) {
 func main() int {
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2117,7 +2117,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "-4\n-1.5\ntrue\ntrue\n" {
@@ -2136,7 +2136,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected overflow")
 	}
@@ -2166,7 +2166,7 @@ func main() int {
     return 0
 }`)
 
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2212,7 +2212,7 @@ func main() int {
 			path := writeTempSource(t, tt.src)
 
 			var out bytes.Buffer
-			err := runFile(&out, path)
+			err := runBackendFixture(&out, path)
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -2243,7 +2243,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFileWithOptions(&out, path, runOptions{Stdin: strings.NewReader("10\n3\n20\n8\n")})
+	err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Stdin: strings.NewReader("10\n3\n20\n8\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2268,7 +2268,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2289,7 +2289,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2311,7 +2311,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, mainPath)
+	err := runBackendFixture(&out, mainPath)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2347,7 +2347,7 @@ pub func bad() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, mainPath)
+	err := runBackendFixture(&out, mainPath)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2383,7 +2383,7 @@ pub func bad( int {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, mainPath)
+	err := runBackendFixture(&out, mainPath)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2420,7 +2420,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFileWithOptions(&out, path, runOptions{Debug: true})
+	err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Debug: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2478,7 +2478,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	err := runFileWithOptions(&out, path, runOptions{Debug: true})
+	err := runFileWithOptions(&out, path, runOptions{fixture: backendTestCase{}, Debug: true})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2502,7 +2502,7 @@ func TestRunFileReturnsLexError(t *testing.T) {
 	path := writeTempSource(t, "@\n")
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2536,7 +2536,7 @@ func main( int {
 	path := writeTempSource(t, src)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2570,7 +2570,7 @@ func main() int {
 	path := writeTempSource(t, src)
 
 	var out bytes.Buffer
-	err := runFile(&out, path)
+	err := runBackendFixture(&out, path)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -2609,7 +2609,7 @@ func main() int {
     return 0
 }`)
 
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2621,9 +2621,13 @@ func main() int {
 
 func TestEmitCCommandWritesSourceAndRuntimeHeader(t *testing.T) {
 	path := writeTempSource(t, `package main
-func main() int {
-    return 0
-}`)
+
+func main() int
+  ensures result == 0
+{
+  return 0
+}
+`)
 	outDir := t.TempDir()
 	var out bytes.Buffer
 
@@ -2653,7 +2657,7 @@ func main() int {
 	}
 }
 
-func TestEmitCCommandWritesHTTPRuntimeHeader(t *testing.T) {
+func TestHTTPHeaderGenerationAndStrictRejection(t *testing.T) {
 	path := writeTempSource(t, `package main
 import "http"
 
@@ -2667,27 +2671,30 @@ func main() int {
     http.listen(8080)
     return 0
 }`)
+	// Keep checking the HTTP backend independently of the public proof gate.
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	outDir := t.TempDir()
-	var out bytes.Buffer
-
-	oldOutDir := emitCOutDir
-	t.Cleanup(func() {
-		emitCOutDir = oldOutDir
-		emitCCmd.SetOut(nil)
-	})
-	emitCOutDir = outDir
-	emitCCmd.SetOut(&out)
-
-	if err := emitCCmd.RunE(emitCCmd, []string{path}); err != nil {
+	if _, err := writeGeneratedFiles(outDir, "main", result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "trux_http_runtime.h")); err != nil {
 		t.Fatal(err)
 	}
 
-	httpHeaderPath := filepath.Join(outDir, "trux_http_runtime.h")
-	if _, err := os.Stat(httpHeaderPath); err != nil {
-		t.Fatalf("expected HTTP runtime header: %v", err)
+	if err := formatPath(path); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), httpHeaderPath) {
-		t.Fatalf("output = %q, want HTTP runtime header path", out.String())
+	old := emitCOutDir
+	emitCOutDir = t.TempDir()
+	t.Cleanup(func() { emitCOutDir = old })
+	if err := emitCCmd.RunE(emitCCmd, []string{path}); err == nil || !strings.Contains(err.Error(), "missing ensures") {
+		t.Fatalf("unproved emission: %v", err)
+	}
+	if files, err := os.ReadDir(emitCOutDir); err != nil || len(files) > 0 {
+		t.Fatal(files, err)
 	}
 }
 
@@ -2704,7 +2711,7 @@ pub func add(a int, b int) int {
     return a + b
 }`)
 
-	result, err := compileFile(mainPath, compileOptions{})
+	result, err := compileFile(mainPath, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2735,9 +2742,12 @@ func TestBuildCommandRequiresOutput(t *testing.T) {
 
 func TestBuildFileRespectsCCEnvironmentVariable(t *testing.T) {
 	path := writeTempSource(t, `package main
-func main() int {
+func main() int ensures result == 0 {
     return 0
 }`)
+	if err := formatPath(path); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	outputPath := filepath.Join(dir, "program")
 	logPath := filepath.Join(dir, "cc.log")
@@ -2755,8 +2765,8 @@ func main() int {
 	if !strings.Contains(log, "-O2") {
 		t.Fatalf("compiler args = %q, want optimized build flag", log)
 	}
-	if !strings.Contains(log, "-o "+outputPath) {
-		t.Fatalf("compiler args = %q, want output path", log)
+	if !strings.Contains(log, "-o "+filepath.Join(dir, ".trux-")) {
+		t.Fatalf("compiler args = %q, want staged output in destination directory", log)
 	}
 	if _, err := os.Stat(outputPath); err != nil {
 		t.Fatalf("expected output executable: %v", err)
@@ -2768,7 +2778,7 @@ func TestCompileGeneratedUsesO0ForDebugGeneratedC(t *testing.T) {
 func main() int {
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{Debug: true})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}, Debug: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2813,7 +2823,7 @@ func main() int {
     gpu.free(out)
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{Debug: true})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}, Debug: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2858,7 +2868,7 @@ func main() int {
     http.listen(8080)
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3013,7 +3023,7 @@ func main() int {
 	fakeNVCC := writeFakeCompiler(t, filepath.Join(dir, "fake-nvcc"), logPath)
 	t.Setenv("NVCC", fakeNVCC)
 
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3027,8 +3037,11 @@ func main() int {
 	if !strings.Contains(log, "-O2") {
 		t.Fatalf("compiler args = %q, want optimized host build flag", log)
 	}
-	if !strings.Contains(log, "-o "+outputPath) {
-		t.Fatalf("compiler args = %q, want output path", log)
+	if !strings.Contains(log, "-o "+filepath.Join(dir, ".trux-")) {
+		t.Fatalf("compiler args = %q, want staged output in destination directory", log)
+	}
+	if _, err := os.Stat(outputPath); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -3057,7 +3070,7 @@ func main() int {
 	fakeNVCC := writeFakeCompiler(t, filepath.Join(dir, "fake-nvcc"), logPath)
 	t.Setenv("NVCC", fakeNVCC)
 
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3094,7 +3107,7 @@ func main() int {
 	fakeNVCC := writeFakeCompiler(t, filepath.Join(dir, "fake-nvcc"), logPath)
 	t.Setenv("NVCC", fakeNVCC)
 
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3130,7 +3143,7 @@ func main() int {
 	fakeNVCC := writeFakeCompiler(t, filepath.Join(dir, "fake-nvcc"), logPath)
 	t.Setenv("NVCC", fakeNVCC)
 
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3162,7 +3175,7 @@ func main() int {
     }
     return 0
 }`)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3176,7 +3189,7 @@ func main() int {
 	fakeNVCC := writeFakeCompiler(t, filepath.Join(dir, "fake-nvcc"), logPath)
 	t.Setenv("NVCC", fakeNVCC)
 
-	if err := buildFile(path, outputPath); err != nil {
+	if err := buildBackendFixture(path, outputPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3222,7 +3235,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "ada\n7\n" {
@@ -3383,7 +3396,7 @@ func main() int {
 }
 `
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3462,7 +3475,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "1\n1\n1\n1\nAlice\n30\nclosed ok\n"
@@ -3518,7 +3531,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "3\nname\n2\nTEXT\n1\nGadget\n19.99\nfalse\n"
@@ -3560,7 +3573,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "0\n1\n99\n"
@@ -3600,7 +3613,7 @@ func main() int {
 
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "hello file\n"
@@ -3649,7 +3662,7 @@ func main() int {
 
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "tls-item\n"
@@ -3675,7 +3688,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "exit without explicit close\n"
@@ -3701,7 +3714,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "no such table: nonexistent_table") {
@@ -3740,7 +3753,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "1\n2\ntrue\nNULL\n"
@@ -3757,7 +3770,7 @@ func main() int {
 }
 `
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3835,7 +3848,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "true\n5\ntrue\nAlice\ntrue\n30\ntrue\n98.5\ntrue\ntrue\ntrue\n2\nadmin\neditor\n"
@@ -3862,7 +3875,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "Trux Compiler\n120\n4.9\ntrue\n"
@@ -3896,7 +3909,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "San Francisco\nCA\nUSA\ntrue\nSan Francisco\n"
@@ -3940,7 +3953,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "true\nBenchmark Task\n1000\n1.25\ntrue\n"
@@ -3969,7 +3982,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "json syntax error") {
@@ -4007,7 +4020,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "ada\n7\ntrue\n1.5\n\n"
@@ -4072,7 +4085,7 @@ func main() int {
 `
 	path := writeTempSource(t, src)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatalf("runFile failed: %v", err)
 	}
 	want := "bad\nshort-ok\nnot-object\nreuse-ok\ncorrupt\nafter-ok\n"
@@ -4088,7 +4101,7 @@ func main() int {
     return 0
 }
 `)
-	plainResult, err := compileFile(plain, compileOptions{})
+	plainResult, err := compileFile(plain, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4127,7 +4140,7 @@ func main() int {
 }
 `
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4254,7 +4267,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -4511,7 +4524,7 @@ func main() int {
 }`)
 
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -4576,7 +4589,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "first=first\nproc=proc\nsecond=first\nproc2=proc\n" {
@@ -4675,7 +4688,7 @@ func main() int {
     return 0
 }`)
 	var out bytes.Buffer
-	if err := runFile(&out, path); err != nil {
+	if err := runBackendFixture(&out, path); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "ok\n" {
@@ -4688,7 +4701,7 @@ func buildEnvProgram(t *testing.T, src string) string {
 	requireCC(t)
 
 	path := writeTempSource(t, src)
-	result, err := compileFile(path, compileOptions{})
+	result, err := compileFile(path, compileOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4757,4 +4770,32 @@ func envIndex(t *testing.T, out string, prefix string) int {
 	}
 	t.Fatalf("output missing %q:\n%s", prefix, out)
 	return -1
+}
+
+func TestVerifiedIntegerInput(t *testing.T) {
+	path := writeTempSource(t, `package main
+
+import "io"
+
+func main() int
+  ensures result == 0
+{
+  let n int, err error = io.tryReadInt()
+  if err != nil {
+    print("invalid")
+  } else {
+    print(n)
+  }
+  return 0
+}
+`)
+	for input, want := range map[string]string{"": "invalid", "-42\n": "-42", "9223372036854775807\n": "9223372036854775807", "9223372036854775808\n": "invalid", "3x\n": "invalid", "3\x00x\n": "invalid"} {
+		var out bytes.Buffer
+		if err := runFileWithOptions(&out, path, runOptions{Stdin: strings.NewReader(input)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(out.String()); got != want {
+			t.Errorf("input %q produced %q, want %q", input, got, want)
+		}
+	}
 }

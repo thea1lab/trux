@@ -1,11 +1,12 @@
 package main
 
 import "io"
-import "errors"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let text string, err error = io.readFile("missing.txt")
-  assert(err == nil, errors.message(err))
+  assert(err == nil, "expected success")
   print(text)
   return 0
 }

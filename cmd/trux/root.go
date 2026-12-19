@@ -10,13 +10,16 @@ import (
 
 var rootCmd = &cobra.Command{
 	Use:           "trux",
-	Short:         "trux is a small Go-inspired language that compiles to C",
+	Short:         "Trux is a Go-inspired language with built-in contract verification",
 	Version:       language.Version,
 	SilenceErrors: true,
-	Long: `trux is a small Go-inspired language that compiles to C.
-The goal is to learn.
+	Long: `Trux requires a proof of every loaded function on typed IR before
+generating C. Missing contracts and inconclusive proofs stop compilation.
 
-See https://github.com/thea1lab/trux for the spec.`,
+Use "trux verify" to check a program, "trux build" to compile it, or
+"trux check-proof" to validate a scalar proof certificate.
+
+Read the guarantee at https://trux.thea1lab.com/docs/guide/contracts/`,
 }
 
 func execute() {

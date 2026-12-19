@@ -6,7 +6,9 @@ import "json"
 
 // One RBF evaluation per support vector.
 // k[sv] = exp(-gamma * ||x - support[sv]||^2)
-kernel func score(sv int, support gpu.Buffer[float], input gpu.Buffer[float], out gpu.Buffer[float], gamma float, features int) {
+kernel func score(sv int, support gpu.Buffer[float], input gpu.Buffer[float], out gpu.Buffer[float], gamma float, features int)
+  ensures rbf(support, input, out, gamma, features)
+{
   let dist float = 0.0
   for let i int = 0; i < features; i = i + 1 {
     let d float = support[sv * features + i] - input[i]
@@ -15,31 +17,11 @@ kernel func score(sv int, support gpu.Buffer[float], input gpu.Buffer[float], ou
   out[sv] = exp(0.0 - gamma * dist)
 }
 
-func pixelsFrom(request int) []float {
-  let body string = http.body(request)
-  let doc *json.Doc, err error = json.parse(body)
-  if err != nil {
-    return make([]float, 0)
-  }
-  let root *json.Val = json.root(doc)
-  let arr *json.Val = root
-  if json.isObject(root) {
-    arr = json.get(root, "pixels")
-  }
-  if !json.isArray(arr) {
-    return make([]float, 0)
-  }
-  if json.len(arr) != 64 {
-    return make([]float, 0)
-  }
-  let out []float = make([]float, 64)
-  for let i int = 0; i < 64; i = i + 1 {
-    out[i] = json.getFloat(json.at(arr, i))
-  }
-  return out
-}
-
-func digitJson(digit int) string {
+func digitJson(digit int) string
+  requires digit >= 0
+  requires digit < 10
+  ensures len(result) <= 100
+{
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
@@ -47,7 +29,9 @@ func digitJson(digit int) string {
   return json.write(doc)
 }
 
-func vote(request int) int {
+func vote(request int) int
+  ensures result == 0
+{
   let scores []float = gpu.ready("scores")
   let dual []float = gpu.hostFloats("dual")
   let intercept []float = gpu.hostFloats("intercept")
@@ -75,11 +59,12 @@ func vote(request int) int {
         let idx int = start[j] + k
         sum = sum + dual[row2 * nSv + idx] * scores[idx]
       }
+      let win int = 0
       if sum > 0.0 {
-        votes[i] = votes[i] + 1
-      } else {
-        votes[j] = votes[j] + 1
+        win = 1
       }
+      votes[i] += win
+      votes[j] += 1 - win
       p = p + 1
     }
   }
@@ -95,11 +80,37 @@ func vote(request int) int {
   return 0
 }
 
-func predict(request int) int {
-  let pixels []float = pixelsFrom(request)
-  if len(pixels) != 64 {
+func predict(request int) int
+  ensures result == 0
+{
+  let body string = http.body(request)
+  let doc *json.Doc, err error = json.parse(body)
+  if err != nil {
     http.text(request, 400, "expected 64 pixels\n")
     return 0
+  }
+  let root *json.Val = json.root(doc)
+  let arr *json.Val = root
+  if json.isObject(root) {
+    arr = json.get(root, "pixels")
+  }
+  if !json.isArray(arr) {
+    http.text(request, 400, "expected 64 pixels\n")
+    return 0
+  }
+  if json.len(arr) != 64 {
+    http.text(request, 400, "expected 64 pixels\n")
+    return 0
+  }
+  let pixels []float = make([]float, 64)
+  for let i int = 0; i < 64; i = i + 1 {
+    let item *json.Val = json.at(arr, i)
+    let pixel float = json.getFloat(item)
+    if pixel < 0.0 || pixel > 16.0 {
+      http.text(request, 400, "pixel out of range\n")
+      return 0
+    }
+    pixels[i] = pixel
   }
   gpu.copyToDevice(pixels, gpu.borrowFloat("input"))
   gpu.launch1d(score, gpu.dim("support", 0), gpu.floats("support"), gpu.borrowFloat("input"), gpu.borrowFloat("scores"), gpu.scalar("gamma"), gpu.dim("support", 1))
@@ -107,8 +118,12 @@ func predict(request int) int {
   return 0
 }
 
-func main() int {
-  gpu.mount("sample.txm")
+func main() int
+  ensures serving(8080)
+{
+  if !gpu.tryMount("sample.txm", "gamma nonnegative 1, support float 2 64, dual float 9 2, intercept float 45, n_support counts 1 1 0 0 0 0 0 0 0 0 | gamma nonnegative 1, support float 519 64, dual float 9 519, intercept float 45, n_support counts 34 64 55 52 43 50 35 56 65 65") {
+    return 1
+  }
   gpu.workspaceFloat("input", 64)
   gpu.workspaceFloat("scores", gpu.dim("support", 0))
   http.post("/predict", predict)

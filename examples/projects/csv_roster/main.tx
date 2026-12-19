@@ -8,24 +8,41 @@ type Member struct {
   team string
 }
 
-func main() int {
+func main() int
+  ensures result == 0 || result == 1
+{
   let added Member = Member{name: io.readLine(), team: io.readLine()}
   let cells list[string], readErr error = csv.read("examples/projects/csv_roster/roster.csv", 2)
-  assert(readErr == nil, "read roster.csv")
+  if readErr != nil {
+    print("read roster.csv failed")
+    return 1
+  }
 
+  if len(cells) < 2 || len(cells) > 1073741822 {
+    return 1
+  }
   append(cells, added.name)
   append(cells, added.team)
   let writeErr error = csv.write("examples/projects/csv_roster/out.csv", cells, 2)
-  assert(writeErr == nil, "write out.csv")
+  if writeErr != nil {
+    print("write out.csv failed")
+    return 1
+  }
 
   let teamsByMember map[string]string = make(map[string]string)
-  for let i int = 2; i < len(cells); i = i + 2 {
-    teamsByMember[cells[i]] = cells[i + 1]
+  for let i, team in cells {
+    if i >= 3 && i % 2 == 1 {
+      teamsByMember[cells[i - 1]] = team
+    }
+  }
+  let assigned string, found bool = teamsByMember[added.name]
+  if !found {
+    return 1
   }
 
   print(len(cells), " cells")
   print(cells[0], " ", cells[1])
-  print(added.name, " ", teamsByMember[added.name])
+  print(added.name, " ", assigned)
 
   return 0
 }

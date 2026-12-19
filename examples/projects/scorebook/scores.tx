@@ -7,7 +7,12 @@ pub type Summary struct {
   passing int
 }
 
-pub func total(values list[int]) int {
+pub func total(values list[int]) int
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures result >= 0
+  ensures result <= len(values) * 200
+{
   let sum int = 0
   for let i int = 0; i < len(values); i = i + 1 {
     sum = sum + values[i]
@@ -15,12 +20,24 @@ pub func total(values list[int]) int {
   return sum
 }
 
-pub func average(values list[int]) int {
+pub func average(values list[int]) int
+  requires len(values) > 0
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures result >= 0
+  ensures result <= 200
+{
   assert(len(values) > 0, "scores required")
   return total(values) / len(values)
 }
 
-pub func best(values list[int]) int {
+pub func best(values list[int]) int
+  requires len(values) > 0
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures result >= 0
+  ensures result <= 200
+{
   assert(len(values) > 0, "scores required")
   let high int = values[0]
   for let i int = 1; i < len(values); i = i + 1 {
@@ -31,7 +48,12 @@ pub func best(values list[int]) int {
   return high
 }
 
-pub func passingCount(values list[int]) int {
+pub func passingCount(values list[int]) int
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures result >= 0
+  ensures result <= len(values)
+{
   let count int = 0
   for let i int = 0; i < len(values); i = i + 1 {
     if isPassing(values[i]) {
@@ -41,11 +63,24 @@ pub func passingCount(values list[int]) int {
   return count
 }
 
-pub func summarize(values list[int]) Summary {
+pub func summarize(values list[int]) Summary
+  requires len(values) > 0
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures result.total >= 0
+  ensures result.total <= len(values) * 200
+  ensures result.average == result.total / len(values)
+  ensures result.best >= 0
+  ensures result.best <= 200
+  ensures result.passing >= 0
+  ensures result.passing <= len(values)
+{
   return Summary{total: total(values), average: average(values), best: best(values), passing: passingCount(values)}
 }
 
-pub func letter(score int) string {
+pub func letter(score int) string
+  ensures result == "A" || result == "B" || result == "C" || result == "D" || result == "F"
+{
   let capped int = capScore(score)
   if capped >= 90 {
     return "A"
@@ -59,7 +94,11 @@ pub func letter(score int) string {
   return "F"
 }
 
-pub func gradeCounts(values list[int]) map[string]int {
+pub func gradeCounts(values list[int]) map[string]int
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  ensures len(result) <= len(values)
+{
   let counts map[string]int = make(map[string]int)
   for let i int = 0; i < len(values); i = i + 1 {
     let grade string = letter(values[i])
@@ -73,7 +112,14 @@ pub func gradeCounts(values list[int]) map[string]int {
   return counts
 }
 
-pub func curve(values list[int], points int) list[int] {
+pub func curve(values list[int], points int) list[int]
+  requires len(values) <= 10
+  requires allBetween(values, 0, 200)
+  requires points >= -200
+  requires points <= 200
+  ensures len(result) == len(values)
+  ensures allBetween(result, 0, 100)
+{
   let curved list[int] = list[int]{}
   for let i int = 0; i < len(values); i = i + 1 {
     append(curved, capScore(values[i] + points))
@@ -81,11 +127,15 @@ pub func curve(values list[int], points int) list[int] {
   return curved
 }
 
-func isPassing(score int) bool {
-  return capScore(score) >= 60
+func isPassing(score int) bool
+  ensures result == (score >= 60)
+{
+  return score >= 60
 }
 
-func capScore(score int) int {
+func capScore(score int) int
+  ensures result == min(100, max(0, score))
+{
   if score > 100 {
     return 100
   }

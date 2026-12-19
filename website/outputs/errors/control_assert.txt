@@ -1,3 +1,3 @@
-execute /tmp/trux-run-<id>/main: exit status 1
-trux runtime error: assertion failed: count must be positive
-  at control_assert.tx:5:3
+1 checked, 0 unchecked. Roots: main
+examples/errors/control_assert.tx:7:3: main contract disproven: assertion may fail: assertion failed
+verification failed

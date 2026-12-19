@@ -12,26 +12,16 @@ import "time"
 // Each GPU thread computes one output cell. row and col are the thread
 // coordinates supplied by gpu.launch2d, which also skips threads outside the
 // matrix. The source uses flat indexing because GPU buffers are 1D.
-kernel func matmulKernel(row int, col int, a gpu.Buffer [int], b gpu.Buffer [int], out gpu.Buffer [int], n int) {
+kernel func matmulKernel(row int, col int, a gpu.Buffer[int], b gpu.Buffer[int], out gpu.Buffer[int], n int)
+  ensures matmul(a, b, out, n)
+{
   let sum int = 0
 
   for let k int = 0; k < n; k = k + 1 {
-    sum = sum + a[row * n + k] *b[k * n + col]
+    sum = sum + a[row * n + k] * b[k * n + col]
   }
 
   out[row * n + col] = sum
-}
-
-// checksum gives a compact deterministic way to compare large result buffers
-// without printing every matrix cell.
-func checksum(values []int) int {
-  let total int = 0
-
-  for let i int = 0; i < len(values); i = i + 1 {
-    total = total + values[i]
-  }
-
-  return total
 }
 
 // printSeconds converts a nanosecond duration into a readable seconds value.
@@ -41,9 +31,11 @@ func checksum(values []int) int {
 //   label seconds.milliseconds s
 //
 // The millisecond part is padded to three digits.
-func printSeconds(label string, nanos int) int {
+func printSeconds(label string, nanos int) int
+  ensures result == 0
+{
   let seconds int = nanos / 1000000000
-  let remainder int = nanos - seconds * 1000000000
+  let remainder int = nanos % 1000000000
   let millis int = remainder / 1000000
 
   if millis < 10 {
@@ -57,7 +49,9 @@ func printSeconds(label string, nanos int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Change this one value to try a different square matrix size. The GPU launch
   // geometry below is computed from n, so it still covers the full output
   // matrix. Very large values can still run out of GPU memory or take a long
@@ -90,7 +84,7 @@ func main() int {
       let sum int = 0
 
       for let k int = 0; k < n; k = k + 1 {
-        sum = sum + a[row * n + k] *b[k * n + col]
+        sum = sum + a[row * n + k] * b[k * n + col]
       }
 
       cpuOut[row * n + col] = sum
@@ -125,8 +119,16 @@ func main() int {
   // The exact timing numbers depend on the machine and current GPU load. The
   // checksums should match, and the mismatch count should be 0. The mismatch
   // loop is stronger than checksum alone because it compares every output cell.
-  print("cpu checksum ", checksum(cpuOut))
-  print("gpu checksum ", checksum(gpuOut))
+  let cpuSum int = 0
+  for let i int = 0; i < total; i += 1 {
+    cpuSum += cpuOut[i]
+  }
+  let gpuSum int = 0
+  for let i int = 0; i < total; i += 1 {
+    gpuSum += gpuOut[i]
+  }
+  print("cpu checksum ", cpuSum)
+  print("gpu checksum ", gpuSum)
   print("mismatches ", mismatches)
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)

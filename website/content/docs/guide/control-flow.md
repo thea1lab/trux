@@ -29,6 +29,8 @@ A non-`bool` condition is also rejected; see [No implicit conversions](/docs/gui
 
 ## `for` loops
 
+The verifier can follow small finite loops one step at a time. For a longer loop, write an `invariant` that holds on entry and after every step, plus a `decreases` measure that is nonnegative when the body starts and falls on each backedge. The current rule supports a single integer counter that changes by one. [See the countdown proof](/docs/guide/contracts/#prove-a-loop).
+
 **What it is.** `for` is the only loop keyword. Use a range, a condition, a three-part header or an infinite loop.
 
 **Why.** One keyword covers every loop shape, as in Go.

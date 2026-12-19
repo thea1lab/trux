@@ -527,6 +527,9 @@ func (e *funcEmitter) emitGPUName(expr *ir.GPUNameExpr) (emittedExpr, error) {
 			return emittedExpr{}, err
 		}
 	}
+	if expr.Kind == semtypes.GPUCallTryMount {
+		return emittedExpr{prelude: name.prelude, value: mountCheck(name.value, expr.Layouts)}, nil
+	}
 	call, err := gpuNameCall(expr.Kind, name.value, axis.value)
 	if err != nil {
 		return emittedExpr{}, err
@@ -606,4 +609,30 @@ func (e *funcEmitter) emitUniformGuardExpr(out *bytes.Buffer, indent string, exp
 		fmt.Fprintf(out, "%s%s = %s && rt_gpu_i64_try_add(%s, %s, &%s);\n", indent, okName, okName, valName, termName, valName)
 	}
 	return valName, okName
+}
+
+// Layout names use a restricted identifier grammar in ir.parseModel.
+func mountCheck(path string, layouts [][]ir.TensorSpec) string {
+	var cases []string
+	for _, specs := range layouts {
+		cases = append(cases, "("+layoutCheck(specs)+")")
+	}
+	return fmt.Sprintf("(rt_gpu_stage_model(%s) && rt_gpu_publish_model(%s))", path, strings.Join(cases, " || "))
+}
+func layoutCheck(specs []ir.TensorSpec) string {
+	var checks []string
+	for _, spec := range specs {
+		dtype := "RT_TXM_DTYPE_FLOAT"
+		if spec.Kind == "int" || spec.Kind == "counts" {
+			dtype = "RT_TXM_DTYPE_INT"
+		}
+		var d [4]int64
+		copy(d[:], spec.Dims)
+		lo, hi := spec.FloatBounds()
+		checks = append(checks, fmt.Sprintf("rt_txm_matches(%q, %s, %.17g, %.17g, %d, %d, %d, %d, %d)", spec.Name, dtype, lo, hi, len(spec.Dims), d[0], d[1], d[2], d[3]))
+		for i, n := range spec.Values {
+			checks = append(checks, fmt.Sprintf("rt_txm_count_at(%q, %d, %d)", spec.Name, i, n))
+		}
+	}
+	return strings.Join(checks, " && ")
 }

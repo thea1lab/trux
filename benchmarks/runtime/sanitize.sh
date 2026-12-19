@@ -6,7 +6,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:halt_on_error=1
 export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-for source in examples/{arithmetic,collections,control_flow,jagged_lists,loops,range,nested_slices,mut_parameters,ownership_clone,return_paths,strings}.tx benchmarks/runtime/{map_churn,ownership,read_csv,loop_field,string_builder,mut_replace,nested_lifetimes}.tx; do
+# All ownership workloads now run alongside the other verified examples.
+sources=(
+    examples/{hello,arithmetic,assertions,collections,control_flow,else_if,fibonacci,greet,jagged_lists,loops,range,return_paths,strings}.tx
+    examples/projects/{scorebook,verified_scores,verified_loops}/main.tx
+    examples/{primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
+    examples/modules/mut_parameters/main.tx
+    benchmarks/runtime/{map_churn,loop_field,read_csv,string_builder,mut_replace,ownership,nested_lifetimes}.tx
+)
+for source in "${sources[@]}"; do
     name=$(basename "$source" .tx)
     ./bin/trux emit-c --out-dir "$work" "$source" >/dev/null
     "${CC:-cc}" -std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined \
@@ -16,6 +24,11 @@ for source in examples/{arithmetic,collections,control_flow,jagged_lists,loops,r
         echo "$work/data.csv" | "$work/check"
     else
         "$work/check" > "$work/output"
+        case "$source" in
+            examples/projects/scorebook/main.tx) name=scorebook ;;
+            examples/greet.tx) name=greeting ;;
+            examples/modules/mut_parameters/main.tx) name=modules_mut_parameters ;;
+        esac
         if [[ -f website/outputs/$name.txt ]]; then
             diff -u "website/outputs/$name.txt" "$work/output"
         fi

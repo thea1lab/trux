@@ -4,8 +4,8 @@
   <div class="container">
     <div class="row align-items-center gy-3">
       <div class="col-lg-5">
-        <h2 id="start-title">Run the example</h2>
-        <p>With Git, Go and a C11 compiler installed, run these commands in a terminal. The last command prints <code>{{ (resources.Get "outputs/hello.txt").Content | strings.TrimSpace }}</code> because <code>add(1, 2)</code> returns their sum.</p>
+        <h2 id="start-title">One proof for all 2<sup>64</sup> inputs</h2>
+        <p>For any signed 64-bit integer, <code>capScore</code> must keep scores from 0 to 100 unchanged and cap the rest at the nearest endpoint. With Git and Go installed, run the proof for all three functions in the example.</p>
         <a href="{{ relLangURL "docs/getting-started/install/" }}">Check requirements</a>
       </div>
       <div class="col-lg-7">
@@ -17,9 +17,9 @@
           <pre><code id="setup-commands">git clone https://github.com/thea1lab/trux.git
 cd trux
 go build -o bin/trux ./cmd/trux
-./bin/trux run examples/hello.tx</code></pre>
+./bin/trux verify --all examples/projects/verified_scores/main.tx</code></pre>
         </div>
-        <a class="d-inline-block mt-3" href="{{ relLangURL "docs/getting-started/first-program/" }}">Next, write and test your own program</a>
+        <a class="d-inline-block mt-3" href="{{ relLangURL "docs/guide/contracts/#break-the-contract" }}">Change one guard and see the counterexample</a>
       </div>
     </div>
   </div>

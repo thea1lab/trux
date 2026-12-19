@@ -13,6 +13,7 @@ The repository ships editor tooling under [`tooling/`](https://github.com/thea1l
 reports matches what `trux` does. It provides:
 
 - diagnostics for parse and type errors as you type
+- [contract diagnostics](/docs/guide/contracts/) for functions in the open document, including counterexamples and inconclusive proofs
 - document formatting (the same formatter as `trux fmt`)
 - completion for keywords, types, builtins, locals, functions, structs, and standard package members
 - hover text for core language forms, functions, and standard package calls

@@ -81,6 +81,7 @@ type IOCallKind string
 
 const (
 	IOCallReadLine           IOCallKind = IOCallKind(stdlib.CallReadLine)
+	IOCallTryReadInt         IOCallKind = IOCallKind(stdlib.CallTryReadInt)
 	IOCallReadInt            IOCallKind = IOCallKind(stdlib.CallReadInt)
 	IOCallReadFloat          IOCallKind = IOCallKind(stdlib.CallReadFloat)
 	IOCallReadBool           IOCallKind = IOCallKind(stdlib.CallReadBool)
@@ -97,6 +98,7 @@ const (
 	IOCallWriteCSV           IOCallKind = IOCallKind(stdlib.CallWriteCSV)
 	IOCallImageWidth         IOCallKind = IOCallKind(stdlib.CallImageWidth)
 	IOCallImageHeight        IOCallKind = IOCallKind(stdlib.CallImageHeight)
+	IOCallReadPPMSized       IOCallKind = IOCallKind(stdlib.CallReadPPMSized)
 	IOCallReadPPM            IOCallKind = IOCallKind(stdlib.CallReadPPM)
 	IOCallWritePPM           IOCallKind = IOCallKind(stdlib.CallWritePPM)
 	IOCallTimeNowUnixMillis  IOCallKind = IOCallKind(stdlib.CallTimeNowUnixMillis)
@@ -280,6 +282,7 @@ const (
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
 	GPUCallLaunch2D       GPUCallKind = "launch2d"
 	GPUCallFrom           GPUCallKind = "from"
+	GPUCallTryMount       GPUCallKind = "tryMount"
 	GPUCallMount          GPUCallKind = "mount"
 	GPUCallWorkspaceFloat GPUCallKind = "workspaceFloat"
 	GPUCallWorkspaceInt   GPUCallKind = "workspaceInt"
@@ -565,6 +568,11 @@ func Check(program *ast.Program) (*Info, error) {
 	}
 	for _, fn := range program.Functions {
 		var err error
+		if len(fn.Contracts) > 0 {
+			if err := c.checkContracts(fn); err != nil {
+				return nil, err
+			}
+		}
 		if fn.Kernel {
 			err = c.checkKernelFunc(fn)
 		} else {
@@ -1539,6 +1547,11 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				return err
 			}
 		}
+		if len(stmt.Contracts) > 0 {
+			if err := c.checkLoopContracts(loopScope, stmt.Contracts); err != nil {
+				return err
+			}
+		}
 		return c.checkLoop(fn, loopScope, stmt.Condition, stmt.Body, stmt.Post)
 	case *ast.ForRangeStmt:
 		return c.checkRangeLoop(fn, locals, stmt)
@@ -1708,6 +1721,9 @@ func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, condition ast.Ex
 }
 
 func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement) error {
+	if loop, ok := stmt.(*ast.ForStmt); ok && len(loop.Contracts) > 0 {
+		return typeError(loop.Pos(), "loop contracts require a host function")
+	}
 	switch stmt := stmt.(type) {
 	case *ast.LetStmt:
 		if _, exists := locals.locals[stmt.Name]; exists {
@@ -3182,6 +3198,20 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 		}
 		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallFree}
 		return ast.StringType, OriginUnknown, nil
+	case "tryMount":
+		if len(expr.Args) != 2 {
+			return nil, "", typeError(expr.Start, "gpu.tryMount expects a path and a literal layout")
+		}
+		for i := range expr.Args {
+			if err := c.checkGPUStringArg(locals, expr, i); err != nil {
+				return nil, "", err
+			}
+		}
+		if _, ok := expr.Args[1].(*ast.StringLiteral); !ok {
+			return nil, "", typeError(expr.Start, "expected literal model layout")
+		}
+		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallTryMount}
+		return ast.BoolType, OriginOwned, nil
 	case "mount":
 		return c.checkGPUMount(locals, expr, allowStatementOnly)
 	case "workspaceFloat", "workspaceInt":

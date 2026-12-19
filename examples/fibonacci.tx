@@ -1,6 +1,11 @@
 package main
 
-func fibRecursive(n int) int {
+func fibRecursive(n int) int
+  requires n >= 0
+  requires n <= 92
+  ensures result >= 0
+  ensures result <= 7540113804746346429
+{
   // Recursive calls work like any other resolved function call.
   if n <= 1 {
     return n
@@ -9,7 +14,11 @@ func fibRecursive(n int) int {
   return fibRecursive(n - 1) + fibRecursive(n - 2)
 }
 
-func printIterative(count int) int {
+func printIterative(count int) int
+  requires count >= 0
+  requires count <= 91
+  ensures result == 0
+{
   let i int = 0
   let a int = 0
   let b int = 1
@@ -27,7 +36,11 @@ func printIterative(count int) int {
   return 0
 }
 
-func printRecursive(count int) int {
+func printRecursive(count int) int
+  requires count >= 0
+  requires count <= 93
+  ensures result == 0
+{
   let i int = 0
 
   for i < count {
@@ -38,7 +51,9 @@ func printRecursive(count int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let count int = 10
 
   print("iterative")

@@ -2,10 +2,157 @@ package hostmath
 
 import "math"
 
-pub func hexp(x float) float {
-  return math.exp(x)
+pub func embedHost(lanes int, tokens []int, tokEmb []float, posEmb []float, mut out []float, width int) int
+  requires fitsTensor(lanes, tokens, tokEmb, posEmb, out, width)
+  ensures embedding(lanes, tokens, tokEmb, posEmb, out, width)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let t int = i / width
+    let d int = i - t * width
+    let token int = tokens[t]
+    out[i] = tokEmb[token * width + d] + posEmb[t * width + d]
+  }
+  return 0
 }
 
-pub func hsqrt(x float) float {
-  return math.sqrt(x)
+pub func layerNormHost(lanes int, input []float, gamma []float, beta []float, mut out []float, width int, offset int, invWidth float, eps float) int
+  requires fitsTensor(lanes, input, gamma, beta, out, width, offset, invWidth, eps)
+  ensures normalizeRows(lanes, input, gamma, beta, out, width, offset, invWidth, eps)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let base int = i * width
+    let sum float = 0.0
+    for let d int = 0; d < width; d = d + 1 {
+      sum = sum + input[base + d]
+    }
+    let mean float = sum * invWidth
+    let variance float = 0.0
+    for let d int = 0; d < width; d = d + 1 {
+      let delta float = input[base + d] - mean
+      variance = variance + delta * delta
+    }
+    let inv float = 1.0 / math.sqrt(variance *invWidth + eps)
+    for let d int = 0; d < width; d = d + 1 {
+      out[base + d] = (input[base + d] - mean) * inv * gamma[offset + d] + beta[offset + d]
+    }
+  }
+  return 0
+}
+
+pub func linearHost(lanes int, input []float, weight []float, bias []float, mut out []float, inDim int, outDim int, weightBase int, biasBase int, relu int) int
+  requires fitsTensor(lanes, input, weight, bias, out, inDim, outDim, weightBase, biasBase, relu)
+  ensures projection(lanes, input, weight, bias, out, inDim, outDim, weightBase, biasBase, relu)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let row int = i / outDim
+    let oc int = i - row * outDim
+    let sum float = bias[biasBase + oc]
+    let inputBase int = row * inDim
+    let weightRow int = weightBase + oc * inDim
+    for let k int = 0; k < inDim; k = k + 1 {
+      sum = sum + weight[weightRow + k] * input[inputBase + k]
+    }
+    if relu == 1 && sum < 0.0 {
+      sum = 0.0
+    }
+    out[i] = sum
+  }
+  return 0
+}
+
+pub func linearAddHost(lanes int, input []float, weight []float, bias []float, mut out []float, inDim int, outDim int, weightBase int, biasBase int) int
+  requires fitsTensor(lanes, input, weight, bias, out, inDim, outDim, weightBase, biasBase)
+  ensures residual(lanes, input, weight, bias, out, inDim, outDim, weightBase, biasBase)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let row int = i / outDim
+    let oc int = i - row * outDim
+    let sum float = bias[biasBase + oc]
+    let inputBase int = row * inDim
+    let weightRow int = weightBase + oc * inDim
+    for let k int = 0; k < inDim; k = k + 1 {
+      sum = sum + weight[weightRow + k] * input[inputBase + k]
+    }
+    out[i] = out[i] + sum
+  }
+  return 0
+}
+
+pub func scoresHost(lanes int, q []float, k []float, mut out []float, length int, heads int, width int, scale float) int
+  requires fitsTensor(lanes, q, k, out, length, heads, width, scale)
+  ensures causalScores(lanes, q, k, out, length, heads, width, scale)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let perHead int = length * length
+    let h int = i / perHead
+    let rem int = i - h * perHead
+    let t int = rem / length
+    let keyIdx int = rem - t * length
+    if keyIdx <= t {
+      let headDim int = width / heads
+      let headOffset int = h * headDim
+      let qBase int = t * width + headOffset
+      let kBase int = keyIdx * width + headOffset
+      let sum float = 0.0
+      for let d int = 0; d < headDim; d = d + 1 {
+        sum = sum + q[qBase + d] * k[kBase + d]
+      }
+      out[i] = sum * scale
+    }
+  }
+  return 0
+}
+
+pub func softmaxHost(lanes int, mut scores []float, length int) int
+  requires fitsTensor(lanes, scores, length)
+  ensures causalSoftmax(lanes, scores, length)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let h int = i / length
+    let t int = i - h * length
+    let base int = (h *length + t) * length
+    let best float = scores[base]
+    for let keyIdx int = 1; keyIdx <= t; keyIdx = keyIdx + 1 {
+      if scores[base + keyIdx] > best {
+        best = scores[base + keyIdx]
+      }
+    }
+    let sum float = 0.0
+    for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
+      let e float = math.exp(scores[base + keyIdx] - best)
+      scores[base + keyIdx] = e
+      sum = sum + e
+    }
+    let inv float = 1.0 / sum
+    for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
+      scores[base + keyIdx] = scores[base + keyIdx] * inv
+    }
+  }
+  return 0
+}
+
+pub func weightedHost(lanes int, scores []float, v []float, mut out []float, length int, heads int, width int) int
+  requires fitsTensor(lanes, scores, v, out, length, heads, width)
+  ensures weightedRows(lanes, scores, v, out, length, heads, width)
+  ensures result == 0
+{
+  for let i int = 0; i < lanes; i = i + 1 {
+    let t int = i / width
+    let d int = i - t * width
+    let headDim int = width / heads
+    let h int = d / headDim
+    let base int = (h *length + t) * length
+    let sum float = 0.0
+    for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
+      sum = sum + scores[base + keyIdx] * v[keyIdx * width + d]
+    }
+    out[i] = sum
+  }
+  return 0
 }

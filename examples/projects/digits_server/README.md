@@ -1,6 +1,6 @@
 # Digits server
 
-An HTTP server that classifies one 8x8 digit per request. The weights come from a TXM1 file. `gpu.mount` sends them to the GPU once, before `http.listen`. Each request reuses that device memory and the worker's input and score workspaces.
+An HTTP server that classifies one 8x8 digit per request. The weights come from a TXM1 file. `gpu.tryMount` sends them to the GPU once, before `http.listen`. Each request reuses that device memory and the worker's input and score workspaces.
 
 ## Request
 
@@ -14,7 +14,7 @@ One request is launched at a time on each worker. Several workers can each have 
 
 `sample.txm` is a tiny model with two support vectors. It has the names and shapes the program reads. It is not a trained SVM.
 
-`export_svm.py` fits the same model as the handwritten-digits notebook: `load_digits`, flatten to 64 features, `train_test_split(..., test_size=0.5, shuffle=False)`, `SVC(gamma=0.001)`. It checks the host vote against `predict` and `decision_function`, then writes `digits.txm`. The training split is 898 images. The notebook's fitted SVM keeps 519 support vectors. That file is not committed. Point `gpu.mount` at it when you want the real model.
+`export_svm.py` fits the same model as the handwritten-digits notebook: `load_digits`, flatten to 64 features, `train_test_split(..., test_size=0.5, shuffle=False)`, `SVC(gamma=0.001)`. It checks the host vote against `predict` and `decision_function`, then writes `digits.txm`. The training split is 898 images. The notebook's fitted SVM keeps 519 support vectors. That file is not committed. To use the trained export, change the path in `gpu.tryMount` to `"digits.txm"`. The guard accepts the two-vector sample and the 519-vector export with the declared per-class counts. Update the layout if retraining changes those counts.
 
 ```
 python3 export_svm.py

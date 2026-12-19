@@ -7,18 +7,27 @@ type Counter struct {
   value int
 }
 
-func advance(c *Counter) int {
-  let current int = c.value
-  c.value = c.value + 1
-  return current
+func advance(current int) int
+  requires current < 9223372036854775807
+  ensures result == current + 1
+{
+  return current + 1
 }
 
-func main() int {
-  let counter Counter = Counter{owner: io.readLine(), value: io.readInt()}
+func main() int
+  ensures result == 0 || result == 1
+{
+  let owner string = io.readLine()
+  let start int, inputErr error = io.tryReadInt()
+  if inputErr != nil || start > 9223372036854775804 {
+    return 1
+  }
+  let counter Counter = Counter{owner: owner, value: start}
 
   print("counter for ", counter.owner)
   for let i int = 0; i < 3; i = i + 1 {
-    print(advance(&counter))
+    print(counter.value)
+    counter.value = advance(counter.value)
   }
 
   return 0

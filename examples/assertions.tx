@@ -1,11 +1,16 @@
 package main
 
-func average(total int, count int) int {
+func average(total int, count int) int
+  requires count > 0
+  ensures result == total / count
+{
   assert(count > 0, "count must be positive")
   return total / count
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let scores list[int] = list[int]{8, 9, 10}
   assert(len(scores) == 3, "expected three scores")
 

@@ -7,6 +7,8 @@ weight: 50
 
 ## scorebook
 
+Run `trux verify examples/projects/scorebook/main.tx` to check all 11 functions, including the exact result of `capScore` for every signed 64-bit score.
+
 A small package exporting a `Summary` struct, a `map[string]int` grade counter, and unit tests (`scores.test.tx`).
 
 {{< details summary="`examples/projects/scorebook/main.tx`" >}}
@@ -39,7 +41,7 @@ $ printf 'Ada\n41\n' | trux run examples/projects/io_basics/main.tx
 
 ## interactive_counter
 
-`io.readLine` and `io.readInt` from the [`io` package](/docs/stdlib/io/).
+`io.readLine` and `io.tryReadInt` from the [`io` package](/docs/stdlib/io/).
 
 {{< details summary="`examples/projects/interactive_counter/main.tx`" >}}
 

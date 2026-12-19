@@ -11,7 +11,14 @@ import "time"
 // Run with debug output to force the generated C build to use -O0:
 //
 //   go run ./cmd/trux run --debug examples/performance_integer.tx
-func mix(value int, i int) int {
+func mix(value int, i int) int
+  requires value >= 0
+  requires value <= 3000000
+  requires i >= 0
+  requires i <= 3000000
+  ensures result >= 0
+  ensures result <= 5000017
+{
   let next int = value + i
 
   if next > 1000003 {
@@ -25,7 +32,11 @@ func mix(value int, i int) int {
   return next - 499979
 }
 
-func workload(rounds int, iterations int) int {
+func workload(rounds int, iterations int) int
+  requires rounds == 12
+  requires iterations == 1000000
+  ensures result == 496477
+{
   let checksum int = 1
 
   for let round int = 0; round < rounds; round = round + 1 {
@@ -41,7 +52,9 @@ func workload(rounds int, iterations int) int {
   return checksum
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let rounds int = 12
   let iterations int = 1000000
 

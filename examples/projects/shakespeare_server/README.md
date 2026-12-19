@@ -5,10 +5,12 @@ transformer (`examples/projects/tiny_transformer/model.txm`) over `io_uring`
 with CUDA acceleration, packaged for a resource-limited Docker container
 (`2 vCPUs`, `4 GB RAM`, local NVIDIA GPU).
 
+The server checks the model layout and numeric ranges before listening. A failed check returns status 1. Generation accepts up to 1,024 new tokens. Prompts must fit 1 MiB and use the model vocabulary. The server validates the entire prompt and retains its last 128 tokens.
+
 ## Architecture
 
 - **Startup (`main.tx`):**
-  - Calls `gpu.mount("model.txm")` once before listening so the 3.5 MB float64
+  - Calls `gpu.tryMount("model.txm", layout)` once before listening so the 3.5 MB float64
     transformer weights stay resident in both host and device memory.
   - Declares 10 per-worker GPU workspaces (`tokens`, `x`, `xn`, `q`, `k`, `v`,
     `attn`, `scores`, `h`, `logits`) so each HTTP worker thread allocates its
@@ -87,7 +89,7 @@ curl -s http://127.0.0.1:8080/generate \
 | File | Purpose |
 | --- | --- |
 | `main.tx` | HTTP + CUDA server (`GET /health`, `POST /generate`) |
-| `hostmath.tx` | Host `hexp` and `hsqrt` wrappers for the CPU path |
+| `hostmath.tx` | Seven CPU layer implementations with the same operation contracts as the GPU kernels |
 | `Dockerfile` | Ubuntu 24.04 runtime image with `liburing2` |
 | `run-docker.sh` | Builds `server`, builds the Docker image, and runs the container with GPU + resource limits |
 | `README.md` | Documentation and `curl` examples |

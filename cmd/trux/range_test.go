@@ -18,7 +18,7 @@ func runRangeProgram(t *testing.T, src string) error {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	return runFile(&out, path)
+	return runBackendFixture(&out, path)
 }
 
 func TestRangeAndCompound(t *testing.T) {

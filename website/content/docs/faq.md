@@ -17,6 +17,18 @@ much smaller language and is not Go-compatible. The compiler happens to be writt
 No. Trux is a learning project: a complete, readable compiler pipeline built by hand. The language version is `0.1.0`
 and the language is still changing. See [open issues](/docs/design-notes/open-issues/) for current risks and planned checks.
 
+### What does a verified build guarantee?
+
+For inputs that meet the preconditions, each returning function terminates normally, avoids modeled traps and satisfies its stated postconditions under the typed IR rules. A service can keep listening indefinitely. Its proof checks the listener and request paths. The proof assumes a correct frontend and verifier. The C backend, runtime and executable remain outside the proof. [Run a complete example](/docs/guide/contracts/) to see which properties Trux proves.
+
+### Does verification need Lean?
+
+No. Trux runs its own verifier in Go. The separate [Lean experiment](https://github.com/thea1lab/trux/tree/main/tooling/lean-scorebook) translates one scorebook function and proves a theorem about that translation.
+
+### Can I build with unchecked functions?
+
+No. Every loaded function needs a proof. A missing contract, failed assertion or unsupported operation can prevent compilation. See the [current proof rules](/docs/guide/contracts/#what-the-proof-covers).
+
 ### Why compile to C?
 
 C compilers exist everywhere and optimize well, and generated C is easy to read, which makes the compiler easy to debug
@@ -29,10 +41,9 @@ Not implemented today, so don't expect these to work:
 - generics, interfaces, enums, or tuples outside multiple returns
 - methods on structs (use ordinary functions taking `T` or `*T` instead)
 - closures or function values (except naming a handler for `http` routes or a kernel for `gpu.launch*`)
-- type inference (`x := 1`), compound assignment (`+=`), and `++` / `--`
-- conversions between `int`, `float`, and `string`
+- Go-style short declarations (`x := 1`) and `++` / `--`
 - pointer arithmetic (`p + 1`)
-- global variables and constants
+- mutable global variables
 - removing elements from a list
 - command-line arguments for programs (`main` takes no parameters)
 - threads or async code outside the HTTP server's worker pool

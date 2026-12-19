@@ -404,6 +404,17 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		if err != nil {
 			return emittedExpr{}, err
 		}
+		if expr.Width != nil {
+			w, err := e.emitOrderedOperand(expr.Width, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			h, err := e.emitOrderedOperand(expr.Height, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: joinPreludes(path, w, h), value: fmt.Sprintf("rt_read_ppm_sized(%s, %s, %s, %s)", targetArena, path.value, w.value, h.value)}, nil
+		}
 		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_read_ppm(%s, %s)", targetArena, path.value)}, nil
 	case *ir.HTTPRequestStringExpr:
 		request, err := e.emitOrderedOperand(expr.Request, e.scratch)
@@ -1028,6 +1039,9 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	case *ir.ReadLineExpr:
 		return fmt.Sprintf("rt_read_line(%s)", targetArena), nil
 	case *ir.ReadIntExpr:
+		if expr.Checked {
+			return fmt.Sprintf("rt_try_read_int(%s)", targetArena), nil
+		}
 		return fmt.Sprintf("rt_read_int(%s)", targetArena), nil
 	case *ir.ReadFloatExpr:
 		return fmt.Sprintf("rt_read_float(%s)", targetArena), nil
@@ -1160,6 +1174,17 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if expr.Width != nil {
+			w, err := emitExpr(expr.Width, frameArena)
+			if err != nil {
+				return "", err
+			}
+			h, err := emitExpr(expr.Height, frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_read_ppm_sized(%s, %s, %s, %s)", targetArena, path, w, h), nil
+		}
 		return fmt.Sprintf("rt_read_ppm(%s, %s)", targetArena, path), nil
 	case *ir.TimeNowExpr:
 		switch expr.Kind {
@@ -1227,6 +1252,9 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			if err != nil {
 				return "", err
 			}
+		}
+		if expr.Kind == semtypes.GPUCallTryMount {
+			return mountCheck(name, expr.Layouts), nil
 		}
 		return gpuNameCall(expr.Kind, name, axis)
 	case *ir.GPUFromExpr:

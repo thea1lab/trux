@@ -7,7 +7,7 @@ weight: 500
 
 ## Declaring and calling functions
 
-**What it is.** `func name(param type, ...) returnType { ... }` declares a function. A call is `name(args)`.
+**What it is.** `func name(param type, ...) returnType ensures condition { ... }` declares a function. A call is `name(args)`.
 
 **Why.** Functions and `type ... struct` definitions are the top-level declarations in Trux; all executable code lives in
 functions.
@@ -15,7 +15,13 @@ functions.
 **How to use it.**
 
 ```trux
-func add(a int, b int) int {
+func add(a int, b int) int
+  requires a >= 0
+  requires a <= 1000000
+  requires b >= 0
+  requires b <= 1000000
+  ensures result == a + b
+{
   return a + b
 }
 ```
@@ -46,6 +52,14 @@ Passing an argument of the wrong type:
 return type. See [GPU programming](/docs/guide/gpu/#kernels) and [Testing](/docs/guide/testing/).
 
 **Related:** [Returning on every path](#returning-on-every-path), [Modules: `pub func`](/docs/guide/modules/#pub-func).
+
+## Specifying a result
+
+Place a contract after the return type. The caller must establish every `requires` clause. For every input that meets those conditions, the function must satisfy every `ensures` clause.
+
+{{< include "examples/projects/verified_scores/main.tx:15:21" "trux" >}}
+
+Here, `score` refers to the input and `result` to the return value. [Prove the complete program](/docs/guide/contracts/) with `trux verify`. Bounded recursion and selected collection operations also have proof rules.
 
 ## Returning on every path
 

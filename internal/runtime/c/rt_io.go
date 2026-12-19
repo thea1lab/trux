@@ -73,18 +73,27 @@ static RT_UNUSED rt_string rt_read_line(rt_arena* arena) {
     return line;
 }
 
-static RT_UNUSED int64_t rt_read_int(rt_arena* arena) {
+static RT_UNUSED trux_tuple_int_error rt_try_read_int(rt_arena* arena) {
     rt_string line = rt_string_trim_ascii(rt_read_line(arena));
+    if (line.len && memchr(line.data, 0, line.len)) {
+        return RT_LIT(trux_tuple_int_error, 0, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"invalid int input", 17)));
+    }
     char* text = rt_string_to_c_string(line, "integer input");
     errno = 0;
     char* end = NULL;
     long long value = strtoll(text, &end, 10);
     if (errno == ERANGE || end == text || *end != 0) {
         free(text);
-        rt_runtime_fail("invalid int input");
+        return RT_LIT(trux_tuple_int_error, 0, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"invalid int input", 17)));
     }
     free(text);
-    return (int64_t)value;
+    return RT_LIT(trux_tuple_int_error, (int64_t)value, NULL);
+}
+
+static RT_UNUSED int64_t rt_read_int(rt_arena* arena) {
+    trux_tuple_int_error result = rt_try_read_int(arena);
+    if (result.f1 != NULL) rt_runtime_fail("invalid int input");
+    return result.f0;
 }
 
 static RT_UNUSED double rt_read_float(rt_arena* arena) {
@@ -172,6 +181,10 @@ static RT_UNUSED void rt_time_sleep_millis(int64_t millis) {
 }
 
 static RT_UNUSED trux_tuple_string_error rt_read_file(rt_arena* arena, rt_string path) {
+    rt_check_string(path);
+    if (path.len && memchr(path.data, 0, path.len)) {
+        return RT_LIT(trux_tuple_string_error, RT_LIT(rt_string, NULL, 0), rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"invalid file path", 17)));
+    }
     char* c_path = rt_string_to_c_string(path, "file path");
     FILE* file = fopen(c_path, "rb");
     if (file == NULL) {
@@ -403,7 +416,7 @@ static RT_UNUSED int64_t rt_image_height(rt_string path) {
     return height;
 }
 
-static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm(rt_arena* arena, rt_string path) {
+static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm_impl(rt_arena* arena, rt_string path, bool check_size, int64_t width, int64_t height) {
     trux_tuple_string_error res = rt_read_file(arena, path);
     if (res.f1 != NULL) {
         return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), res.f1);
@@ -413,6 +426,9 @@ static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm(rt_arena* arena, rt_stri
     rt_error header_err = NULL;
     if (!rt_ppm_try_read_header(arena, contents, &header, &header_err)) {
         return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), header_err);
+    }
+    if (check_size && (width != header.width || height != header.height)) {
+        return RT_LIT(trux_tuple_slice_int_error, rt_make_slice_int(arena, 0), rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"unexpected ppm dimensions", 25)));
     }
     // A P3 channel needs at least one digit. Reject impossible headers before allocation.
     uint64_t max_pixels = SIZE_MAX / sizeof(int64_t) / 3;
@@ -442,6 +458,14 @@ static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm(rt_arena* arena, rt_stri
         return RT_LIT(trux_tuple_slice_int_error, pixels, rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)"unexpected trailing data in ppm image", 37)));
     }
     return RT_LIT(trux_tuple_slice_int_error, pixels, NULL);
+}
+
+static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm(rt_arena* arena, rt_string path) {
+    return rt_read_ppm_impl(arena, path, false, 0, 0);
+}
+
+static RT_UNUSED trux_tuple_slice_int_error rt_read_ppm_sized(rt_arena* arena, rt_string path, int64_t width, int64_t height) {
+    return rt_read_ppm_impl(arena, path, true, width, height);
 }
 
 static RT_UNUSED rt_error rt_write_ppm(rt_arena* arena, rt_string path, rt_slice_int pixels, int64_t width_value, int64_t height_value) {

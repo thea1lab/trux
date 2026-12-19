@@ -1,24 +1,39 @@
 package main
 
-func mean(a float, b float) float {
+func mean(a float, b float) float
+  requires a >= -1000000.0
+  requires a <= 1000000.0
+  requires b >= -1000000.0
+  requires b <= 1000000.0
+  ensures result == (a + b) / 2.0
+  ensures result >= -1000000.0
+  ensures result <= 1000000.0
+{
   // Float arithmetic stays separate from int arithmetic. Mixed numeric
   // expressions are rejected instead of implicitly promoting.
   return (a + b) / 2.0
 }
 
-func project() string {
+func project() string
+  ensures result == "trux"
+{
   return "trux"
 }
 
-func stable() bool {
+func stable() bool
+  ensures !result
+{
   return false
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let name string = project()
   let isStable bool = stable()
   let count int = 3
   let average float = mean(1.5, 2.5)
+  assert(average == 2.0, "expected mean")
   let escaped string = "line\nquote: \""
 
   // Multi-argument print emits every value on one line, then a newline.

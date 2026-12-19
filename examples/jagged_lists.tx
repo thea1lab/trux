@@ -5,7 +5,13 @@ type RowSummary struct {
   total int
 }
 
-func summarize(row list[int]) RowSummary {
+func summarize(row list[int]) RowSummary
+  requires len(row) <= 10
+  requires allBetween(row, 0, 100)
+  ensures result.length == len(row)
+  ensures result.total >= 0
+  ensures result.total <= 100 * len(row)
+{
   let total int = 0
   let i int = 0
 
@@ -17,7 +23,9 @@ func summarize(row list[int]) RowSummary {
   return RowSummary{length: len(row), total: total}
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let rows list[list[int]] = list[list[int]]{list[int]{1, 2}, list[int]{3, 4, 5}, list[int]{}}
 
   append(rows[0], 9)
@@ -27,6 +35,7 @@ func main() int {
   let r1 RowSummary = summarize(rows[1])
   let r2 RowSummary = summarize(rows[2])
 
+  assert(r0.total == 12 && r1.total == 12 && r2.total == 6, "expected row totals")
   print(r0.length, " ", r1.length, " ", r2.length)
   print(r0.total, " ", r1.total, " ", r2.total)
   return 0

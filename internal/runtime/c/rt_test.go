@@ -1636,6 +1636,30 @@ int main(void) {
 `)
 }
 
+func TestTXMPreUploadValidation(t *testing.T) {
+	data := txmFile(txmTensor("scale", 2, []uint64{1}, make([]byte, 8)), txmTensor("counts", 1, []uint64{2}, make([]byte, 16)))
+	compileAndRunRuntimeC(t, Source+cByteArray("model", data)+`
+int main(void) {
+    if (rt_txm_parse(model, sizeof(model))) return 1;
+    if (!rt_txm_count_at("counts", 1, 0) || rt_txm_count_at("counts", 1, 1) ||
+        rt_txm_count_at("counts", 2, 0) || rt_txm_count_at("scale", 0, 0)) return 2;
+    double *scale = (double*)g_rt_txm.tensors[0].host;
+    double cases[] = {1e-6, 1.0, 0.0, -1.0, 1.01, NAN, INFINITY, -INFINITY};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        scale[0] = cases[i];
+        if (rt_txm_matches("scale", 2, 1e-6, 1.0, 1, 1, 0, 0, 0) != (i < 2)) return 3;
+    }
+    scale[0] = 1.0;
+    if (rt_txm_matches("absent", 2, 0, 1, 1, 1, 0, 0, 0) ||
+        rt_txm_matches("scale", 1, 0, 1, 1, 1, 0, 0, 0) ||
+        rt_txm_matches("scale", 2, 0, 1, 2, 1, 1, 0, 0) ||
+        rt_txm_matches("scale", 2, 0, 1, 1, 2, 0, 0, 0)) return 4;
+    rt_txm_reset();
+    return 0;
+}
+`)
+}
+
 func TestTXMParseRejectsMalformedFiles(t *testing.T) {
 	floatOne := []byte{0, 0, 0, 0, 0, 0, 0xf0, 0x3f}
 	good := txmFile(txmTensor("gamma", 2, []uint64{1}, floatOne))

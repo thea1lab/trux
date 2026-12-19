@@ -3,7 +3,9 @@ package main
 import "alpha.tx"
 import "beta.tx"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   print(alpha.alpha(), " ", beta.beta())
   return 0
 }

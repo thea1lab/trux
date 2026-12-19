@@ -1,0 +1,27 @@
+package main
+
+func capScore(score int) int
+  ensures result == min(100, max(0, score))
+{
+  if score > 100 {
+    return 100
+  }
+  if score < 0 {
+    return 0
+  }
+  return score
+}
+
+func curve(score int) int
+  requires score >= 0
+  requires score <= 100
+  ensures result == min(100, score + 5)
+{
+  return capScore(score + 5)
+}
+
+func main() int
+  ensures result == 0
+{
+  return 100 - curve(98)
+}

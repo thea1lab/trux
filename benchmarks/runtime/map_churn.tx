@@ -1,9 +1,16 @@
 package main
 
 // Deleted entries should not force the table to grow indefinitely.
-func main() int {
+func main() int
+  ensures result == 0
+{
   let items map[int]int = make(map[int]int)
-  for let i int = 0; i < 2000000; i = i + 1 {
+  for let i int = 0; i < 2000000; i = i + 1
+    invariant i >= 0
+    invariant i <= 2000000
+    invariant len(items) == 0
+    decreases 2000000 - i
+  {
     items[i] = i
     delete(items, i)
   }

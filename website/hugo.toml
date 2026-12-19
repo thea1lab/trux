@@ -98,7 +98,7 @@ disableKinds = ["taxonomy", "term"]
     unsafe = true
 
 [params]
-  description = "Trux is a small, Go-inspired programming language that compiles to C, and to CUDA for GPU kernels."
+  description = "Trux is a Go-inspired language with mandatory mathematical proofs for function contracts. All builds check every loaded function before generating C."
   [params.footer]
     copyright = "Trux is released under the [MIT license](https://github.com/thea1lab/trux/blob/main/LICENSE). Site built with [Hugo](https://gohugo.io) and [Lotus Docs](https://lotusdocs.dev)."
 

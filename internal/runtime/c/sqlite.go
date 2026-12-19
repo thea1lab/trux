@@ -590,6 +590,9 @@ static RT_UNUSED rt_string rt_sqlite_column_text(rt_arena* arena, trux_sqlite_st
     if (stmt == NULL || stmt->is_finalized || stmt->handle == NULL) {
         return RT_LIT(rt_string, NULL, 0);
     }
+    if (col < 0 || col >= sqlite3_data_count(stmt->handle)) {
+        return RT_LIT(rt_string, NULL, 0);
+    }
     const uint8_t* text = (const uint8_t*)sqlite3_column_text(stmt->handle, (int)col);
     if (text == NULL) {
         return RT_LIT(rt_string, NULL, 0);

@@ -4,11 +4,15 @@ type config struct {
   base int
 }
 
-func value() int {
+func value() int
+  ensures result == 20
+{
   let c config = config{base: 20}
   return c.base
 }
 
-pub func beta() int {
+pub func beta() int
+  ensures result == 42
+{
   return value() + 2 + value2()
 }

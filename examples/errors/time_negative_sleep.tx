@@ -2,7 +2,9 @@ package main
 
 import "time"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let delay int = -5
   time.sleepMillis(delay)
   return 0

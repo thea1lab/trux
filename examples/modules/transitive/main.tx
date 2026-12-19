@@ -2,7 +2,9 @@ package main
 
 import "app.tx"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let s app.Status = app.status()
   print(s.message, " ", s.score)
   return 0

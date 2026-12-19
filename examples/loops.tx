@@ -1,6 +1,8 @@
 package main
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let doubled int = 1
 
   for doubled < 16 {

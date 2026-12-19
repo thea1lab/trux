@@ -4,15 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/claudioscheer/trux/internal/formatter"
 	"github.com/spf13/cobra"
 )
 
-var fmtRecursive bool
+var fmtRecursive, fmtCheck bool
 
 var fmtCmd = &cobra.Command{
-	Use:          "fmt [-r] [file.tx]",
+	Use:          "fmt [--check] [-r] [file.tx]",
 	Short:        "Format trux source files",
 	Args:         cobra.MaximumNArgs(1),
 	SilenceUsage: true,
@@ -35,6 +36,7 @@ var fmtCmd = &cobra.Command{
 
 func init() {
 	fmtCmd.Flags().BoolVarP(&fmtRecursive, "recursive", "r", false, "format .tx files recursively")
+	fmtCmd.Flags().BoolVar(&fmtCheck, "check", false, "report formatting differences without editing files")
 	rootCmd.AddCommand(fmtCmd)
 }
 
@@ -63,6 +65,9 @@ func formatPath(path string) error {
 		return nil
 	}
 
+	if fmtCheck {
+		return formatDifference(path, string(src), formatted)
+	}
 	if err := os.WriteFile(path, []byte(formatted), info.Mode().Perm()); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
@@ -96,4 +101,12 @@ func formatRecursive(root string) error {
 		}
 		return formatPath(path)
 	})
+}
+
+func formatDifference(path, src, formatted string) error {
+	i := 0
+	for i < len(src) && i < len(formatted) && src[i] == formatted[i] {
+		i++
+	}
+	return fmt.Errorf("%s:%d: formatting required, run trux fmt %q", path, 1+strings.Count(src[:i], "\n"), path)
 }

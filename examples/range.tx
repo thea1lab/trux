@@ -1,6 +1,8 @@
 package main
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let prices = list[int]{10, 20, 30}
   let total = 0
   for let i, price in prices {

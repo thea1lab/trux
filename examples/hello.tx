@@ -2,11 +2,19 @@ package main
 
 // A tiny helper keeps the example focused on the full call pipeline:
 // parse a function, type-check its parameters, call it, and print the result.
-func add(a int, b int) int {
+func add(a int, b int) int
+  requires b >= 0
+  requires b <= 1000000
+  requires a >= 0
+  requires a <= 1000000
+  ensures result == a + b
+{
   return a + b
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Variables use explicit types so the compiler never has to infer `x`.
   let x int = add(1, 2)
 

@@ -7,84 +7,134 @@ type Queue struct {
 
 // A `mut` list parameter can grow the caller's list.
 // The call site stays ordinary: `push(items, 2)`, not `push(mut items, 2)`.
-func push(mut xs list[int], value int) int {
+func push(mut xs list[int], value int) int
+  requires len(xs) <= 32
+  ensures result == len(xs) + 1
+{
   append(xs, value)
   return len(xs)
 }
 
 // Dynamic string data appended through a `mut` list stays valid for the caller.
-func addGreeting(mut words list[string], name string) int {
+func addGreeting(mut words list[string], name string) int
+  requires len(words) <= 32
+  requires len(name) <= 1024
+  ensures result == len(words) + 1
+{
   append(words, "hello " + name)
   return len(words)
 }
 
 // A `mut` array parameter can update the caller's fixed-size array storage.
-func setMiddle(mut xs [3]int, value int) int {
+func setMiddle(mut xs [3]int, value int) int
+  ensures result == value
+{
   xs[1] = value
   return xs[1]
 }
 
 // A `mut` slice parameter writes through the caller's view.
 // If the slice came from an array, the array observes the write too.
-func setFirst(mut xs []int, value int) int {
+func setFirst(mut xs []int, value int) int
+  requires len(xs) >= 1
+  requires len(xs) <= 32
+  ensures result == value
+{
   xs[0] = value
   return xs[0]
 }
 
 // A `mut` map parameter can insert, update, or delete entries in the caller's map.
-func bumpCount(mut counts map[string]int, key string) int {
+func bumpCount(mut counts map[string]int, key string) int
+  requires len(counts) <= 32
+  ensures result >= 1
+{
   let current int, ok bool = counts[key]
-  if ok {
-    counts[key] = current + 1
-  } else {
-    counts[key] = 1
+  // Start nonpositive counts at one and saturate at the largest integer.
+  let next int = 1
+  if ok && current > 0 {
+    if current < 9223372036854775807 {
+      next = current + 1
+    } else {
+      next = current
+    }
   }
-  return counts[key]
+  counts[key] = next
+  return next
 }
 
 // A queue struct passed by pointer keeps both its backing list and head index together.
-func enqueue(q *Queue, value int) int {
+func enqueue(q *Queue, value int) int
+  requires len(q.values) <= 32
+  ensures result == len(q.values) + 1
+{
   append(q.values, value)
   return len(q.values)
 }
 
-func dequeue(q *Queue) int {
+func dequeue(q *Queue) int
+  requires len(q.values) <= 32
+  requires q.head >= 0
+  requires q.head < len(q.values)
+  ensures result == q.values[q.head]
+{
   let value int = q.values[q.head]
   q.head = q.head + 1
   return value
 }
 
-func queued(q *Queue) int {
+func queued(q *Queue) int
+  requires len(q.values) <= 32
+  requires q.head >= 0
+  requires q.head <= len(q.values)
+  ensures result == len(q.values) - q.head
+{
   return len(q.values) - q.head
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Lists are shared handles, so append changes the caller-visible length.
   let items list[int] = list[int]{1}
-  print(push(items, 2), " ", len(items), " ", items[1])
+  let size int = push(items, 2)
+  print(size, " ", len(items), " ", items[1])
 
   // Lists of strings also work when the appended value is built dynamically.
   let words list[string] = list[string]{}
-  print(addGreeting(words, "trux"), " ", words[0])
+  let greetings int = addGreeting(words, "trux")
+  print(greetings, " ", words[0])
 
   // Arrays are fixed length, but indexed assignment can still mutate elements.
   let xs [3]int = [3]int{3, 4, 5}
-  print(setMiddle(xs, 8), " ", xs[1])
+  let middle int = setMiddle(xs, 8)
+  print(middle, " ", xs[1])
 
   // Slices are views. Mutating the slice writes through to the array.
   let view []int = xs[:]
-  print(setFirst(view, 9), " ", xs[0])
+  let first int = setFirst(view, 9)
+  print(first, " ", xs[0])
 
   // Maps can be mutated in place through `mut` parameters.
   let counts map[string]int = make(map[string]int)
-  print(bumpCount(counts, "hits"), " ", bumpCount(counts, "hits"))
+  let hits int = bumpCount(counts, "hits")
+  let moreHits int = bumpCount(counts, "hits")
+  print(hits, " ", moreHits)
 
   // A Queue struct mutated through `*Queue` keeps values and head index in one place.
   let queue Queue = Queue{values: list[int]{}, head: 0}
   let firstSize int = enqueue(&queue, 10)
   let secondSize int = enqueue(&queue, 20)
-  print(firstSize, " ", secondSize, " ", queued(&queue))
-  print(dequeue(&queue), " ", dequeue(&queue), " ", queued(&queue))
+  let pending int = queued(&queue)
+  print(firstSize, " ", secondSize, " ", pending)
+  let front int = dequeue(&queue)
+  let back int = dequeue(&queue)
+  let remaining int = queued(&queue)
+  print(front, " ", back, " ", remaining)
 
+  assert(middle == 8 && first == 9 && xs[0] == 9 && xs[1] == 8, "array and slice writes")
+  assert(size == 2 && items[1] == 2 && greetings == 1 && words[0] == "hello trux", "list writes")
+  assert(hits == 1 && moreHits == 2 && counts["hits"] == 2, "count")
+  assert(pending == 2 && front == 10 && back == 20 && remaining == 0, "queue")
   return 0
 }

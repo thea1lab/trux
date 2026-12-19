@@ -3,7 +3,9 @@ package main
 import "math/add.tx"
 import "math/mul.tx"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let p math.Pair = math.Pair{a: 3, b: 4}
   print(math.add(p.a, p.b), " ", math.squareSum(p), " ", math.mul(p))
   return 0

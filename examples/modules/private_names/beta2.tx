@@ -1,5 +1,7 @@
 package beta
 
-func value2() int {
+func value2() int
+  ensures result == 20
+{
   return 20
 }

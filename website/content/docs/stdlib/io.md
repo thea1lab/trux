@@ -23,6 +23,7 @@ data, use [`csv`](/docs/stdlib/csv/).
 | Function | Returns | Description |
 | --- | --- | --- |
 | `io.readLine()` | `string` | Reads one line from stdin, without the trailing `\n` (a trailing `\r` is also dropped). Returns `""` at end of input. |
+| `io.tryReadInt()` | `(int, error)` | Returns a signed 64-bit decimal integer or an error for EOF, an empty line, malformed input, embedded NUL or overflow. |
 | `io.readInt()` | `int` | Reads one line and parses it as a base-10 64-bit integer. Leading and trailing whitespace is ignored; a leading `+` or `-` is allowed. |
 | `io.readFloat()` | `float` | Reads one line and parses it as a floating-point number, such as `2.5`, `-0.1`, or `1e3`. Surrounding whitespace is ignored. |
 | `io.readBool()` | `bool` | Reads one line, which must be exactly `true` or `false` after surrounding whitespace is removed. |
@@ -38,7 +39,7 @@ data, use [`csv`](/docs/stdlib/csv/).
 
 ## Reading stdin
 
-Every read consumes exactly one line. `io.readInt`, `io.readFloat`, and `io.readBool` read a line the same way
+Use `io.tryReadInt()` in a verified program and handle the error before relying on the number. The verifier rejects the aborting `io.readInt()` call. Each read consumes a line when one is available. `io.readInt`, `io.readFloat`, and `io.readBool` read a line the same way
 `io.readLine` does and then parse it, so put each value on its own line:
 
 {{< include "examples/projects/interactive_counter/main.tx" "trux" >}}
@@ -123,14 +124,14 @@ Using `io` without importing it is a compile error:
 
 {{< include "website/outputs/errors/io_not_imported.txt" "text" >}}
 
-Input parsing failures stop the program with exit status `1`:
+The following example fails verification because the aborting read has no proof for arbitrary input.
 
 | Message | Cause |
 | --- | --- |
 | `trux runtime error: invalid int input` | `io.readInt` got a line that isn't a whole base-10 number, or one that doesn't fit in an `int` |
 | `trux runtime error: invalid float input` | `io.readFloat` got a line that isn't a number |
 | `trux runtime error: invalid bool input` | `io.readBool` got anything other than `true` or `false` |
-| `trux runtime error: file path contains NUL byte` | a path contained a `\0` character |
+| `trux runtime error: file path contains NUL byte` | an operation required a C path containing no NUL bytes. `io.readFile` returns an error for this case |
 | `trux runtime error: .env:N: invalid line` | a `.env` line is not blank, not a comment, and has no `=` |
 | `trux runtime error: .env:N: invalid key` | a `.env` key is outside `[A-Za-z_][A-Za-z0-9_]*` |
 | `trux runtime error: .env: cannot open` | `.env` exists but cannot be opened |

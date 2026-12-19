@@ -21,6 +21,7 @@ const (
 )
 
 var runtimeTuples = map[string]bool{
+	"trux_tuple_int_error":         true,
 	"trux_tuple_string_error":      true,
 	"trux_tuple_list_string_error": true,
 	"trux_tuple_slice_int_error":   true,

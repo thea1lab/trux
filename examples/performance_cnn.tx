@@ -13,7 +13,9 @@ import "time"
 // last. i is the output element from gpu.launch1d. The thread turns that
 // single index back into channel, y, and x. Neighbor taps that fall outside
 // the image contribute nothing.
-kernel func conv3(i int, input gpu.Buffer [float], weight gpu.Buffer [float], output gpu.Buffer [float], width int, height int, inCh int, outCh int) {
+kernel func conv3(i int, input gpu.Buffer[float], weight gpu.Buffer[float], output gpu.Buffer[float], width int, height int, inCh int, outCh int)
+  ensures conv3Relu(input, weight, output, width, height, inCh, outCh)
+{
   let spatial int = width * height
   let oc int = i / spatial
   let rem int = i - oc * spatial
@@ -29,7 +31,7 @@ kernel func conv3(i int, input gpu.Buffer [float], weight gpu.Buffer [float], ou
         if iy >= 0 && iy < height && ix >= 0 && ix < width {
           let inIndex int = (ic *height + iy) * width + ix
           let wIndex int = ((oc *inCh + ic) * 3 + ky) * 3 + kx
-          sum = sum + input[inIndex] *weight[wIndex]
+          sum = sum + input[inIndex] * weight[wIndex]
         }
       }
     }
@@ -43,7 +45,11 @@ kernel func conv3(i int, input gpu.Buffer [float], weight gpu.Buffer [float], ou
 
 // conv3Cpu is the same layer as conv3. The loop order matches the index
 // unpacking in the kernel, so each output uses the same multiplies.
-func conv3Cpu(input []float, weight []float, mut output []float, width int, height int, inCh int, outCh int) int {
+func conv3Cpu(input []float, weight []float, mut output []float, width int, height int, inCh int, outCh int) int
+  requires fitsConv3(input, weight, output, width, height, inCh, outCh)
+  ensures conv3Relu(input, weight, output, width, height, inCh, outCh)
+  ensures result == 0
+{
   for let oc int = 0; oc < outCh; oc = oc + 1 {
     for let y int = 0; y < height; y = y + 1 {
       for let x int = 0; x < width; x = x + 1 {
@@ -57,7 +63,7 @@ func conv3Cpu(input []float, weight []float, mut output []float, width int, heig
               if iy >= 0 && iy < height && ix >= 0 && ix < width {
                 let inIndex int = (ic *height + iy) * width + ix
                 let wIndex int = ((oc *inCh + ic) * 3 + ky) * 3 + kx
-                sum = sum + input[inIndex] *weight[wIndex]
+                sum = sum + input[inIndex] * weight[wIndex]
               }
             }
           }
@@ -74,35 +80,11 @@ func conv3Cpu(input []float, weight []float, mut output []float, width int, heig
   return 0
 }
 
-func checksum(values []float) float {
-  let total float = 0.0
-
-  for let i int = 0; i < len(values); i = i + 1 {
-    total = total + values[i]
-  }
-
-  return total
-}
-
-func mismatchCount(cpu []float, gpu []float) int {
-  let mismatches int = 0
-
-  for let i int = 0; i < len(cpu); i = i + 1 {
-    let diff float = cpu[i] - gpu[i]
-    if diff < 0.0 {
-      diff = 0.0 - diff
-    }
-    if !(diff <= 0.000001) {
-      mismatches = mismatches + 1
-    }
-  }
-
-  return mismatches
-}
-
-func printSeconds(label string, nanos int) int {
+func printSeconds(label string, nanos int) int
+  ensures result == 0
+{
   let seconds int = nanos / 1000000000
-  let remainder int = nanos - seconds * 1000000000
+  let remainder int = nanos % 1000000000
   let millis int = remainder / 1000000
 
   if millis < 10 {
@@ -118,7 +100,11 @@ func printSeconds(label string, nanos int) int {
 
 // fillFloat writes a repeating ramp. Trux has no int-to-float cast, so the
 // pattern is built with float addition.
-func fillFloat(mut values []float, step float, limit float) int {
+func fillFloat(mut values []float, step float, limit float) int
+  requires fitsRamp(values, step, limit)
+  ensures ramp(values, step, limit)
+  ensures result == 0
+{
   let cursor float = step
 
   for let i int = 0; i < len(values); i = i + 1 {
@@ -132,7 +118,9 @@ func fillFloat(mut values []float, step float, limit float) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Four 3x3 convolutions on one grayscale image. ReLU is inside conv3.
   // Channels: 1 -> 16 -> 32 -> 32 -> 16. Weights are fixed, so this measures
   // inference, not training.
@@ -191,9 +179,22 @@ func main() int {
   print("height ", height)
   print("layers 4")
   print("channels 1 16 32 32 16")
-  print("cpu checksum ", checksum(cpuOut))
-  print("gpu checksum ", checksum(gpuOut))
-  let mismatches int = mismatchCount(cpuOut, gpuOut)
+  let cpuSum float = 0.0
+  for let i int = 0; i < n16; i += 1 {
+    cpuSum += cpuOut[i]
+  }
+  let gpuSum float = 0.0
+  for let i int = 0; i < n16; i += 1 {
+    gpuSum += gpuOut[i]
+  }
+  print("cpu checksum ", cpuSum)
+  print("gpu checksum ", gpuSum)
+  let mismatches int = 0
+  for let i int = 0; i < n16; i += 1 {
+    if cpuOut[i] != gpuOut[i]{
+      mismatches += 1
+    }
+  }
   print("mismatches ", mismatches)
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)

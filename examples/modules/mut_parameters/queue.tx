@@ -6,18 +6,31 @@ pub type Queue struct {
 }
 
 // Enqueue grows the caller-owned Queue through a pointer.
-pub func enqueue(q *Queue, value int) int {
+pub func enqueue(q *Queue, value int) int
+  requires len(q.values) <= 32
+  ensures result == len(q.values) + 1
+{
   append(q.values, value)
   return len(q.values)
 }
 
 // Dequeue advances the Queue's head index.
-pub func dequeue(q *Queue) int {
+pub func dequeue(q *Queue) int
+  requires len(q.values) <= 32
+  requires q.head >= 0
+  requires q.head < len(q.values)
+  ensures result == q.values[q.head]
+{
   let value int = q.values[q.head]
   q.head = q.head + 1
   return value
 }
 
-pub func queued(q *Queue) int {
+pub func queued(q *Queue) int
+  requires len(q.values) <= 32
+  requires q.head >= 0
+  requires q.head <= len(q.values)
+  ensures result == len(q.values) - q.head
+{
   return len(q.values) - q.head
 }

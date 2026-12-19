@@ -593,6 +593,26 @@ static RT_UNUSED void rt_gpu_upload_all(void) {
     g_rt_txm.loaded = 1;
 }
 
+static RT_UNUSED bool rt_gpu_stage_model(rt_string path) {
+    if (g_rt_txm.loaded) return false;
+    rt_arena arena;
+    rt_arena_init(&arena);
+    trux_tuple_string_error file = rt_read_file(&arena, path);
+    bool ok = file.f1 == NULL && rt_txm_parse(file.f0.data, file.f0.len) == NULL;
+    rt_arena_deinit(&arena);
+    if (!ok) rt_txm_reset();
+    return ok;
+}
+
+static RT_UNUSED bool rt_gpu_publish_model(bool valid) {
+    if (!valid) {
+        rt_txm_reset();
+        return false;
+    }
+    rt_gpu_upload_all();
+    return true;
+}
+
 static RT_UNUSED void rt_gpu_mount(rt_string path) {
     if (g_rt_txm.loaded) rt_runtime_fail("gpu.mount can only be called once");
     rt_arena arena;

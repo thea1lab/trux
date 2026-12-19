@@ -5,12 +5,16 @@ import "middleware/auth.tx"
 import "handlers/health.tx"
 import "handlers/user.tx"
 
-func notFound(request int) int {
+func notFound(request int) int
+  ensures result == 0
+{
   http.json(request, 404, "{\"error\":\"custom not found\"}\n")
   return 0
 }
 
-func main() int {
+func main() int
+  ensures serving(8080)
+{
   // Global middleware (applied to all routes)
   http.use(middleware.serverHeader)
 

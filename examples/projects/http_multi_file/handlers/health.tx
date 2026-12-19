@@ -2,7 +2,9 @@ package handlers
 
 import "http"
 
-pub func check(request int) int {
+pub func check(request int) int
+  ensures result == 0
+{
   http.setHeader(request, "X-Health", "healthy")
   http.json(request, 200, "{\"status\":\"ok\"}\n")
   return 0

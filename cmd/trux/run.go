@@ -32,6 +32,7 @@ var runCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runFileWithOptions(cmd.OutOrStdout(), args[0], runOptions{
+
 			Debug:         runDebug,
 			ExplainMemory: runExplainMemory,
 			ExplainGPU:    runExplainGPU,
@@ -51,6 +52,7 @@ func init() {
 }
 
 type runOptions struct {
+	fixture       backendFixture
 	Debug         bool
 	ExplainMemory bool
 	ExplainGPU    bool
@@ -69,7 +71,7 @@ func runFileWithOptions(out io.Writer, path string, opts runOptions) error {
 		explainOut = os.Stderr
 	}
 	result, err := compileFile(path, compileOptions{
-		Debug:         opts.Debug,
+		fixture: opts.fixture, Debug: opts.Debug,
 		DebugOut:      out,
 		ExplainMemory: opts.ExplainMemory,
 		ExplainGPU:    opts.ExplainGPU,

@@ -1,26 +1,43 @@
 package stack
 
-pub func push(mut xs list[int], value int) int {
+pub func push(mut xs list[int], value int) int
+  requires len(xs) <= 32
+  ensures result == len(xs) + 1
+{
   append(xs, value)
   return len(xs)
 }
 
-pub func setMiddle(mut xs [3]int, value int) int {
+pub func setMiddle(mut xs [3]int, value int) int
+  ensures result == value
+{
   xs[1] = value
   return xs[1]
 }
 
-pub func setFirst(mut xs []int, value int) int {
+pub func setFirst(mut xs []int, value int) int
+  requires len(xs) >= 1
+  requires len(xs) <= 32
+  ensures result == value
+{
   xs[0] = value
   return xs[0]
 }
 
-pub func bump(mut counts map[string]int, key string) int {
+pub func bump(mut counts map[string]int, key string) int
+  requires len(counts) <= 32
+  ensures result >= 1
+{
   let current int, ok bool = counts[key]
-  if ok {
-    counts[key] = current + 1
-  } else {
-    counts[key] = 1
+  // Start nonpositive counts at one and saturate at the largest integer.
+  let next int = 1
+  if ok && current > 0 {
+    if current < 9223372036854775807 {
+      next = current + 1
+    } else {
+      next = current
+    }
   }
-  return counts[key]
+  counts[key] = next
+  return next
 }

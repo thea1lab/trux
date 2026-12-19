@@ -2,6 +2,9 @@
      the cards for its child pages (unless "cards: false"), plus the same footer as single.html ("Edit this page", Mermaid). */ -}}
 {{ define "main" }}
     {{ partial "docs/page-markdown-actions.html" . }}
+    {{ if ne .RelPermalink "/docs/guide/contracts/" }}
+    <p class="alert alert-info"><strong>Proofs are mandatory.</strong> Some syntax examples omit contracts. See <a href="/docs/design-notes/verification-status/">which programs build</a> and what each proof covers. <a href="/docs/guide/contracts/">See the proof rules</a>.</p>
+    {{ end }}
     {{ with .Content }}
     <div data-prismjs-copy="" data-prismjs-copy-success="" data-prismjs-copy-error="">
         {{ partial "docs/repo-file-links.html" (dict "content" . "page" $) }}

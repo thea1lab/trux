@@ -24,6 +24,12 @@ hugo --gc --minify   # build into website/public/
 | `check-markdown-output.sh` | CI check of the Markdown output: no leftover shortcodes, no broken `llms.txt` links |
 | `outputs/` | real program output shown on the site, written by `update-example-outputs.sh` (CI runs it with `--check`) |
 
+## Keeping the proof example current
+
+Run `make verify-core` from the repository root for the proof examples. Run `website/update-example-outputs.sh --check` to compare all recorded output, proof failures and generated CUDA excerpts with the current compiler. See [proof coverage](../docs/VERIFICATION_STATUS.md).
+
+The homepage and [contract guide](content/docs/guide/contracts.md) use `examples/projects/verified_scores/main.tx`. Run `website/update-example-outputs.sh --check-proofs` from the repository root to verify the proof report, compile and run the verified program, and reproduce the counterexample with a temporary copy. Run the script without flags to refresh all recorded outputs.
+
 ## Brand colors
 
 The primary color is the Trux blue **`#1E3A8A`** in light mode and the light blue **`#93C5FD`** in dark mode (hover states

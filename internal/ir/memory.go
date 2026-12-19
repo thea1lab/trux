@@ -1459,7 +1459,12 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 		}
 		return exprPublishReason(program, expr.Columns, declared, tainted)
 	case *ReadPPMExpr:
-		return exprPublishReason(program, expr.Path, declared, tainted)
+		for _, arg := range []Expr{expr.Path, expr.Width, expr.Height} {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *HTTPRequestStringExpr:
 		if reason := exprPublishReason(program, expr.Request, declared, tainted); reason != "" {
 			return reason

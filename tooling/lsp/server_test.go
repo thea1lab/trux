@@ -61,7 +61,7 @@ func add(a int, b int) int {
 
 func TestDiagnosticsForLegalLibraryFile(t *testing.T) {
 	diagnostics := diagnosticsFor("file:///tmp/math.tx", `package math
-func add(a int, b int) int {
+func add(a int, b int) int requires a >= 0 requires b >= 0 requires a <= 10 requires b <= 10 ensures result == a + b {
     return a + b
 }`)
 	if len(diagnostics) != 0 {
@@ -97,12 +97,12 @@ func TestDiagnosticsTypeChecksImportedPrograms(t *testing.T) {
 	mainSrc := `package main
 import "math.tx"
 
-func main() int {
+func main() int ensures result == 3 {
     return math.add(1, 2)
 }
 `
 	libSrc := `package math
-pub func add(a int, b int) int {
+pub func add(a int, b int) int requires a >= 0 requires b >= 0 requires a <= 10 requires b <= 10 ensures result == a + b {
     return a + b
 }
 `
@@ -129,17 +129,17 @@ func TestDiagnosticsTypeChecksSamePackageSiblings(t *testing.T) {
 	mainSrc := `package main
 import "beta.tx"
 
-func main() int {
+func main() int ensures result == 2 {
     return beta.beta()
 }
 `
 	betaSrc := `package beta
-pub func beta() int {
+pub func beta() int ensures result == 2 {
     return value2()
 }
 `
 	beta2Src := `package beta
-func value2() int {
+func value2() int ensures result == 2 {
     return 2
 }
 `
@@ -173,7 +173,7 @@ func TestDiagnosticsTypeChecksStandardLibraryImports(t *testing.T) {
 import "io"
 import "csv"
 
-func main() int {
+func main() int ensures result == 0 {
     let line string = io.readLine()
     let cells list[string], err1 error = csv.read("input.csv", 2)
     let err2 error = io.writeFile("out.txt", line)
@@ -185,7 +185,7 @@ func main() int {
 	diagnostics := diagnosticsForDocuments(uri, src, map[string]string{uri: src})
 
 	if len(diagnostics) != 0 {
-		t.Fatalf("diagnostics = %#v, want none", diagnostics)
+		t.Fatalf("unexpected diagnostics for supported IO calls: %#v", diagnostics)
 	}
 }
 
@@ -236,13 +236,13 @@ func TestPublishDiagnosticsClearsWithEmptyArray(t *testing.T) {
 	mainSrc := `package main
 import "math.tx"
 
-func main() int {
+func main() int ensures result == 0 {
     print(math.add(3, 4))
     return 0
 }
 `
 	libSrc := `package math
-pub func add(a int, b int) int {
+pub func add(a int, b int) int requires a >= 0 requires b >= 0 requires a <= 10 requires b <= 10 ensures result == a + b {
     return a + b
 }
 `
@@ -2578,5 +2578,23 @@ func assertCompletionImportEdit(t *testing.T, item CompletionItem, line int, new
 	}
 	if edit.NewText != newText {
 		t.Fatalf("completion %q import edit newText = %q, want %q", item.Label, edit.NewText, newText)
+	}
+}
+
+func TestContractDiagnosticsAndFormat(t *testing.T) {
+	uri := "file:///tmp/main.tx"
+	text := "package main\nfunc main() int ensures result==1 {return 0}"
+	ds := diagnosticsFor(uri, text)
+	if len(ds) != 1 || !strings.Contains(ds[0].Message, "expected = 1") {
+		t.Fatalf("%+v", ds)
+	}
+	server := NewServer(bufio.NewReader(strings.NewReader("")), &bytes.Buffer{})
+	server.documents[uri] = text
+	result, err := server.handleFormatting(mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.([]TextEdit)[0].NewText; got != "package main\n\nfunc main() int\n  ensures result == 1\n{\n  return 0\n}\n" {
+		t.Fatal(got)
 	}
 }

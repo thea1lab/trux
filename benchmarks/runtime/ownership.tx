@@ -7,7 +7,9 @@ type Box struct {
   label string
 }
 
-func number() *int {
+func number() *int
+  ensures *result == 42
+{
   let n int = 42
   return &n
 }
@@ -21,35 +23,56 @@ type LoopState struct {
   saved[]int
 }
 
-func savePtr(out **int, v *int) int {
+func savePtr(out **int, v *int) int
+  ensures result == 0
+{
   *out = v
   return 0
 }
 
-func publishLocalPtr(out **int) int {
+func publishLocalPtr(out **int) int
+  ensures result == 0
+{
   let local int = 51
   savePtr(out, &local)
   return 0
 }
 
-func addBorrowedWord(mut out list[string], word string) int {
+func addBorrowedWord(mut out list[string], word string) int
+  requires len(out) <= 32
+  ensures result == len(out) + 1
+{
   append(out, word)
-  return 0
+  return len(out)
 }
 
-func publishBuiltWord(mut out list[string], suffix string) int {
+func publishBuiltWord(mut out list[string], suffix string) int
+  requires len(out) <= 32
+  requires len(suffix) <= 1024
+  ensures result == len(out) + 1
+{
   let word string = "built " + suffix
-  addBorrowedWord(out, word)
-  return 0
+  let size int = addBorrowedWord(out, word)
+  return size
 }
 
-func label(b Box) Box {
+func label(b Box) Box
+  requires len(b.label) <= 1024
+  ensures result.label == "local " + b.label
+{
   let text string = "local " + b.label
-  b.label = text
-  return b
+  let edited Box = b
+  edited.label = text
+  return edited
 }
 
-func store(b *Box, dst *list[int], mut words list[string], mut names map[string]string, mut rows []list[int], name string) int {
+func store(b *Box, dst *list[int], mut words list[string], mut names map[string]string, mut rows []list[int], name string) int
+  requires len(words) == 0
+  requires len(names) == 0
+  requires len(rows) == 1
+  requires len(name) <= 1024
+  ensures result == 0
+{
   let xs list[int] = list[int]{42}
   let msg string = "hello " + name
   let key string = "key " + name
@@ -61,16 +84,28 @@ func store(b *Box, dst *list[int], mut words list[string], mut names map[string]
   return 0
 }
 
-func pair(xs list[int], ys list[int]) (list[int], list[int]) {
+func pair(xs list[int], ys list[int]) (list[int], list[int])
+  requires len(xs) == 1
+  requires len(ys) == 1
+  ensures len(result0) == 1 && len(result1) == 1 && result0[0] == xs[0] && result1[0] == ys[0]
+{
   return xs, ys
 }
 
-func forward(xs list[int]) (list[int], list[int]) {
+func forward(xs list[int]) (list[int], list[int])
+  requires len(xs) == 1
+  ensures len(result0) == 1 && len(result1) == 1 && result0[0] == xs[0] && result1[0] == 11
+{
   let local list[int] = list[int]{11}
   return pair(xs, local)
 }
 
-func publish(mut words list[string], flag bool) int {
+func publish(mut words list[string], flag bool) int
+  requires len(words) == 1
+  requires len(words[0]) <= 1024
+  requires flag
+  ensures result == 0
+{
   let destination list[string] = list[string]{}
   if flag {
     destination = words
@@ -83,7 +118,9 @@ func publish(mut words list[string], flag bool) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let saved *int = nil
   if true {
     let x int = 42

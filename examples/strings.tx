@@ -1,15 +1,23 @@
 package main
 
-func greet(name string) string {
+func greet(name string) string
+  requires len(name) <= 9223372036854775800
+  ensures result == "hello, " + name
+{
   // Concatenation allocates a dynamic string in compiler-managed memory.
   return "hello, " + name
 }
 
-func bang(value string) string {
+func bang(value string) string
+  requires len(value) < 9223372036854775807
+  ensures result == value + "!"
+{
   return value + "!"
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let language string = "trux"
   let noun string = "compiler"
   let name string = language + " " + noun

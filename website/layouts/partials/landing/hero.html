@@ -19,11 +19,10 @@
       </div>
       <div class="col-lg-6 mt-4 mt-lg-0">
         <figure class="trux-example ms-lg-4 mb-0">
-          <figcaption>examples/hello.tx</figcaption>
-          {{ $src := (resources.Get "examples/hello.tx").Content | replaceRE "(?m)^[ \\t]*//[^\\n]*\\n" "" }}
-          {{ highlight (trim $src "\n") "go" "style=dracula,noClasses=true" }}
-          <pre><code><span>$</span> ./bin/trux run examples/hello.tx
-{{ (resources.Get "outputs/hello.txt").Content | strings.TrimSpace }}</code></pre>
+          <figcaption>verified_scores/main.tx · capScore</figcaption>
+          {{ $src := index (split (resources.Get "examples/projects/verified_scores/main.tx").Content "\n\n") 1 }}
+          {{ highlight $src "go" "style=dracula,noClasses=true" }}
+          <pre><code><span>✓</span> {{ index (split (resources.Get "outputs/verified_scores.txt").Content "\n") 0 }}</code></pre>
         </figure>
       </div>
     </div>

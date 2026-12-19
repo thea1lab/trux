@@ -2,6 +2,10 @@
 
 Trux has an initial CUDA-backed GPU path. It is intentionally small: device memory is explicit, kernels are written in Trux source, and the compiler uses `nvcc` only for programs that declare kernels.
 
+## What the compiler verifies
+
+Every kernel must have a supported [operation contract](SPECS.md#function-contracts). The compiler checks the implementation and validates the dimensions, initialization and arithmetic at each launch. The snippets below illustrate backend syntax. The [build inventory](VERIFICATION_STATUS.md) lists complete programs with their proof limits.
+
 ## Requirements
 
 GPU programs require:
@@ -126,7 +130,7 @@ Integer arithmetic inside a kernel uses the same overflow and division checks as
 
 ## Models
 
-`gpu.mount(path)` reads a TXM1 file, described in [TXM.md](TXM.md). Each tensor is uploaded once. Later requests use `gpu.floats`, `gpu.ints`, `gpu.dim`, `gpu.scalar`, `gpu.hostFloats`, and `gpu.hostInts`. Those lookups do not call CUDA and do not take a lock. A second `gpu.mount` fails.
+`gpu.tryMount(path, layout)` reads a TXM1 file, described in [TXM.md](TXM.md). Use `if !gpu.tryMount("model.txm", "w float 2 64") { return 1 }` as the first statement of `main` for a model with a 2×64 weight matrix. Only a validated model is uploaded. Later requests use `gpu.floats`, `gpu.ints`, `gpu.dim`, `gpu.scalar`, `gpu.hostFloats`, and `gpu.hostInts`. Those lookups do not call CUDA and do not take a lock. A second `gpu.tryMount` fails.
 
 `gpu.workspaceFloat(name, n)` and `gpu.workspaceInt(name, n)` allocate a device buffer and a pinned host mirror for each worker. Call them before `http.listen`. `gpu.borrowFloat` and `gpu.borrowInt` return the buffer for the worker that is running the handler. `gpu.free` fails if the pointer is a mounted tensor or a workspace.
 

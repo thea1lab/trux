@@ -118,6 +118,11 @@ typedef struct {
     rt_error f1;
 } trux_tuple_string_error;
 
+typedef struct {
+    int64_t f0;
+    rt_error f1;
+} trux_tuple_int_error;
+
 typedef struct rt_arena_chunk {
     struct rt_arena_chunk* next;
     size_t cap;

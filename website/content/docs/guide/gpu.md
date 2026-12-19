@@ -21,6 +21,10 @@ nvcc failed: exec: "nvcc": executable file not found in $PATH
 To check your setup, run `./bin/trux run examples/gpu_matrix_multiply.tx` from the repository root.
 The program compares 250,000 output cells. Check for `mismatches 0` before comparing [timings](/docs/examples/performance-gpu/).
 
+## Kernel proofs
+
+Every kernel needs an operation contract and every launch must establish its assumptions. [Supported operations](/docs/guide/contracts/#what-the-proof-covers) include matrix multiplication, Jacobi steps, image rotation, convolution, workspace scaling, RBF scores, dense layers and causal attention. The lower-level runtime checks described below provide additional diagnostics. Snippets that illustrate other kernels describe syntax only.
+
 ## The shape of a GPU program
 
 Every GPU program follows the same four steps:
@@ -60,7 +64,7 @@ once.
 
 **How to use it.**
 
-{{< include "examples/gpu_matrix_multiply.tx:15:23" "trux" >}}
+{{< include "examples/gpu_matrix_multiply.tx:15:25" "trux" >}}
 
 - No return type and no `return` with a value; a kernel's results are what it writes into buffers.
 - Parameters may be `int`, `float`, `bool`, or `gpu.Buffer[...]`, and cannot be `mut`.
@@ -206,7 +210,7 @@ choose the block size yourself.
 
 **How to use it.** Pass the kernel's name, the extents, and then the kernel's remaining arguments:
 
-{{< include "examples/gpu_matrix_multiply.tx:103:113" "trux" >}}
+{{< include "examples/gpu_matrix_multiply.tx:97:107" "trux" >}}
 
 The generated host code computes the grid from `n` and checks the launch:
 
@@ -335,7 +339,7 @@ Launches on the same stream also run in order, so the next kernel can read the p
 
 **Why it matters.** Copying weights on every request costs more than the arithmetic for a small model. The weights should move to the GPU at startup. Each request only copies its own input.
 
-**How it works.** `gpu.mount` reads a TXM1 file. The byte layout is `docs/TXM.md` in the repository. The file is a list of named tensors, `int` or `float`, rank 1 to 4. The reader does not know what the names mean. The program does. `gpu.floats` and `gpu.ints` return the device memory. `gpu.dim` and `gpu.scalar` read the shape and a one-element float. `gpu.hostFloats` and `gpu.hostInts` are the host copy that stayed behind after the upload.
+**How it works.** `gpu.tryMount` reads a TXM1 file. Use the first statement of `main` to reject a missing or incompatible file, as in `if !gpu.tryMount("model.txm", "w float 2 64") { return 1 }`. The [TXM guide](/docs/design-notes/txm/#checked-model-layouts) describes dimensions, value ranges and alternatives. The file is a list of named tensors, `int` or `float`, rank 1 to 4. The reader does not know what the names mean. The program does. `gpu.floats` and `gpu.ints` return the device memory. `gpu.dim` and `gpu.scalar` read the shape and a one-element float. `gpu.hostFloats` and `gpu.hostInts` are the host copy that stayed behind after the upload.
 
 `gpu.workspaceFloat` and `gpu.workspaceInt` allocate a buffer for each worker, once, before `http.listen`. `gpu.borrowFloat` and `gpu.borrowInt` return that worker's buffer. A later request reuses it. `gpu.free` on a mounted tensor or a workspace fails.
 
@@ -344,7 +348,7 @@ when every kernel uses it read-only. A write through any alias keeps the copy, s
 
 A request handler copies the input into the borrowed workspace, launches, then calls `gpu.finish(request, continuation)`. The continuation is `func(request int) int`. The worker goes back to the `io_uring` loop while the kernel runs, so other sockets on that worker still accept and receive. One request is in flight per worker. The continuation runs when the kernel finishes, reads `gpu.ready`, and sends the response. `examples/projects/digits_server` is the handwritten-digits SVM on that path. `benchmarks/digits` times it (`make bench-digits` on Linux with liburing and CUDA). The measured run is on the [HTTP + GPU](/docs/benchmarks/http-gpu/) page.
 
-The same mount path without HTTP is `examples/projects/mnist_mlp`. It classifies the whole MNIST test set in three launches and compares every last-layer value and predicted class with the numbers the exporter computed. `python/txm.py` writes that file and enforces the layout rules before `gpu.mount` ever sees it. The project's `bench.tx` runs the same layers on the host and on the GPU for comparison.
+The same mount path without HTTP is `examples/projects/mnist_mlp`. It classifies the whole MNIST test set in three launches and compares every last-layer value and predicted class with the numbers the exporter computed. `python/txm.py` writes that file and enforces the layout rules before `gpu.tryMount` ever sees it. The project's `bench.tx` runs the same layers on the host and on the GPU for comparison.
 
 `gpu.to` outside an HTTP worker is still a blocking copy. Existing GPU examples keep using it.
 

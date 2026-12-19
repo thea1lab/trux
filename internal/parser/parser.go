@@ -276,12 +276,24 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		}
 	}
 
+	var contracts []ast.Contract
+	for p.check(token.Ident) && (p.current().Lexeme == "requires" || p.current().Lexeme == "ensures") {
+		keyword := p.advance()
+		p.inConditionHeader = true
+		cond, err := p.parseExpression(0)
+		p.inConditionHeader = false
+		if err != nil {
+			return nil, err
+		}
+		contracts = append(contracts, ast.Contract{Pos: keyword.Pos, Kind: keyword.Lexeme, Condition: cond})
+	}
 	body, err := p.parseBlock()
 	if err != nil {
 		return nil, err
 	}
 
 	return &ast.FuncDecl{
+		Contracts:  contracts,
 		Pos:        start.Pos,
 		NamePos:    name.Pos,
 		Name:       name.Lexeme,
@@ -775,6 +787,15 @@ func (p *Parser) parseForStmt() (ast.Statement, error) {
 			return nil, err
 		}
 	}
+	var clauses []ast.Contract
+	for p.check(token.Ident) && (p.current().Lexeme == "invariant" || p.current().Lexeme == "decreases") {
+		keyword := p.advance()
+		condition, err := p.parseExpression(0)
+		if err != nil {
+			return nil, err
+		}
+		clauses = append(clauses, ast.Contract{Pos: keyword.Pos, Kind: keyword.Lexeme, Condition: condition})
+	}
 	p.inConditionHeader = prevCond
 
 	body, err := p.parseBlock()
@@ -785,7 +806,7 @@ func (p *Parser) parseForStmt() (ast.Statement, error) {
 		return nil, p.errorf(p.current(), `unexpected "if" after block on the same line; put the next if on a new line`)
 	}
 
-	return &ast.ForStmt{Start: start.Pos, Init: init, Condition: condition, Post: post, Body: body}, nil
+	return &ast.ForStmt{Start: start.Pos, Contracts: clauses, Init: init, Condition: condition, Post: post, Body: body}, nil
 }
 
 func (p *Parser) parseForRangeHeader(start token.Position) (*ast.ForRangeStmt, bool, error) {

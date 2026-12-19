@@ -1,5 +1,11 @@
 package math
 
-pub func mul(p Pair) int {
+pub func mul(p Pair) int
+  requires p.a >= -1000000
+  requires p.a <= 1000000
+  requires p.b >= -1000000
+  requires p.b <= 1000000
+  ensures result == p.a *p.b
+{
   return p.a * p.b
 }

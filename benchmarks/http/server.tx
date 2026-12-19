@@ -4,7 +4,9 @@ import "http"
 import "sqlite"
 import "json"
 
-func initDB() int {
+func initDB() int
+  ensures result == 0 || result == 1
+{
   let db *sqlite.DB, err error = sqlite.open("/tmp/bench.db")
   if err != nil {
     return 1
@@ -19,20 +21,25 @@ func initDB() int {
   return 0
 }
 
-func sendJSONError(request int, code int, msg string) int {
+func errorBody(msg string) string
+  requires len(msg) <= 1024
+  ensures len(result) <= 8192
+{
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
   json.addString(doc, obj, "error", msg)
-  http.json(request, code, json.write(doc))
-  return 1
+  return json.write(doc)
 }
 
-func authMiddleware(request int) int {
+func authMiddleware(request int) int
+  ensures result == 0 || result == 1
+{
   let token string = http.header(request, "Authorization")
   if token != "Bearer secret-benchmark-token" {
     http.setHeader(request, "WWW-Authenticate", "Bearer")
-    return sendJSONError(request, 401, "unauthorized")
+    http.json(request, 401, errorBody("unauthorized"))
+    return 1
   }
 
   let db *sqlite.DB, err error = sqlite.openThreadLocal("/tmp/bench.db")
@@ -50,12 +57,16 @@ func authMiddleware(request int) int {
   return 0
 }
 
-func plaintextBaseline(request int) int {
+func plaintextBaseline(request int) int
+  ensures result == 0
+{
   http.text(request, 200, "Hello, World!\n")
   return 0
 }
 
-func jsonDocumentSerialization(request int) int {
+func jsonDocumentSerialization(request int) int
+  ensures result == 0
+{
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
@@ -66,15 +77,19 @@ func jsonDocumentSerialization(request int) int {
   return 0
 }
 
-func sqliteInsertAndQuery(request int) int {
+func sqliteInsertAndQuery(request int) int
+  ensures result == 0 || result == 1
+{
   let db *sqlite.DB, err error = sqlite.openThreadLocal("/tmp/bench.db")
   if err != nil {
-    return sendJSONError(request, 500, "db open failed")
+    http.json(request, 500, errorBody("db open failed"))
+    return 1
   }
   let stmt *sqlite.Stmt, ierr error = sqlite.prepare(db, "INSERT INTO logs (path, status) VALUES (?, ?) RETURNING path, status;")
   if ierr != nil {
     let _ error = sqlite.close(db)
-    return sendJSONError(request, 500, "insert prepare failed")
+    http.json(request, 500, errorBody("insert prepare failed"))
+    return 1
   }
   let _ error = sqlite.bindText(stmt, 1, "/sqlite/insert-and-query")
   let _ error = sqlite.bindText(stmt, 2, "200")
@@ -82,7 +97,8 @@ func sqliteInsertAndQuery(request int) int {
   if serr != nil || !hasRow {
     let _ error = sqlite.finalize(stmt)
     let _ error = sqlite.close(db)
-    return sendJSONError(request, 500, "insert step failed")
+    http.json(request, 500, errorBody("insert step failed"))
+    return 1
   }
   let path string = sqlite.columnText(stmt, 0)
   let status string = sqlite.columnText(stmt, 1)
@@ -90,6 +106,10 @@ func sqliteInsertAndQuery(request int) int {
   let _ error = sqlite.finalize(stmt)
   let _ error = sqlite.close(db)
 
+  if len(path) > 1048576 || len(status) > 1048576 {
+    http.json(request, 500, errorBody("log row too large"))
+    return 1
+  }
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
@@ -100,17 +120,21 @@ func sqliteInsertAndQuery(request int) int {
   return 0
 }
 
-func sqliteQueryById(request int) int {
+func sqliteQueryById(request int) int
+  ensures result == 0 || result == 1
+{
   let id string = http.param(request, "id")
   let db *sqlite.DB, err error = sqlite.openThreadLocal("/tmp/bench.db")
   if err != nil {
-    return sendJSONError(request, 500, "db open failed")
+    http.json(request, 500, errorBody("db open failed"))
+    return 1
   }
 
   let stmt *sqlite.Stmt, perr error = sqlite.prepare(db, "SELECT name, role FROM users WHERE id = ?;")
   if perr != nil {
     let _ error = sqlite.close(db)
-    return sendJSONError(request, 500, "prepare failed")
+    http.json(request, 500, errorBody("prepare failed"))
+    return 1
   }
 
   let _ error = sqlite.bindText(stmt, 1, id)
@@ -118,7 +142,8 @@ func sqliteQueryById(request int) int {
   if serr != nil || !hasRow {
     let _ error = sqlite.finalize(stmt)
     let _ error = sqlite.close(db)
-    return sendJSONError(request, 404, "user not found")
+    http.json(request, 404, errorBody("user not found"))
+    return 1
   }
 
   let name string = sqlite.columnText(stmt, 0)
@@ -126,6 +151,10 @@ func sqliteQueryById(request int) int {
   let _ error = sqlite.finalize(stmt)
   let _ error = sqlite.close(db)
 
+  if len(name) > 1048576 || len(role) > 1048576 {
+    http.json(request, 500, errorBody("user row too large"))
+    return 1
+  }
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
@@ -136,7 +165,9 @@ func sqliteQueryById(request int) int {
   return 0
 }
 
-func authenticatedAuditData(request int) int {
+func authenticatedAuditData(request int) int
+  ensures result == 0
+{
   let user string = http.context(request, "userId")
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
@@ -147,7 +178,9 @@ func authenticatedAuditData(request int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures serving(8080)
+{
   let _ int = initDB()
 
   http.get("/plaintext", plaintextBaseline)

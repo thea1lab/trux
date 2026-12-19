@@ -1,11 +1,12 @@
 package main
 
 import "csv"
-import "errors"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let cells list[string], err error = csv.read("examples/projects/csv_roster/roster.csv", 3)
-  assert(err == nil, errors.message(err))
+  assert(err == nil, "expected success")
   print(len(cells))
   return 0
 }

@@ -1,3 +1,3 @@
-execute /tmp/trux-run-<id>/main: exit status 1
-trux runtime error: assertion failed: ppm pixel count does not match dimensions
-  at image_pixel_count.tx:9:3
+1 checked, 0 unchecked. Roots: main
+examples/errors/image_pixel_count.tx:9:3: main contract unknown: pixel count does not match dimensions
+verification failed

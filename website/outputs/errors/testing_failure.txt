@@ -1,13 +1,27 @@
 FAIL examples/errors/testing_failure/math.test.tx testDouble
-PASS examples/errors/testing_failure/math.test.tx testDoubleZero
-1 passed, 1 failed
+FAIL examples/errors/testing_failure/math.test.tx testDoubleZero
+0 passed, 2 failed
 failures:
 
 FAIL examples/errors/testing_failure/math.test.tx testDouble
 trace:
   at testDouble (examples/errors/testing_failure/math.test.tx)
-  at math.test.tx:9:3
 error:
-trux runtime error: assertion failed: double(3) should be 7
-  at math.test.tx:9:3
-1 test(s) failed
+4 checked, 0 unchecked. Roots: double, testDouble, testDoubleZero, main
+examples/errors/testing_failure/math.test.tx:3:1: double contract proven
+examples/errors/testing_failure/math.test.tx:13:3: testDouble contract disproven: assertion may fail: assertion failed
+examples/errors/testing_failure/math.test.tx:16:1: testDoubleZero contract proven
+examples/errors/testing_failure/math.test.tx:1:1: main contract unknown: unproven callee testDouble
+verification failed
+
+FAIL examples/errors/testing_failure/math.test.tx testDoubleZero
+trace:
+  at testDoubleZero (examples/errors/testing_failure/math.test.tx)
+error:
+4 checked, 0 unchecked. Roots: double, testDouble, testDoubleZero, main
+examples/errors/testing_failure/math.test.tx:3:1: double contract proven
+examples/errors/testing_failure/math.test.tx:13:3: testDouble contract disproven: assertion may fail: assertion failed
+examples/errors/testing_failure/math.test.tx:16:1: testDoubleZero contract proven
+examples/errors/testing_failure/math.test.tx:1:1: main contract proven
+verification failed
+2 test(s) failed

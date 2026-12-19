@@ -44,6 +44,7 @@ func init() {
 }
 
 type testOptions struct {
+	fixture  backendFixture
 	FailFast bool
 }
 
@@ -95,7 +96,7 @@ func runTests(out io.Writer, root string, opts testOptions) error {
 		}
 
 		for _, tc := range tests {
-			result := runSingleTest(tc)
+			result := runSingleTest(tc, opts.fixture)
 			if result.Passed {
 				passed++
 				fmt.Fprintln(out, colorGreen(fmt.Sprintf("PASS %s %s", result.Test.Path, result.Test.Name)))
@@ -200,9 +201,9 @@ func loadTestCases(path string) ([]testCase, error) {
 	return tests, nil
 }
 
-func runSingleTest(tc testCase) testResult {
+func runSingleTest(tc testCase, fixture backendFixture) testResult {
 	result := testResult{Test: tc}
-	compiled, err := compileTestHarness(tc)
+	compiled, err := compileTestHarness(tc, fixture)
 	if err != nil {
 		result.Err = err
 		return result
@@ -220,7 +221,7 @@ func runSingleTest(tc testCase) testResult {
 	return result
 }
 
-func compileTestHarness(tc testCase) (*compileResult, error) {
+func compileTestHarness(tc testCase, fixture backendFixture) (*compileResult, error) {
 	loaded, err := modules.LoadTest(tc.Path)
 	if err != nil {
 		return nil, formatSourceError(tc.Path, "", nil, err)
@@ -245,6 +246,7 @@ func compileTestHarness(tc testCase) (*compileResult, error) {
 			found = true
 		}
 		fn.ReturnType = ast.IntType
+		fn.Contracts = ast.TestPostcondition(fn.Pos)
 		retVal := &ast.IntLiteral{Start: fn.Body.End, Value: "0"}
 		fn.Body.Statements = append(fn.Body.Statements, &ast.ReturnStmt{
 			Start:  fn.Body.End,
@@ -261,12 +263,12 @@ func compileTestHarness(tc testCase) (*compileResult, error) {
 		Line:   1,
 		Column: 1,
 	}))
-	return compileLoaded(tc.Path, loaded, compileOptions{})
+	return compileLoaded(tc.Path, loaded, compileOptions{fixture: fixture})
 }
 
 func syntheticMain(testName string, pos token.Position) *ast.FuncDecl {
 	return &ast.FuncDecl{
-		Pos:        pos,
+		Contracts: ast.TestPostcondition(pos), Pos: pos,
 		NamePos:    pos,
 		Name:       "main",
 		ReturnType: ast.IntType,

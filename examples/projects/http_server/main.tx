@@ -2,23 +2,31 @@ package main
 
 import "http"
 
-func index(request int) int {
+func index(request int) int
+  ensures result == 0
+{
   http.text(request, 200, "hello from trux\n")
   return 0
 }
 
-func health(request int) int {
+func health(request int) int
+  ensures result == 0
+{
   http.text(request, 200, "ok\n")
   return 0
 }
 
-func echo(request int) int {
+func echo(request int) int
+  ensures result == 0
+{
   let body string = http.body(request)
   http.text(request, 200, body)
   return 0
 }
 
-func main() int {
+func main() int
+  ensures serving(8080)
+{
   http.get("/", index)
   http.get("/health", health)
   http.post("/echo", echo)

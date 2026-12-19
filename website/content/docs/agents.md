@@ -7,7 +7,7 @@ weight: 150
 ---
 
 Trux is an experimental, explicitly typed language. Write `.tx` files. The Trux compiler checks them,
-generates C or CUDA, and invokes a native compiler. Go builds the compiler itself.
+proves every function, generates C and invokes a native compiler. Go builds the compiler itself.
 
 For a coding assistant, copy this page as Markdown or give it the
 [agent guide](https://trux.thea1lab.com/docs/agents/index.md).
@@ -31,7 +31,7 @@ Use `trux` instead when it is on your PATH. Check [CLI flags](/docs/cli/) before
 
 ## Write a program
 
-A runnable file uses `package main` and `func main() int`. Return `0` for success.
+A runnable file uses `package main` and `func main() int`. Give every function an `ensures` clause. Use `ensures result == 0` for an entry point that always succeeds.
 Here is a complete CPU program you can save as `main.tx`.
 
 {{< include "examples/hello.tx" "trux" >}}
@@ -54,6 +54,18 @@ Here is a complete CPU program you can save as `main.tx`.
 | Sign or verify JWTs | [JWT](/docs/stdlib/jwt/) | Check for libjwt 3, Jansson and OpenSSL. |
 | Run a GPU kernel | [GPU guide](/docs/guide/gpu/) and [GPU API](/docs/stdlib/gpu/) | Build with `nvcc`, run on an NVIDIA GPU and compare with a CPU result. |
 | Debug a compiler issue | [Compilation](/docs/internals/compilation/) and [diagnostics](/docs/examples/failures/) | Reproduce the first error in a small file before changing the program. |
+
+## Prove a contract
+
+For a verified program, preserve the intended specification when changing an implementation. A weaker postcondition or a stronger precondition changes what the proof guarantees. Review those changes explicitly.
+
+```bash
+trux fmt --check main.tx
+trux verify --all --json main.tx
+trux build --verified -o app main.tx
+```
+
+Check the exit status. A `disproven` result includes a replayed violation. An `unknown` result is inconclusive. Both block compilation. [Read the guarantee and run the example](/docs/guide/contracts/).
 
 ## Check the change
 

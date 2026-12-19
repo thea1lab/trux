@@ -8,6 +8,14 @@ weight: 1050
 Trux has no exceptions. Failure is handled explicitly with `error` values, or stops the running program
 with a runtime panic. Either way, unhandled mistakes or failed commands exit with a non-zero status.
 
+## Verification failures
+
+`trux verify` and `trux build --verified` fail before C generation when a proof fails. A `disproven` result includes a replayed counterexample. An `unknown` result means the verifier lacks a proof. It can occur even for a valid function. Both commands can also report formatting errors. Follow the repair command in the message and rerun verification.
+
+[Reproduce this example](/docs/guide/contracts/#break-the-contract) by changing one comparison.
+
+{{< include "website/outputs/score_counterexample.txt" "text" >}}
+
 ## Compile errors
 
 **What it is.** When the compiler rejects a program it prints `path:line:column: message`, the surrounding source with a
@@ -63,6 +71,8 @@ let _, err error = divide(10, 0)
 Standard library file and IO operations (`io.readFile`, `io.writeFile`, `csv.read`, `csv.write`, `image.readPpm`, `image.writePpm`) all return `error` values.
 
 ## Runtime errors {#runtime-errors}
+
+The verifier rejects possible arithmetic traps, out-of-bounds access and failed assertions before native execution. The examples below show the current compiler diagnostics. Runtime checks remain in generated code.
 
 **What it is.** A check that fails while the program runs prints `trux runtime error: <message>` to stderr and exits
 with status `1`. Integer overflow, division by zero, and `assert` add an `at file:line` line; bounds checks and library

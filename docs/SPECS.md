@@ -2,11 +2,11 @@
 
 ## Goal
 
-`trux` is a small Go-inspired language that compiles to C.
+Trux is a Go-inspired language with [function contracts](#function-contracts). A verified build requires mathematical proofs on typed IR for every loaded function before the compiler generates C.
 
 `trux` is not Go-compatible. It borrows simple syntax ideas from Go while keeping the compiler small enough to understand end to end.
 
-The compiler is written in Go. The current backend emits C and invokes `cc` or `$CC` for normal programs. Programs that declare GPU kernels are emitted as CUDA source and invoke `nvcc` or `$NVCC`.
+The compiler is written in Go. The C backend invokes `cc` or `$CC`. The CUDA backend invokes `nvcc` or `$NVCC` after verifying the kernel and launch contracts. Sections below describe the wider syntax, including features currently blocked by verification.
 
 Source-level identifiers use lower camelCase. See [Naming](NAMING.md) for the builtin naming pattern and the distinction between source names and internal implementation names.
 
@@ -21,6 +21,7 @@ source code
   -> AST
   -> type checker
   -> typed IR
+  -> mandatory proof step (verify stops here, build continues to C)
   -> C or CUDA code
   -> cc/$CC or nvcc/$NVCC
   -> executable
@@ -124,6 +125,70 @@ typedef struct {
 } rt_string;
 ```
 
+## Function contracts
+
+Every loaded function needs a proven postcondition, including unused helpers, imports, kernels and `main`. Service entry points use `serving` to specify ongoing operation. The entry point cannot have preconditions. The compiler checks formatting on the same source snapshot it lowers to typed IR. Missing, disproven and inconclusive proofs stop `verify`, `build`, `run`, `emit-c` and `test` before C generation. Test functions and the generated harness get an implicit zero exit status contract. All their assertions must hold. The compatibility flags `--all` and `--verified` default to true and cannot disable verification.
+
+```trux
+func divide(a int, b int) int
+  requires b > 0
+  ensures result == a / b
+{
+  return a / b
+}
+```
+
+Write one or more boolean clauses after the return type. The formatter puts each clause on a separate line. The words `requires` and `ensures` remain ordinary identifiers elsewhere.
+
+- The caller must establish every `requires` clause. Without one, the function must work for all inputs. Strict verification requires an unconditional `main`.
+- A returning function must terminate normally and satisfy every `ensures` clause for all inputs that meet its preconditions. Parameters refer to their values on entry. The name `result` denotes the return value and is reserved for postconditions in contracted functions.
+- Contract expressions can use scalar literals, comparisons, boolean operations, checked arithmetic, scalar struct fields, indexing, `min`, `max`, `len` and `allBetween`. User functions cannot appear in contracts.
+- Place loop clauses after the loop header, before the opening brace. Each `invariant` is boolean and the single `decreases` expression is an integer. See [the countdown example](https://github.com/thea1lab/trux/blob/main/examples/projects/verified_loops/main.tx).
+
+Run `trux verify examples/projects/scorebook/main.tx` for a full report. A replayed violation gives `disproven`. A proof the checker cannot finish gives `unknown`. Both fail.
+
+The verifier tracks signed 64-bit integers, booleans, byte lengths, string literals and finite binary64 values. It checks arithmetic, bounds, branches, assertions and function calls. Float operations round separately. Possible division by zero, overflow or a nonfinite result stops the proof.
+
+**Loops and recursion.** For a short loop, Trux can check every iteration. A single counter can use an inductive `invariant` and a nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations. Bounded recursion can use earlier proven cases on small integer domains.
+
+**Collections and memory.** Use `requires len(values) <= 10` and `requires allBetween(values, 0, 200)` to bound a sequence and its integer elements. Both endpoints are inclusive. Float collections take float endpoints. Trux can enumerate admitted lengths with symbolic elements. It tracks selected array and slice views, returned subslices, list growth, map entries, nested rows, clones and fresh heap records. The ordinary mutation rule allows one leading mutable collection or a live, exclusive reference to an integer record with a list field. Use a separate statement or bind the call result to a local. Postconditions refer to entry values. The caller also receives the updated storage, including changes visible through its views.
+
+For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Selected deterministic pointer graphs support cyclic and shared copies. The proof follows each node once and reuses its copy for repeated references. The runtime still has to implement this model correctly.
+
+**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
+
+**Servers.** Use `ensures serving(8080)` on a server entry point. Trux checks the static route table, the listening port and a zero return on normal shutdown. A route must answer once or transfer its live request to a checked GPU continuation. Middleware returns zero to continue or one after answering. A failed startup model check may return status 1 before listening. The contract permits indefinite service. It makes no promise about availability, authentication policy or network delivery.
+
+**CUDA.** Trux recognizes specific kernel bodies. Each launch must establish the shape, storage and arithmetic obligations for the operation. A kernel declaration alone cannot establish those facts for a particular caller.
+
+| Contract | Property checked |
+| --- | --- |
+| `scales(data, factor)` | Each active lane multiplies its own element in a named float workspace by a literal factor. |
+| `matmul(a, b, out, n)` | Each output cell is the row by column dot product of two square integer matrices. |
+| `jacobi(src, dst, width, height)` | Borders stay unchanged. Each interior cell is the truncated mean of the center and four neighbors. |
+| `rotateRGB(src, dst, width, height, stride, turns)` | A clockwise rotation by zero through three quarter turns copies all three channels per pixel. |
+| `conv3Relu(input, weights, output, width, height, inCh, outCh)` | A 3×3 convolution skips taps outside the image and clamps negative sums to zero. |
+
+The host convolution requires `fitsConv3` with the same arguments. Input and weight magnitudes are at most 10⁶⁰. The input, weights and output must have lengths `width * height * inCh`, `9 * inCh * outCh` and `width * height * outCh` respectively. The output must be separate. The initializer uses `fitsRamp(values, step, limit)` for `0 < step <= limit <= 1` and `ramp(values, step, limit)` for a sequence starting at `step` and restarting when the next sum exceeds `limit`. These rules require the recognized loop forms. Trux compares entire grid computations by their operations, dimensions and input versions, and checks synchronization and release.
+
+**Model inference.** Start `main` with `if !gpu.tryMount(path, layout) { return 1 }` using a literal path and layout. The verifier checks each declared layout separately. At runtime the loader checks names, types, shapes, finite ranges and declared integer counts before publishing tensors. A file must satisfy at least one complete layout. A successful build alone says nothing about the file that will be supplied.
+
+| Operation | Proof obligation |
+| --- | --- |
+| `rbf` | A lane computes the exponential of the negative scaled squared distance. The scale is nonnegative. |
+| `denseLayer` | Each output uses a bias and a complete row dot product, with optional ReLU. The host version requires `fitsDense`. |
+| `embedding`, `normalizeRows` | Token and position lookups stay in bounds. Normalization uses a sum of squares and a strictly positive epsilon. |
+| `projection`, `residual` | Weight offsets and row strides fit. A residual update needs an initialized destination. |
+| `causalScores`, `causalSoftmax`, `weightedRows` | Each head reads only the initialized triangle. Each softmax prefix includes its maximum, so its denominator is at least one. |
+
+The host attention operations take the lane count first and require `fitsTensor` over their parameters. A checked sequence of layers must establish the dimensions, disjoint outputs, finite intermediate values and initialized prefixes for every permitted row count. These rules assume binary64 operations with separate rounding, a correctly rounded square root and an exponential that maps nonpositive inputs to [0, 1] with `exp(0) == 1`.
+
+Counted loops can carry scalar invariants and numeric buffers. The verifier checks the invariant on entry, checks a complete iteration from an arbitrary permitted state and requires a decreasing measure. It expands element bounds until another iteration cannot expand them further. The checker can reject a safe program when the bound is too imprecise.
+
+**Limits.** General pointer graphs, arbitrary aliases, unrestricted recursion and arbitrary CUDA programs remain unsupported. An unsupported operation or an exhausted proof budget fails verification. Proofs assume sufficient resources, working streams and clocks, and the modeled behavior of the libraries, HTTP dispatcher and CUDA execution environment.
+
+A proof covers only the stated properties and modeled safety checks. A contract such as `ensures result >= 0` would still allow a score function that always returns zero. The `capScore` contract in `examples/projects/scorebook/scores.tx` specifies the exact answer. The checker trusts the frontend and its own proof rules. It does not verify C generation, the runtime or the native compiler.
+
 ## Functions and Variables
 
 Functions must declare parameter types and return type:
@@ -205,6 +270,7 @@ nil
 errors.new(message)
 errors.message(err)
 io.readLine()
+io.tryReadInt()
 io.readInt()
 io.readFloat()
 io.readBool()
@@ -216,6 +282,7 @@ csv.write(path, cells, columns)
 image.width(path)
 image.height(path)
 image.readPpm(path)
+image.readPpmSized(path, width, height)
 image.writePpm(path, pixels, width, height)
 time.nowUnixMillis()
 time.monotonicNanos()
@@ -559,7 +626,7 @@ let pixels []int, ppmErr error = image.readPpm("input.ppm")
 let writePpmErr error = image.writePpm("copy.ppm", pixels, width, height)
 ```
 
-`io.readLine` reads one line from stdin without the trailing newline. `io.readInt`, `io.readFloat`, and `io.readBool` read one line from stdin and parse it as the requested scalar type. Invalid typed input is a runtime error.
+`io.readLine` reads one line from stdin without the trailing newline. `io.readInt`, `io.readFloat`, and `io.readBool` read one line from stdin and parse it as the requested scalar type. These aborting reads lack a proof for arbitrary input. Use `io.tryReadInt()` to return `(int, error)` and handle malformed or missing input.
 
 `io.readFile` returns `(string, error)` with the complete file contents or a descriptive error. `io.writeFile` writes the target path with the provided contents and returns `error` (`nil` on success). `io.createDir` creates a directory and returns `error` (`nil` on success). `io.remove` removes a file or empty directory and returns `error` (`nil` on success). `io.readDir` returns `(list[string], error)` with directory entry base names sorted lexicographically (omitting `.` and `..`), or an empty list and an error on failure. `io.exists`, `io.isFile`, and `io.isDir` inspect the path and return `bool`.
 
@@ -569,7 +636,7 @@ let writePpmErr error = image.writePpm("copy.ppm", pixels, width, height)
 
 CSV supports quoted fields and escaped quotes using doubled quotes.
 
-`image.readPpm` returns `([]int, error)` with flat RGB channel values from a P3 PPM image with max value `255`. `image.writePpm` writes a flat RGB `[]int` as P3 PPM, requiring `len(pixels) == width * height * 3`, and returns `error` (`nil` on success).
+`image.readPpm` returns `([]int, error)` with flat RGB channel values from a P3 PPM image with max value `255`. `image.readPpmSized(path, width, height)` also checks the expected dimensions against the same header before allocating the pixels. A mismatch returns an error. `image.writePpm` writes a flat RGB `[]int` as P3 PPM, requiring `len(pixels) == width * height * 3`, and returns `error` (`nil` on success).
 
 ## Time
 
@@ -800,6 +867,10 @@ trux run main.tx
 Optional commands:
 
 ```bash
+trux fmt --check main.tx
+trux verify main.tx
+trux verify --all main.tx
+trux build --verified -o main main.tx
 trux build -o main main.tx
 trux emit-c main.tx
 ```

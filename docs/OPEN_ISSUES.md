@@ -1,5 +1,11 @@
 # Verification and known limits
 
+## Contract verification
+
+Every build requires proofs of all loaded functions. See the [guarantee](SPECS.md#function-contracts) and [build inventory](VERIFICATION_STATUS.md).
+
+Open problems include general loop invariants, cyclic heap ownership, unrestricted recursion, arbitrary external effects and inference outside the supported tensor operations. Certificate checking covers a scalar subset. Native comparisons sample executions. A general proof of backend and runtime equivalence is outstanding.
+
 ## What Trux checks
 
 - The compiler tracks nested collection fields separately across copies, branches and loops. It rejects stores
@@ -29,7 +35,8 @@ listed in the README. The CUDA tests need a working NVIDIA GPU and `nvcc`.
 
 | Command | Coverage |
 | --- | --- |
-| `make verify` | Go vet, compiler and runtime tests, Go race detector for internal packages, 30 seconds of fuzzing, project tests, AddressSanitizer and UndefinedBehaviorSanitizer on 13 generated C programs |
+| `make bench-verify` | Cold proof times for all 11 scorebook functions and a separate program with 1,000 clamps after IR construction |
+| `make verify` | Core proofs, full example and benchmark build inventory, Go vet, compiler and runtime tests, Go race detector for internal packages, 30 seconds of fuzzing, project tests, AddressSanitizer and UndefinedBehaviorSanitizer on generated C programs |
 | `make bench` | CPU checksum, exact matrix and stencil results and CNN results within an absolute tolerance of 0.000001 |
 | `make transformer` | CPU and GPU output against the committed reference model |
 | `make -s bench-runtime > before.json` | Median time and peak resident memory for map and CSV workloads using GNU time |

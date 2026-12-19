@@ -16,6 +16,8 @@ Run any of them from the repository root after [building `trux`](/docs/getting-s
 ./bin/trux run examples/hello.tx
 ```
 
+For a complete program with a mathematical proof for each function, [verify the score example](/docs/guide/contracts/). The example includes a one-line change that produces a counterexample.
+
 {{% alert context="success" %}}
 
 **Learning path**

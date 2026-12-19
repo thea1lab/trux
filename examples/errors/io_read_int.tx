@@ -2,8 +2,10 @@ package main
 
 import "io"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let n int = io.readInt()
-  print(n * 2)
+  print(n *2)
   return 0
 }

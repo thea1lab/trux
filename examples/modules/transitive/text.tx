@@ -1,9 +1,13 @@
 package text
 
-pub func prefix() string {
+pub func prefix() string
+  ensures result == "hello"
+{
   return "hello"
 }
 
-pub func bonus() int {
+pub func bonus() int
+  ensures result == 2
+{
   return 2
 }

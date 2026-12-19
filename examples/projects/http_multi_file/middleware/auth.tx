@@ -7,13 +7,15 @@ type Session struct {
   role string
 }
 
-pub func authenticate(request int) int {
+pub func authenticate(request int) int
+  ensures result == 0 || result == 1
+{
   let sessions map[string]Session = map[string]Session{
     "Bearer secret-token": Session{userId: "user-42", role: "admin"},
   }
   let token string = http.header(request, "Authorization")
   let session Session, ok bool = sessions[token]
-  if ok {
+  if ok && len(session.userId) <= 1024 && len(session.role) <= 1024 {
     http.set(request, "userId", session.userId)
     http.set(request, "role", session.role)
     return 0
@@ -23,7 +25,9 @@ pub func authenticate(request int) int {
   return 1
 }
 
-pub func serverHeader(request int) int {
+pub func serverHeader(request int) int
+  ensures result == 0
+{
   http.setHeader(request, "X-Server", "trux-uring")
   return 0
 }

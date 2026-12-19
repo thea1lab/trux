@@ -63,7 +63,7 @@ PyTorch's `nn.Linear.weight`, and the combined `c_attn` projection is split into
 
 ## The CPU and GPU passes
 
-`main.tx` mounts `model.txm` once, reads the configuration with `gpu.hostInts` and `gpu.dim`, and keeps both the host
+`main.tx` mounts `model.txm` once, checks the configuration against its declared layout, and keeps both the host
 slices and the device buffers resident for the whole run. Neither path uses a KV cache: each step runs the full
 context of length `n` (`8` up to `115`), which keeps the CPU loops and the GPU kernels doing the same arithmetic in
 the same order.
@@ -77,7 +77,7 @@ On the GPU, one forward pass is 25 `gpu.launch1d` calls:
 3. A second `layerNormK`, a ReLU `linearK` up to 512, and a `linearAddK` down to 128 run the MLP and its residual.
 4. One final `layerNormK` and `linearK` produce the `[n, 65]` logits.
 
-The host math calls (`math.exp` and `math.sqrt`) live in a tiny companion module, `hostmath.tx`. An import applies to
+The host math calls (`math.exp` and `math.sqrt`) live in the host layer module, `hostmath.tx`. An import applies to
 the whole file, including its kernels, where bare `exp` and `sqrt` are the CUDA builtins; keeping `import "math"` in
 `hostmath.tx` avoids shadowing the kernel builtins.
 
@@ -93,6 +93,12 @@ the whole file, including its kernels, where bare `exp` and `sqrt` are the CUDA 
 
 {{< /details >}}
 
+## Proof and input limits
+
+Trux checks seven layer algorithms on the host and GPU. It verifies the forward pass for each context length from 1 to 128, including the triangular region used by causal attention. Each model file must pass the shape and range checks in `gpu.tryMount`. A failed check returns status 1 before any layer runs.
+
+Use 1 to 128 vocabulary characters in the decoded prompt, up to 256 bytes before newline decoding. `TOKENS` accepts up to four digits and a value from 1 through 1,024. For the fixture prompt and up to 108 tokens, both traces are compared with the exported reference. Other runs compare the GPU trace with the CPU trace. Those numerical checks run after timing. The proof does not predict the text the model will generate.
+
 ## Run it
 
 From the repository root, after [building `trux`](/docs/getting-started/install/):
@@ -102,7 +108,7 @@ make transformer
 make transformer PROMPT="what is your name?\n" TOKENS=60
 ```
 
-That uses the committed `model.txm` and needs an NVIDIA GPU and `nvcc` (because `gpu.mount` is the TXM reader), but no
+That uses the committed `model.txm` and needs an NVIDIA GPU and `nvcc` (because `gpu.tryMount` is the TXM reader), but no
 Python. When `PROMPT` or `TOKENS` differs from the committed `"JULIET:\n"` fixture, the GPU run is still checked value
 by value (`1e-9`) and token by token against the CPU run.
 
@@ -143,70 +149,43 @@ I will stand the state of the dead of the death.
 
 CAPULET:
 And there is the state of the death of the death.
-
 cpu values checked 7540
 cpu values outside 1e-9 0
 cpu max logit difference 7.41628980449605e-14
 cpu token mismatches 0
-cpu prompt token mismatches 0
 gpu values checked 7540
 gpu values outside 1e-9 0
-gpu max logit difference 6.3504757008559e-14
+gpu max logit difference 8.79296635503124e-14
 gpu token mismatches 0
-gpu prompt token mismatches 0
 text mismatches 0
-
-cpu generation nanos 3478436676
-gpu generation nanos 355320120
-cpu nanoseconds per token 32207747
-gpu nanoseconds per token 3290001
-cpu prefill nanos 59667451
-gpu prefill nanos 4101356
-cpu/gpu generation 9.78x
-cpu/gpu prefill 14.54x
+cpu generation nanos 2775113445
+gpu generation nanos 398657073
+cpu nanoseconds per token 25695494
+gpu nanoseconds per token 3691269
+cpu prefill nanos 47133130
+gpu prefill nanos 10128874
+cpu/gpu generation 6.96x
+cpu/gpu prefill 4.65x
 ```
 
-The largest difference across all 7,540 logits is `7.42e-14` on the CPU and `6.35e-14` on the GPU, which is ordinary
-float64 rounding between PyTorch's kernels and Trux's scalar loops. Because the smallest top-2 margin is `0.00579486`
-(about `8e10` times larger), greedy decoding is deterministic across all three runs. The prose is repetitive because
-the model is tiny and decoding is greedy; what matters here is that Python, Trux CPU, and Trux GPU produce the exact
-same sequence from the exact same weights.
+For this run, the largest differences from the exporter were 7.42e-14 on the CPU and 8.80e-14 on the GPU. All 7,540 values per backend passed the 1e-9 tolerance. Token IDs and generated text matched exactly.
 
 ## CPU vs GPU
 
-Both paths run one warm-up generation pass before the timer starts, then time the 108-token autoregressive loop and a
-single 116-token prefill forward pass:
+Both paths warm up before timing. Generation includes trace capture. Each step recomputes the full context, with 25 launches, synchronization and a copy of the GPU logits back to the host. The prefill measurement runs a single 116-token context. These numbers describe the run above and will vary with the hardware and load.
 
 | Pass | CPU | GPU | CPU / GPU |
 | --- | ---: | ---: | ---: |
-| 108-token generation | 3.478 s | 0.3553 s | 9.78x |
-| per generated token | 32.2 ms | 3.29 ms | 9.78x |
-| 116-token prefill | 59.7 ms | 4.10 ms | 14.54x |
-
-Across three runs on the same machine, CPU generation was `3.32` to `3.48` s and GPU generation was `0.349` to `0.359` s
-(`9.5x` to `9.8x`). Single-pass prefill is shorter and noisier: `59.7` to `69.2` ms on the CPU and `3.88` to `5.59` ms
-on the GPU (`10.7x` to `17.8x`).
-
-The GPU speedup is around 10x rather than 100x for three reasons:
-
-1. **Float64 tensors.** TXM float tensors are double precision, and a consumer GTX 1660 runs FP64 at 1/32 of its FP32
-   throughput.
-2. **Small matrix sizes.** At width 128 and context 8 to 115, each launch has only a few thousand threads.
-3. **No KV cache and per-step host argmax.** Every generated token launches 25 kernels, calls `gpu.sync`, and copies
-   the logits back to the host. That keeps every step's full logit vector easy to validate against PyTorch.
-
-{{< details summary="`examples/projects/tiny_transformer/train.py`" >}}
-
-{{< include "examples/projects/tiny_transformer/train.py" "python" >}}
-
-{{< /details >}}
+| 108-token generation | 2.775 s | 0.399 s | 6.96x |
+| Per generated token | 25.7 ms | 3.69 ms | 6.96x |
+| 116-token prefill | 47.1 ms | 10.1 ms | 4.65x |
 
 ## Files
 
 | File | |
 | --- | --- |
 | `main.tx` | CPU and GPU transformer forward passes, value checks, greedy generation, and timings |
-| `hostmath.tx` | host `hexp` and `hsqrt` wrappers around `math` so kernel builtins are not shadowed |
+| `hostmath.tx` | seven checked host layer operations |
 | `train.py` | train in PyTorch, verify the float64 reference, and write `model.txm` |
 | `model.txm` | committed 3.5 MB TXM1 artifact: config, weights, prompt, expected logits, and expected tokens |
 | `README.md` | repository notes |
@@ -216,5 +195,5 @@ The GPU speedup is around 10x rather than 100x for three reasons:
 - [MNIST MLP](/docs/examples/mnist-mlp/): the smaller three-layer classification example that uses the same TXM1
   verification pattern.
 - [`math` reference](/docs/stdlib/math/): `math.exp` and `math.sqrt` on the host, plus `exp` and `sqrt` in kernels.
-- [`gpu` reference](/docs/stdlib/gpu/): device buffers, launches, and `gpu.mount`.
+- [`gpu` reference](/docs/stdlib/gpu/): device buffers, launches, and `gpu.tryMount`.
 - [TXM1 files](/docs/design-notes/txm/): the binary tensor container format.

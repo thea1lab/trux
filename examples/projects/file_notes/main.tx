@@ -7,18 +7,33 @@ type Note struct {
   extra string
 }
 
-func formatSummary(note *Note) string {
+func formatSummary(note Note) string
+  requires len(note.seed) <= 4611686018427387903
+  requires len(note.extra) <= 4611686018427387903
+  ensures len(result) >= 1
+{
   return note.seed + "\n" + note.extra
 }
 
-func main() int {
+func main() int
+  ensures result == 0 || result == 1
+{
   let seed string, readErr error = io.readFile("examples/projects/file_notes/seed.txt")
-  assert(readErr == nil, "read seed.txt")
+  if readErr != nil {
+    print("read seed.txt failed")
+    return 1
+  }
   let note Note = Note{seed: seed, extra: io.readLine()}
-  let summary string = formatSummary(&note)
+  if len(note.seed) > 4611686018427387903 || len(note.extra) > 4611686018427387903 {
+    return 1
+  }
+  let summary string = formatSummary(note)
 
   let writeErr error = io.writeFile("examples/projects/file_notes/summary.txt", summary)
-  assert(writeErr == nil, "write summary.txt")
+  if writeErr != nil {
+    print("write summary.txt failed")
+    return 1
+  }
   print(summary)
 
   return 0

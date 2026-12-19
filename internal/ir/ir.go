@@ -27,7 +27,14 @@ type Program struct {
 	UsedTypes    []ast.Type
 }
 
+type Contract struct {
+	Pos       token.Position
+	Kind      string
+	Condition Expr
+}
+
 type Func struct {
+	Contracts    []Contract          `json:",omitempty"`
 	Independent  bool                `json:",omitempty"`
 	RowStride    string              `json:",omitempty"`
 	AccessProofs []KernelAccessProof `json:",omitempty"`
@@ -153,6 +160,7 @@ type IfStmt struct {
 func (*IfStmt) stmtNode() {}
 
 type ForStmt struct {
+	Contracts []Contract `json:",omitempty"`
 	Pos       token.Position
 	Init      Stmt
 	Condition Expr
@@ -651,8 +659,9 @@ func (e *ReadLineExpr) Ownership() types.Origin { return e.Origin }
 func (*ReadLineExpr) exprNode() {}
 
 type ReadIntExpr struct {
-	Typ    ast.Type
-	Origin types.Origin
+	Checked bool
+	Typ     ast.Type
+	Origin  types.Origin
 }
 
 func (e *ReadIntExpr) Type() ast.Type { return e.Typ }
@@ -900,9 +909,10 @@ func (e *StringsCallExpr) Ownership() types.Origin { return e.Origin }
 func (*StringsCallExpr) exprNode() {}
 
 type ReadPPMExpr struct {
-	Path   Expr
-	Typ    ast.Type
-	Origin types.Origin
+	Width, Height Expr `json:",omitempty"`
+	Path          Expr
+	Typ           ast.Type
+	Origin        types.Origin
 }
 
 func (e *ReadPPMExpr) Type() ast.Type { return e.Typ }
@@ -948,11 +958,12 @@ func (e *GPUCoordExpr) Ownership() types.Origin { return e.Origin }
 func (*GPUCoordExpr) exprNode() {}
 
 type GPUNameExpr struct {
-	Kind   types.GPUCallKind
-	Name   Expr
-	Axis   Expr
-	Typ    ast.Type
-	Origin types.Origin
+	Layouts [][]TensorSpec `json:",omitempty"`
+	Kind    types.GPUCallKind
+	Name    Expr
+	Axis    Expr
+	Typ     ast.Type
+	Origin  types.Origin
 }
 
 func (e *GPUNameExpr) Type() ast.Type { return e.Typ }
@@ -1288,6 +1299,13 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 	if fn.Kernel {
 		b.accesses = newKernelAccesses(out)
 	}
+	for _, clause := range fn.Contracts {
+		cond, err := b.buildExpr(clause.Condition)
+		if err != nil {
+			return nil, err
+		}
+		out.Contracts = append(out.Contracts, Contract{clause.Pos, clause.Kind, cond})
+	}
 	for _, stmt := range fn.Body.Statements {
 		irStmt, err := b.buildStmt(stmt)
 		if err != nil {
@@ -1519,7 +1537,15 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				return nil, err
 			}
 		}
-		return &ForStmt{Pos: stmt.Pos(), Init: init, Condition: condition, Post: post, Body: body}, nil
+		var contracts []Contract
+		for _, cl := range stmt.Contracts {
+			cond, err := b.buildExpr(cl.Condition)
+			if err != nil {
+				return nil, err
+			}
+			contracts = append(contracts, Contract{cl.Pos, cl.Kind, cond})
+		}
+		return &ForStmt{Pos: stmt.Pos(), Contracts: contracts, Init: init, Condition: condition, Post: post, Body: body}, nil
 	case *ast.ForRangeStmt:
 		iterable, err := b.buildExpr(stmt.Iterable)
 		if err != nil {
@@ -1834,6 +1860,20 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 	case *ast.IdentExpr:
 		return &IdentExpr{Local: b.locals[expr.Name], Name: expr.Name, Typ: typ, Origin: origin}, nil
 	case *ast.CallExpr:
+		if types.ContractBuiltin(expr.ResolvedCallee) {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &CallExpr{Callee: expr.ResolvedCallee, Args: args, ReturnType: typ}, nil
+		}
+		if expr.ResolvedCallee == "$min" || expr.ResolvedCallee == "$max" {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &BinaryExpr{Left: args[0], Right: args[1], Operator: expr.Callee, Typ: typ}, nil
+		}
 		if gpuSig, ok := b.info.GPUCalls[expr]; ok {
 			if b.gpu != nil {
 				b.gpu[b.current] = true
@@ -1871,6 +1911,16 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 					return nil, err
 				}
 				return &GPUNameExpr{Kind: gpuSig.Kind, Name: name, Typ: typ, Origin: origin}, nil
+			case types.GPUCallTryMount:
+				args, err := b.buildExprs(expr.Args)
+				if err != nil {
+					return nil, err
+				}
+				layouts, err := parseLayouts(args[1].(*StringLiteral).Value)
+				if err != nil {
+					return nil, fmt.Errorf("%v: gpu.tryMount: %w", expr.Pos(), err)
+				}
+				return &GPUNameExpr{Kind: gpuSig.Kind, Name: args[0], Layouts: layouts, Typ: typ, Origin: origin}, nil
 			case types.GPUCallDim:
 				name, err := b.buildExpr(expr.Args[0])
 				if err != nil {
@@ -2049,8 +2099,8 @@ func (b builder) buildIOExpr(expr *ast.CallExpr, sig types.IOCallSig, typ ast.Ty
 	switch sig.Kind {
 	case types.IOCallReadLine:
 		return &ReadLineExpr{Typ: typ, Origin: origin}, nil
-	case types.IOCallReadInt:
-		return &ReadIntExpr{Typ: typ, Origin: origin}, nil
+	case types.IOCallReadInt, types.IOCallTryReadInt:
+		return &ReadIntExpr{Checked: sig.Kind == types.IOCallTryReadInt, Typ: typ, Origin: origin}, nil
 	case types.IOCallReadFloat:
 		return &ReadFloatExpr{Typ: typ, Origin: origin}, nil
 	case types.IOCallReadBool:
@@ -2077,6 +2127,12 @@ func (b builder) buildIOExpr(expr *ast.CallExpr, sig types.IOCallSig, typ ast.Ty
 			return nil, err
 		}
 		return &ImageDimensionExpr{Kind: sig.Kind, Path: path, Typ: typ, Origin: origin}, nil
+	case types.IOCallReadPPMSized:
+		args, err := b.buildExprs(expr.Args)
+		if err != nil {
+			return nil, err
+		}
+		return &ReadPPMExpr{Path: args[0], Width: args[1], Height: args[2], Typ: typ, Origin: origin}, nil
 	case types.IOCallReadPPM:
 		path, err := b.buildExpr(expr.Args[0])
 		if err != nil {

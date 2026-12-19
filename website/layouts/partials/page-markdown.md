@@ -7,7 +7,7 @@
   shortcode to the content, add a pattern for it here; the build fails if
   shortcode syntax is left in the output (see the check below).
 */ -}}
-{{- $md := .RawContent -}}
+{{- $md := printf "> Proofs are mandatory. Some snippets omit contracts. Check [which programs build](/docs/design-notes/verification-status/). See [proof rules](/docs/guide/contracts/).\n\n%s" .RawContent -}}
 
 {{- /* {{< include "path[:from:to]" "lang" >}}: the file's contents as fenced code. */ -}}
 {{- range findRESubmatch `\{\{<\s*include\s+"([^"]+)"(?:\s+"([^"]+)")?\s*>\}\}` $md -}}

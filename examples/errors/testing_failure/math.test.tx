@@ -1,6 +1,10 @@
 package main
 
-func double(x int) int {
+func double(x int) int
+  requires x >= -1000
+  requires x <= 1000
+  ensures result == x + x
+{
   return x + x
 }
 

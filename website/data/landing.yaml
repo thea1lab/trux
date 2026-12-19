@@ -3,32 +3,32 @@ hero:
   weight: 10
   template: hero
   title: "Trux"
-  subtitle: "Trux is a small, experimental programming language for building **native programs**. Write a command-line tool, serve HTTP on Linux, or run calculations on an NVIDIA GPU."
+  subtitle: "Write a function. State what it must return. Trux can **mathematically prove the result** for every input that meets your contract."
   ctaButton:
-    btnText: "Run your first program"
+    btnText: "Run the proof"
     url: "#quickstart"
   cta2Button:
-    btnText: "Explore examples"
-    url: "docs/examples/"
-  info: "Trux checks the types you write and translates your code to C. Add a GPU kernel and it generates CUDA instead."
+    btnText: "Read the guarantee"
+    url: "docs/guide/contracts/"
+  info: "Every function needs a proof before Trux generates C. The guarantee covers declared properties on typed Trux code. The native compiler and runtime remain trusted."
 
 featureGrid:
   enable: true
   weight: 20
   template: feature grid
   items:
-    - title: Process a CSV file
-      description: Read a roster, add a row and write the result to disk.
-      url: docs/examples/projects-io/#csv_roster
-    - title: Serve an HTTP request
-      description: Run a Linux server with a health check and an echo endpoint.
-      url: docs/examples/http-server/
-    - title: Write a GPU kernel
-      description: Double eight numbers on an NVIDIA GPU and copy them back.
-      url: docs/guide/gpu/
-    - title: Test a package
-      description: Check a scorebook calculation and see how a failed assertion looks.
+    - title: Prove a loop terminates
+      description: Follow a countdown through its invariant and decreasing measure.
+      url: docs/guide/contracts/#prove-a-loop
+    - title: Check a certificate
+      description: Validate every input range with a separate proof checker.
+      url: docs/guide/contracts/#check-a-proof-independently
+    - title: Test the scorebook
+      description: Check eleven contracts and run five tests on a collection of scores.
       url: docs/examples/testing/
+    - title: Find a counterexample
+      description: Change one comparison and see why a score of 99 breaks the contract.
+      url: docs/guide/contracts/#break-the-contract
     - title: Learn the syntax
       description: Follow variables, loops, functions and collections through working examples.
       url: docs/guide/

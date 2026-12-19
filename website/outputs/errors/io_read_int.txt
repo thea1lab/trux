@@ -1,2 +1,3 @@
-execute /tmp/trux-run-<id>/main: exit status 1
-trux runtime error: invalid int input
+1 checked, 0 unchecked. Roots: main
+examples/errors/io_read_int.tx:8:3: main contract unknown: use io.tryReadInt to handle invalid input
+verification failed

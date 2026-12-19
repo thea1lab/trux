@@ -5,29 +5,9 @@ icon: "account_tree"
 weight: 100
 ---
 
-A Trux file always has the same parts, in this order:
+A file starts with the package declaration, followed by any imports, then type and function declarations. This example imports a greeting helper and proves a zero exit status.
 
-```trux
-package main              // 1. package clause
-
-import "time"             // 2. imports (optional)
-
-type RunStats struct {    // 3. struct and function declarations
-  elapsed int
-}
-
-func elapsedSince(start int) RunStats {
-  return RunStats{elapsed: time.monotonicNanos() - start}
-}
-
-func main() int {
-  let start int = time.monotonicNanos()
-  print("hello")
-  let stats RunStats = elapsedSince(start)
-  print("took ", stats.elapsed, " ns")
-  return 0
-}
-```
+{{< include "examples/greeting/main.tx" "trux" >}}
 
 ## Package clause
 
@@ -82,7 +62,7 @@ Using a standard package without importing it is also an error; see
 
 {{< include "website/outputs/hello.txt" "text" >}}
 
-Only the entry file may define `main`. Programs cannot read command-line arguments.
+Declare the expected exit status in an `ensures` clause. The entry point accepts no `requires` clauses. Only the entry file may define `main`. Programs cannot read command-line arguments.
 
 **Common mistakes.** Forgetting `main`:
 
@@ -126,6 +106,8 @@ int  float  string  bool  error  list  map  true  false  nil
 
 **Related:** [Naming](/docs/design-notes/naming/).
 
+Every function needs a proven `ensures` clause. Write optional `requires` clauses before it. In postconditions, `result` names the return value. Loops can declare `invariant` and `decreases` clauses. See [contracts](/docs/guide/contracts/).
+
 ## Statements and layout
 
 **What it is.** A newline ends a statement. Blocks always use braces, and `if` and `for` conditions have no
@@ -134,7 +116,7 @@ parentheses.
 **Why.** Fewer optional forms means fewer ways to write the same thing, and `trux fmt` can format any file.
 
 **How to use it.** Write one statement per line. Semicolons appear only inside a three-part `for` header. Run
-`trux fmt` to apply the standard two-space layout.
+`trux fmt` to apply the standard two-space layout. It puts each contract clause on its own indented line and the opening brace on a line aligned with `func`. Run `trux fmt --check file.tx` for a read-only check.
 
 **Common mistakes.** Starting an `if` on the line where the previous block closes is rejected; see
 [Control flow](/docs/guide/control-flow/#if-else-if-else).

@@ -9,6 +9,8 @@ VS Code support for `.tx` Trux files.
 - A Trux file icon for `.tx` files, shown when your file icon theme has none.
 - Diagnostics, formatting, completion, and hover through `trux-lsp`.
 
+The language server shows contract failures and counterexamples on functions in the open document. Format the document to put each `requires`, `ensures`, `invariant` and `decreases` clause on its own line. Run `trux verify --all main.tx` for a strict check of every loaded function. See [Contracts and proofs](https://trux.thea1lab.com/docs/guide/contracts/).
+
 ## Language Server
 
 The extension starts `trux-lsp` from `PATH` by default. Build it from the repository root:

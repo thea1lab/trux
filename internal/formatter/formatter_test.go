@@ -416,3 +416,28 @@ return xs[1]*3
 		}
 	}
 }
+
+func TestContractLayout(t *testing.T) {
+	src := `package main
+pub func requires(ensures int) int requires ensures>=0 requires ensures<=100 // range
+ensures result==ensures ensures result<=100 {return ensures}
+func main() int { return 0 }
+`
+	want := `package main
+
+pub func requires(ensures int) int
+  requires ensures >= 0
+  requires ensures <= 100 // range
+  ensures result == ensures
+  ensures result <= 100
+{
+  return ensures
+}
+func main() int { return 0 }
+`
+	for _, in := range []string{src, want} {
+		if got, err := Format("input.tx", in); err != nil || got != want {
+			t.Fatalf("%v\n%s", err, got)
+		}
+	}
+}

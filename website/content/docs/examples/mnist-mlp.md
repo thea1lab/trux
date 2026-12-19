@@ -12,6 +12,8 @@ TXM1 file, and run in Trux. It classifies all 10,000 MNIST test rows in three `g
 The point is not the accuracy. It is the check: the program compares its own ten last-layer values for every row with
 the values numpy computed, and exits non-zero if any of the 100,000 numbers differs by more than `1e-9`.
 
+The classifier proves both declared layouts, the two-row 8/4 fixture and the 10,000-row 128/64 export. The benchmark requires the large export. A missing or incompatible model returns status 1. The proof checks the dense layers and access bounds. The program checks prediction agreement and the 1e-9 tolerance when it runs.
+
 ## The problem
 
 A port can be wrong and still look right. A transposed weight matrix, a bias added to the wrong layer, or a kernel
@@ -143,7 +145,7 @@ same 1e-9 check.
 The host build uses `-O2`, the same level as a C-only Trux program. Without that flag the CPU pass is about ten times
 slower, which would overstate the GPU speedup.
 
-The CPU half still calls `gpu.mount`, because that is the only TXM reader in Trux today. It needs a CUDA build, but
+The CPU half still calls `gpu.tryMount` to upload the validated model. It needs a CUDA build, but
 the timed CPU section launches no kernels. Mount is outside every timer. Run the comparison from the repository root
 with:
 
@@ -197,9 +199,9 @@ exceeds the tolerance, the run fails loudly instead of quietly reporting a plaus
 
 ## Related
 
-- [TXM1 files](/docs/design-notes/txm/): the on-disk layout `gpu.mount` reads.
+- [TXM1 files](/docs/design-notes/txm/): the on-disk layout `gpu.tryMount` reads.
 - [GPU programming](/docs/guide/gpu/): kernels, buffers, launches, and `gpu.to`.
 - [`gpu` reference](/docs/stdlib/gpu/): every call used above.
 - [`python/txm.py`](https://github.com/thea1lab/trux/blob/main/python/txm.py): the writer and reader that enforce the
-  format before the file reaches `gpu.mount`.
+  format before the file reaches `gpu.tryMount`.
 - [Performance and GPU](/docs/examples/performance-gpu/): the other CUDA examples.

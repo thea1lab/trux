@@ -8,7 +8,7 @@ int64_t trux_f_3_add(rt_context* trux_ctx, rt_arena* trux_result_arena, int64_t 
     (void)trux_ctx;
     (void)trux_result_arena;
     int64_t trux_return_value;
-    #line 6 "hello.tx"
+    #line 12 "hello.tx"
     trux_return_value = rt_add_i64(trux_v_1_a, trux_v_1_b);
     goto trux_return;
     rt_runtime_fail("missing return");
@@ -16,17 +16,17 @@ trux_return:
     return trux_return_value;
 }
 
-#line 9 "hello.tx"
+#line 15 "hello.tx"
 int64_t trux_f_4_main(rt_context* trux_ctx, rt_arena* trux_result_arena) {
     (void)trux_ctx;
     (void)trux_result_arena;
     int64_t trux_return_value;
-    #line 11 "hello.tx"
+    #line 19 "hello.tx"
     int64_t trux_v_1_x = trux_f_3_add(trux_ctx, trux_result_arena, 1, 2);
-    #line 14 "hello.tx"
+    #line 22 "hello.tx"
     rt_print_int(trux_v_1_x);
     rt_print_newline();
-    #line 16 "hello.tx"
+    #line 24 "hello.tx"
     trux_return_value = 0;
     goto trux_return;
     rt_runtime_fail("missing return");

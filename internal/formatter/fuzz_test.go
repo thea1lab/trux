@@ -9,6 +9,7 @@ import (
 
 func FuzzRoundTrip(f *testing.F) {
 	for _, src := range []string{
+		"package main\nfunc f(x int) int requires x>=0 ensures result==max(x,0) {return x}",
 		`package main
 import "gpu"
 kernel func scale(i int, buf gpu.Buffer[float]) { buf[i] = buf[i] * 2.0 }

@@ -40,7 +40,7 @@ func main() int {
 	}
 
 	var memOut bytes.Buffer
-	if err := buildFileWithOptions(memFile, "", buildOptions{
+	if err := buildFileWithOptions(memFile, "", buildOptions{fixture: backendTestCase{},
 		ExplainMemory: true,
 		ExplainOut:    &memOut,
 	}); err != nil {
@@ -85,7 +85,7 @@ func main() int {
 	}
 
 	var gpuOut bytes.Buffer
-	if err := buildFileWithOptions(gpuFile, "", buildOptions{
+	if err := buildFileWithOptions(gpuFile, "", buildOptions{fixture: backendTestCase{},
 		ExplainGPU: true,
 		ExplainOut: &gpuOut,
 	}); err != nil {
@@ -132,7 +132,7 @@ func main() int {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if err := runFileWithOptions(&stdout, srcFile, runOptions{
+	if err := runFileWithOptions(&stdout, srcFile, runOptions{fixture: backendTestCase{},
 		MemoryStats: true,
 		ErrOut:      &stderr,
 	}); err != nil {

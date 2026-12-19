@@ -3,11 +3,15 @@ package main
 import "gpu"
 import "http"
 
-kernel func doubleValue(i int, data gpu.Buffer[float]) {
+kernel func doubleValue(i int, data gpu.Buffer[float])
+  ensures scales(data, 2.0)
+{
   data[i] = data[i] * 2.0
 }
 
-func complete(request int) int {
+func complete(request int) int
+  ensures result == 0
+{
   let data []float = gpu.ready("data")
   if data[0] == 42.0 {
     http.text(request, 200, "42")
@@ -19,13 +23,15 @@ func complete(request int) int {
   return 0
 }
 
-func compute(request int) int {
+func compute(request int) int
+  ensures result == 0
+{
   let data []float = make([]float, 1)
+  let input float = 7.0
   if http.body(request) == "21" {
-    data[0] = 21.0
-  } else {
-    data[0] = 7.0
+    input = 21.0
   }
+  data[0] = input
   let work gpu.Buffer[float] = gpu.borrowFloat("data")
   gpu.copyToDevice(data, work)
   gpu.launch1d(doubleValue, 1, work)
@@ -33,17 +39,23 @@ func compute(request int) int {
   return 0
 }
 
-func health(request int) int {
+func health(request int) int
+  ensures result == 0
+{
   http.text(request, 200, "ok\n")
   return 0
 }
 
-func echo(request int) int {
+func echo(request int) int
+  ensures result == 0
+{
   http.text(request, 200, http.body(request))
   return 0
 }
 
-func main() int {
+func main() int
+  ensures serving(8080)
+{
   gpu.workspaceFloat("data", 1)
   http.post("/double", compute)
   http.get("/health", health)

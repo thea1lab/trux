@@ -1,24 +1,48 @@
 package main
 
 // Small functions make generated C easy to inspect.
-func add(a int, b int) int {
+func add(a int, b int) int
+  requires b >= 0
+  requires b <= 1000000
+  requires a >= 0
+  requires a <= 1000000
+  ensures result == a + b
+{
   return a + b
 }
 
-func double(x int) int {
+func double(x int) int
+  requires x >= 0
+  requires x <= 500000
+  ensures result == x *2
+{
   return x * 2
 }
 
-func square(x int) int {
+func square(x int) int
+  requires x >= 0
+  requires x <= 1000
+  ensures result == x *x
+{
   return x * x
 }
 
-func weighted(a int, b int, c int) int {
+func weighted(a int, b int, c int) int
+  requires a >= 0
+  requires a <= 1000
+  requires b >= 0
+  requires b <= 1000
+  requires c >= 0
+  requires c <= 1000
+  ensures result == a *a + (b *2 + c)
+{
   // Nested calls show that the typed IR resolves each call before codegen.
   return add(square(a), add(double(b), c))
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let width int = 7
   let height int = 4
   let area int = width * height

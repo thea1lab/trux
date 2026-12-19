@@ -2,7 +2,11 @@ package main
 
 import "strings"
 
-func buildText(chunks int) string {
+func buildText(chunks int) string
+  requires chunks >= 0
+  requires chunks <= 1000000
+  ensures len(result) == chunks *4
+{
   let b *strings.Builder = strings.builder()
   for let i int = 0; i < chunks; i = i + 1 {
     strings.append(b, "abcd")
@@ -10,7 +14,9 @@ func buildText(chunks int) string {
   return strings.build(b)
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let out string = buildText(64000)
   assert(len(out) == 256000, "string builder output length")
   print(len(out))

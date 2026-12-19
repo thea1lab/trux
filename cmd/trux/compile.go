@@ -20,7 +20,13 @@ import (
 	semtypes "github.com/claudioscheer/trux/internal/types"
 )
 
+// Backend regression tests exercise even deliberately invalid programs
+// (e.g. runtime traps). Only _test.go supplies this marker. The zero
+// value of every option set always runs formatting and verification.
+type backendFixture interface{ backendTest() }
+
 type compileOptions struct {
+	fixture       backendFixture
 	Debug         bool
 	DebugOut      io.Writer
 	ExplainMemory bool
@@ -30,6 +36,7 @@ type compileOptions struct {
 }
 
 type buildOptions struct {
+	fixture       backendFixture
 	ExplainMemory bool
 	ExplainGPU    bool
 	MemoryStats   bool
@@ -98,33 +105,16 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 		}
 	}
 
-	program := loaded.Program
-	if debug != nil {
-		if err := debug.writeJSON("02-ast.json", program); err != nil {
-			return nil, err
-		}
-	}
-
-	info, err := semtypes.Check(program)
-	if err != nil {
-		return nil, formatSourceError(path, string(src), loaded.Sources, err)
-	}
-	if debug != nil {
-		if err := debug.writeText("03-types.txt", formatTypeInfo(program, info)); err != nil {
-			return nil, err
-		}
-	}
-
-	typedIR, err := ir.Build(program, info)
+	typedIR, err := frontend(path, loaded, debug, opts.fixture == nil)
 	if err != nil {
 		return nil, err
 	}
-	if debug != nil {
-		if err := debug.writeJSON("04-ir.json", typedIR); err != nil {
-			return nil, err
+	if opts.fixture == nil {
+		var report bytes.Buffer
+		if err := prove(typedIR, false, &report); err != nil {
+			return nil, fmt.Errorf("%s%w", report.String(), err)
 		}
 	}
-
 	sourceRoot := filepath.Dir(loaded.EntryPath)
 	if opts.ExplainMemory && opts.ExplainOut != nil {
 		fmt.Fprint(opts.ExplainOut, ir.FormatMemoryReport(typedIR, sourceRoot))
@@ -184,6 +174,7 @@ func buildFile(sourcePath string, outputPath string) error {
 
 func buildFileWithOptions(sourcePath string, outputPath string, opts buildOptions) error {
 	result, err := compileFile(sourcePath, compileOptions{
+		fixture:       opts.fixture,
 		ExplainMemory: opts.ExplainMemory,
 		ExplainGPU:    opts.ExplainGPU,
 		MemoryStats:   opts.MemoryStats,
@@ -207,7 +198,13 @@ func buildFileWithOptions(sourcePath string, outputPath string, opts buildOption
 		return err
 	}
 
-	return compileGenerated(cPath, outputPath, generatedCompileOptions{
+	dir, err := os.MkdirTemp(filepath.Dir(outputPath), ".trux-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	destination := filepath.Join(dir, "app")
+	err = compileGenerated(cPath, destination, generatedCompileOptions{
 		UsesCUDA:    result.UsesCUDA,
 		UsesHTTP:    result.UsesHTTP,
 		UsesSQLite:  result.UsesSQLite,
@@ -216,6 +213,10 @@ func buildFileWithOptions(sourcePath string, outputPath string, opts buildOption
 		Debug:       result.Debug,
 		MemoryStats: result.MemoryStats,
 	})
+	if err != nil {
+		return err
+	}
+	return os.Rename(destination, outputPath)
 }
 
 func compileC(sourcePath string, outputPath string) error {
@@ -279,13 +280,14 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 		// The generated file is .cu, so nvcc treats it as CUDA. A global `-x cu`
 		// would also force later inputs, such as the yyjson object, to be compiled
 		// as source.
-		args = []string{sourcePath, "-o", outputPath}
+		// The proof model rounds multiplication and addition separately.
+		args = []string{sourcePath, "-o", outputPath, "--fmad=false", "-Xcompiler", "-ffp-contract=off"}
 		// nvcc leaves host code at -O0 unless asked. Match the C path so host
 		// loops (argmax, comparisons, CPU reference kernels) are optimized too.
 		if opts.Debug {
 			args = append(args, "-O0", "-DTRUX_GPU_DEBUG")
 		} else {
-			args = append(args, "-O2", "-arch=native", "-use_fast_math", "--extra-device-vectorization", "-Xcompiler", "-O2,-march=native")
+			args = append(args, "-O2", "-arch=native", "--extra-device-vectorization", "-Xcompiler", "-O2,-march=native")
 		}
 		if opts.MemoryStats {
 			args = append(args, "-DTRUX_MEMORY_STATS=1")
@@ -325,6 +327,7 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 			args = appendJWTLinkArgs(args, prefix, true)
 		}
 	} else {
+		args = append(args, "-ffp-contract=off")
 		if opts.MemoryStats {
 			args = append(args, "-DTRUX_MEMORY_STATS=1")
 		}
@@ -594,4 +597,41 @@ func ensureYYJSONObjectCached(compiler string) (string, error) {
 	_ = os.Remove(cPath)
 
 	return objPath, nil
+}
+
+func frontend(path string, loaded *modules.Result, debug *debugWriter, checkFormat bool) (*ir.Program, error) {
+	src := loaded.Sources[loaded.EntryPath]
+	if checkFormat {
+		if err := checkFormatting(loaded); err != nil {
+			return nil, err
+		}
+	}
+	program := loaded.Program
+	if debug != nil {
+		if err := debug.writeJSON("02-ast.json", program); err != nil {
+			return nil, err
+		}
+	}
+
+	info, err := semtypes.Check(program)
+	if err != nil {
+		return nil, formatSourceError(path, string(src), loaded.Sources, err)
+	}
+	if debug != nil {
+		if err := debug.writeText("03-types.txt", formatTypeInfo(program, info)); err != nil {
+			return nil, err
+		}
+	}
+
+	typedIR, err := ir.Build(program, info)
+	if err != nil {
+		return nil, err
+	}
+	if debug != nil {
+		if err := debug.writeJSON("04-ir.json", typedIR); err != nil {
+			return nil, err
+		}
+	}
+
+	return typedIR, nil
 }

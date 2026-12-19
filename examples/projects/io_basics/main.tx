@@ -8,20 +8,45 @@ type UserSubmission struct {
   bonus int
 }
 
-func main() int {
-  let input UserSubmission = UserSubmission{name: io.readLine(), bonus: io.readInt()}
+func main() int
+  ensures result == 0 || result == 1
+{
+  let name string = io.readLine()
+  let bonus int, inputErr error = io.tryReadInt()
+  if inputErr != nil || bonus == 9223372036854775807 {
+    return 1
+  }
+  let input UserSubmission = UserSubmission{name: name, bonus: bonus}
 
   let note string, readErr error = io.readFile("examples/projects/io_basics/input.txt")
-  assert(readErr == nil, "read input.txt")
+  if readErr != nil {
+    print("read input.txt failed")
+    return 1
+  }
+  if len(note) > 4611686018427387903 || len(input.name) > 4611686018427387903 {
+    return 1
+  }
   let writeErr error = io.writeFile("examples/projects/io_basics/copy.txt", note + "\n" + input.name)
-  assert(writeErr == nil, "write copy.txt")
+  if writeErr != nil {
+    print("write copy.txt failed")
+    return 1
+  }
 
   let cells list[string], csvReadErr error = csv.read("examples/projects/io_basics/input.csv", 2)
-  assert(csvReadErr == nil, "read input.csv")
+  if csvReadErr != nil {
+    print("read input.csv failed")
+    return 1
+  }
+  if len(cells) > 1073741822 {
+    return 1
+  }
   append(cells, input.name)
   append(cells, "interactive")
   let csvWriteErr error = csv.write("examples/projects/io_basics/output.csv", cells, 2)
-  assert(csvWriteErr == nil, "write output.csv")
+  if csvWriteErr != nil {
+    print("write output.csv failed")
+    return 1
+  }
 
   print("hello ", input.name)
   print(input.bonus + 1)

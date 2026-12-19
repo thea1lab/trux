@@ -9,7 +9,9 @@ import "time"
 // and the input row in the same order. relu is 1 for the hidden layers and 0
 // for the output layer; the softmax that would follow is not needed because
 // the highest logit is also the highest probability.
-kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, relu int) {
+kernel func dense(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, relu int)
+  ensures denseLayer(input, weight, bias, out, inDim, outDim, relu)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[oc]
@@ -17,7 +19,7 @@ kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bi
   let weightBase int = oc * inDim
 
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightBase + k] *input[base + k]
+    sum = sum + weight[weightBase + k] * input[base + k]
   }
 
   if relu == 1 && sum < 0.0 {
@@ -27,8 +29,12 @@ kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bi
   out[i] = sum
 }
 
-func main() int {
-  gpu.mount("model.txm")
+func main() int
+  ensures result == 0 || result == 1
+{
+  if !gpu.tryMount("model.txm", "w1 float 128 784, b1 float 128, w2 float 64 128, b2 float 64, w3 float 10 64, b3 float 10, test_images float 10000 784, test_labels int 10000, expected_predictions int 10000, expected_logits float 10000 10 | w1 float 8 784, b1 float 8, w2 float 4 8, b2 float 4, w3 float 10 4, b3 float 10, test_images float 2 784, test_labels int 2, expected_predictions int 2, expected_logits float 2 10") {
+    return 1
+  }
 
   let rows int = gpu.dim("test_images", 0)
   let features int = gpu.dim("test_images", 1)
@@ -45,11 +51,19 @@ func main() int {
   let h2 gpu.Buffer[float] = gpu.alloc(rows *hidden2)
   let logits gpu.Buffer[float] = gpu.alloc(rows *classes)
 
+  let dImages gpu.Buffer[float] = gpu.floats("test_images")
+  let dW1 gpu.Buffer[float] = gpu.floats("w1")
+  let dB1 gpu.Buffer[float] = gpu.floats("b1")
+  let dW2 gpu.Buffer[float] = gpu.floats("w2")
+  let dB2 gpu.Buffer[float] = gpu.floats("b2")
+  let dW3 gpu.Buffer[float] = gpu.floats("w3")
+  let dB3 gpu.Buffer[float] = gpu.floats("b3")
+
   // The whole test set, three launches: 784 -> hidden1 -> hidden2 -> classes.
   let started int = time.monotonicNanos()
-  gpu.launch1d(dense, rows *hidden1, gpu.floats("test_images"), gpu.floats("w1"), gpu.floats("b1"), h1, features, hidden1, 1)
-  gpu.launch1d(dense, rows *hidden2, h1, gpu.floats("w2"), gpu.floats("b2"), h2, hidden1, hidden2, 1)
-  gpu.launch1d(dense, rows *classes, h2, gpu.floats("w3"), gpu.floats("b3"), logits, hidden2, classes, 0)
+  gpu.launch1d(dense, rows *hidden1, dImages, dW1, dB1, h1, features, hidden1, 1)
+  gpu.launch1d(dense, rows *hidden2, h1, dW2, dB2, h2, hidden1, hidden2, 1)
+  gpu.launch1d(dense, rows *classes, h2, dW3, dB3, logits, hidden2, classes, 0)
   gpu.sync()
 
   let scores []float = make([]float, rows *classes)

@@ -9,30 +9,42 @@ type ItemRow struct {
   qty string
 }
 
-func main() int {
+func main() int
+  ensures result == 0 || result == 1
+{
   let cells list[string], readErr error = csv.read("examples/projects/csv_quoting/items.csv", 3)
-  assert(readErr == nil, "read items.csv")
+  if readErr != nil {
+    print("read items.csv failed")
+    return 1
+  }
+  if len(cells) < 3 {
+    return 1
+  }
   let rows int = len(cells) / 3
   print(rows, " rows, header: ", cells[0], " ", cells[1], " ", cells[2])
 
-  let items list[ItemRow] = list[ItemRow]{}
-  for let row int = 1; row < rows; row = row + 1 {
-    let note string = cells[row * 3 + 1]
-    if note == "" {
-      note = "(empty)"
+  // The third cell completes the row. Both preceding indices are now valid.
+  for let i, qty in cells {
+    if i >= 5 && i % 3 == 2 {
+      let item ItemRow = ItemRow{name: cells[i - 2], note: cells[i - 1], qty: qty}
+      if item.note == "" {
+        print(item.name, ": (empty) x", item.qty)
+      } else {
+        print(item.name, ": ", item.note, " x", item.qty)
+      }
     }
-    append(items, ItemRow{name: cells[row *3], note: note, qty: cells[row *3 + 2]})
-  }
-
-  for let i int = 0; i < len(items); i = i + 1 {
-    let item ItemRow = items[i]
-    print(item.name, ": ", item.note, " x", item.qty)
   }
 
   let writeErr error = csv.write("examples/projects/csv_quoting/out.csv", cells, 3)
-  assert(writeErr == nil, "write out.csv")
+  if writeErr != nil {
+    print("write out.csv failed")
+    return 1
+  }
   let contents string, fileErr error = io.readFile("examples/projects/csv_quoting/out.csv")
-  assert(fileErr == nil, "read out.csv")
+  if fileErr != nil {
+    print("read out.csv failed")
+    return 1
+  }
   print(contents)
 
   return 0

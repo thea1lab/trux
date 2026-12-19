@@ -1,20 +1,30 @@
 package main
 
-func replaceList(mut xs list[[]int], val int) int {
+func replaceList(mut xs list[[]int], val int) int
+  requires len(xs) == 1
+  ensures result == val
+{
   let buf []int = make([]int, 16384)
   buf[0] = val
   xs[0] = buf
-  return 0
+  return xs[0][0]
 }
 
-func replaceMap(mut m map[string][]int, val int) int {
+func replaceMap(mut m map[string][]int, val int) int
+  requires len(m) <= 32
+  ensures result == val
+{
   let buf []int = make([]int, 16384)
   buf[0] = val
   m["k"] = buf
-  return 0
+  return m["k"][0]
 }
 
-func worker(round int) int {
+func worker(round int) int
+  requires round >= 0
+  requires round <= 63
+  ensures result == round + 7 + (round + 7)
+{
   let xs list[[]int] = list[[]int]{make([]int, 1)}
   let m map[string][]int = make(map[string][]int)
   m["k"] = make([]int, 1)
@@ -25,7 +35,9 @@ func worker(round int) int {
   return xs[0][0] + m["k"][0]
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let total int = 0
   for let r int = 0; r < 64; r = r + 1 {
     total = total + worker(r)

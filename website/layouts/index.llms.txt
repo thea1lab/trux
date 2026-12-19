@@ -5,7 +5,7 @@
 {{- end -}}
 # Trux
 
-> Trux is a small, Go-inspired programming language that compiles to C, and to CUDA for GPU kernels. The compiler is written in Go. Source: https://github.com/thea1lab/trux
+> Trux is a Go-inspired language with mandatory mathematical proofs for function contracts. All builds check every loaded function before generating C. The compiler is written in Go. Source: https://github.com/thea1lab/trux
 
 ## Start here
 
@@ -13,6 +13,7 @@
 - [Complete manual]({{ (site.Home.OutputFormats.Get "llmsfull").Permalink }}) includes all the pages below. For a specific task, fetch just the relevant Markdown files.
 
 From the compiler repository root, run `go build -o bin/trux ./cmd/trux` and `./bin/trux run examples/hello.tx`. Expect `3`.
+Run `./bin/trux verify --all examples/projects/verified_scores/main.tx` to prove the contracts on typed Trux IR. All builds require proofs. See the verification status page for HTTP, CUDA and memory coverage.
 Use `./bin/trux test examples/greeting` to check the sample package. The repository also contains intentionally failing programs.
 
 ## Docs

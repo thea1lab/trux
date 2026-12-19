@@ -8,6 +8,7 @@ This folder contains editor and language tooling for Trux.
 
 - parse diagnostics for every `.tx` file
 - type diagnostics for single-file `main` programs
+- proof diagnostics for functions in the open document, including replayed counterexamples. Run `trux verify --all main.tx` to check every loaded function
 - document formatting through the same formatter used by `trux fmt`
 - keyword, type, builtin, local, function, struct, and standard-package completions
 - hover text for core language forms, functions, and standard-package calls
@@ -35,3 +36,13 @@ To use a custom language server location, set:
   "trux.languageServer.path": "/path/to/trux-lsp"
 }
 ```
+
+## Contract verification
+
+The editor uses the same Go verifier as the CLI. It formats each `requires`, `ensures`, `invariant` and `decreases` clause on a separate line. Every build requires a proof for every loaded function before generating C. The [correctness guarantee](../docs/CORRECTNESS.md) applies to typed IR.
+
+## Lean proof experiment
+
+Lean is optional. The CLI and editor run without it.
+
+[`tooling/lean-scorebook`](lean-scorebook/main.go) translates the scorebook's `capScore` function from typed Trux IR and asks Lean to prove that it clamps every integer to the range 0 through 100. See [Correctness in Trux](../docs/CORRECTNESS.md) for the experiment, its limits and how to run it.

@@ -14,11 +14,13 @@ import (
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/formatter"
+	"github.com/claudioscheer/trux/internal/ir"
 	"github.com/claudioscheer/trux/internal/language"
 	modules "github.com/claudioscheer/trux/internal/modules"
 	"github.com/claudioscheer/trux/internal/parser"
 	"github.com/claudioscheer/trux/internal/token"
 	semtypes "github.com/claudioscheer/trux/internal/types"
+	"github.com/claudioscheer/trux/internal/verify"
 )
 
 const (
@@ -265,10 +267,7 @@ func diagnosticsForDocuments(uri string, text string, documents map[string]strin
 
 	if len(program.Imports) == 0 || isTestFile(path) {
 		ensureMain(program)
-		if _, err := semtypes.Check(program); err != nil {
-			return []Diagnostic{diagnosticFromError(text, err)}
-		}
-		return nil
+		return checkDocument(path, text, program)
 	}
 
 	sources := documentSources(documents)
@@ -278,11 +277,25 @@ func diagnosticsForDocuments(uri string, text string, documents map[string]strin
 		return []Diagnostic{diagnosticFromError(text, err)}
 	}
 	ensureMain(result.Program)
-	if _, err := semtypes.Check(result.Program); err != nil {
+	return checkDocument(path, text, result.Program)
+}
+
+func checkDocument(path, text string, program *ast.Program) []Diagnostic {
+	info, err := semtypes.Check(program)
+	if err != nil {
 		return []Diagnostic{diagnosticFromError(text, err)}
 	}
-
-	return nil
+	typed, err := ir.Build(program, info)
+	if err != nil {
+		return []Diagnostic{diagnosticFromError(text, err)}
+	}
+	var diagnostics []Diagnostic
+	for _, r := range verify.Check(typed, verify.DefaultLimit).Results {
+		if r.Status != "proven" && r.Pos.File == path {
+			diagnostics = append(diagnostics, sourceDiagnostic(text, r.Pos, r.Status+": "+r.Reason))
+		}
+	}
+	return diagnostics
 }
 
 func isTestFile(path string) bool {
@@ -307,6 +320,7 @@ func prepareTestFile(program *ast.Program) error {
 			return fmt.Errorf("%s:%d:%d: test function %s must not return explicitly", fn.NamePos.File, fn.NamePos.Line, fn.NamePos.Column, fn.Name)
 		}
 		fn.ReturnType = ast.IntType
+		fn.Contracts = ast.TestPostcondition(fn.Pos)
 		retVal := &ast.IntLiteral{Start: fn.Body.End, Value: "0"}
 		fn.Body.Statements = append(fn.Body.Statements, &ast.ReturnStmt{
 			Start:  fn.Body.End,
@@ -395,6 +409,10 @@ func diagnosticFromError(text string, err error) Diagnostic {
 		message = typeErr.Msg
 	}
 
+	return sourceDiagnostic(text, pos, message)
+}
+
+func sourceDiagnostic(text string, pos token.Position, message string) Diagnostic {
 	start := positionFromToken(pos)
 	return Diagnostic{
 		Range: Range{

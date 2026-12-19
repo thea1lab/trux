@@ -1,2 +1,3 @@
-execute /tmp/trux-run-<id>/main: exit status 1
-trux runtime error: sleep milliseconds must be non-negative, got -5
+1 checked, 0 unchecked. Roots: main
+examples/errors/time_negative_sleep.tx:9:3: main contract unknown: sleep duration may be negative
+verification failed

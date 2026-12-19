@@ -26,7 +26,9 @@ import "time"
 // Each GPU thread handles one output pixel. pixel is the coordinate supplied
 // by gpu.launch1d. The thread maps that output row/column back to the input
 // row/column, then copies the three RGB channels together.
-kernel func rotateKernel(pixel int, input gpu.Buffer [int], output gpu.Buffer [int], width int, height int, outWidth int, turns int) {
+kernel func rotateKernel(pixel int, input gpu.Buffer[int], output gpu.Buffer[int], width int, height int, outWidth int, turns int)
+  ensures rotateRGB(input, output, width, height, outWidth, turns)
+{
   let row int = pixel / outWidth
   let col int = pixel - row * outWidth
   let sourceRow int = row
@@ -52,43 +54,22 @@ kernel func rotateKernel(pixel int, input gpu.Buffer [int], output gpu.Buffer [i
   output[dst + 2] = input[src + 2]
 }
 
-// checksum gives a small deterministic value to compare CPU and GPU buffers.
-// Rotation preserves the sum of all channel values, so this is only a quick
-// sanity check. The mismatch loop below is the stronger correctness check.
-func checksum(values []int) int {
-  let total int = 0
-
-  for let i int = 0; i < len(values); i = i + 1 {
-    total = total + values[i]
-  }
-
-  return total
-}
-
-// normalizeTurns accepts any integer and reduces it to 0, 1, 2, or 3 quarter
-// turns. This lets the example use `turns = 6` for the same result as `turns =
-// 2`, or `turns = -1` for the same result as `turns = 3`.
-func normalizeTurns(turns int) int {
-  let out int = turns
-
-  for out < 0 {
-    out = out + 4
-  }
-
-  for out >= 4 {
-    out = out - 4
-  }
-
-  return out
+// Normalize any signed integer without repeated addition or subtraction.
+func normalizeTurns(turns int) int
+  ensures result == (turns % 4 + 4) % 4
+{
+  return (turns % 4 + 4) % 4
 }
 
 // printSeconds prints elapsed nanoseconds as seconds with millisecond precision.
 //
 // Trux does not have numeric casts yet, so this keeps the formatting in integer
 // arithmetic and pads the millisecond part manually.
-func printSeconds(label string, nanos int) int {
+func printSeconds(label string, nanos int) int
+  ensures result == 0
+{
   let seconds int = nanos / 1000000000
-  let remainder int = nanos - seconds * 1000000000
+  let remainder int = nanos % 1000000000
   let millis int = remainder / 1000000
 
   if millis < 10 {
@@ -102,7 +83,9 @@ func printSeconds(label string, nanos int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0 || result == 1
+{
   let path string = "examples/projects/rotate_image/source.ppm"
 
   // Change this value to rotate by a different number of clockwise quarter
@@ -115,13 +98,14 @@ func main() int {
   let turns int = 1
   let normalizedTurns int = normalizeTurns(turns)
 
-  // The current first image API reads P3 PPM files. The project keeps the
-  // original JPEG beside this PPM copy, but Trux reads the PPM because it is a
-  // simple uncompressed RGB format.
-  let width int = image.width(path)
-  let height int = image.height(path)
-  let pixels []int, readErr error = image.readPpm(path)
-  assert(readErr == nil, "read ppm")
+  // Check the dimensions and pixels together in one read. Update these
+  // dimensions when replacing the bundled image.
+  let width int = 1280
+  let height int = 720
+  let pixels []int, readErr error = image.readPpmSized(path, width, height)
+  if readErr != nil {
+    return 1
+  }
 
   let pixelCount int = width * height
   let componentCount int = pixelCount * 3
@@ -188,10 +172,14 @@ func main() int {
     }
   }
 
+  gpu.free(dInput)
+  gpu.free(dOutput)
+  assert(mismatches == 0, "rotation mismatch")
+
   let writeCpuErr error = image.writePpm("examples/projects/rotate_image/rotated_cpu.ppm", cpuOut, outWidth, outHeight)
-  assert(writeCpuErr == nil, "write rotated_cpu.ppm")
+  if writeCpuErr != nil { return 1 }
   let writeGpuErr error = image.writePpm("examples/projects/rotate_image/rotated_gpu.ppm", gpuOut, outWidth, outHeight)
-  assert(writeGpuErr == nil, "write rotated_gpu.ppm")
+  if writeGpuErr != nil { return 1 }
 
   print("width ", width)
   print("height ", height)
@@ -199,14 +187,19 @@ func main() int {
   print("output height ", outHeight)
   print("turns ", turns)
   print("normalized turns ", normalizedTurns)
-  print("cpu checksum ", checksum(cpuOut))
-  print("gpu checksum ", checksum(gpuOut))
+  let cpuSum int = 0
+  for let i int = 0; i < componentCount; i += 1 {
+    cpuSum += cpuOut[i]
+  }
+  let gpuSum int = 0
+  for let i int = 0; i < componentCount; i += 1 {
+    gpuSum += gpuOut[i]
+  }
+  print("cpu checksum ", cpuSum)
+  print("gpu checksum ", gpuSum)
   print("mismatches ", mismatches)
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)
-
-  gpu.free(dInput)
-  gpu.free(dOutput)
 
   return 0
 }

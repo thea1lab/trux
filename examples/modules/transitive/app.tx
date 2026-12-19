@@ -7,14 +7,21 @@ pub type Status struct {
   score int
 }
 
-pub func message() string {
+pub func message() string
+  ensures result == "hello modules"
+{
   return text.prefix() + " modules"
 }
 
-pub func score() int {
+pub func score() int
+  ensures result == 42
+{
   return 40 + text.bonus()
 }
 
-pub func status() Status {
+pub func status() Status
+  ensures result.message == "hello modules"
+  ensures result.score == 42
+{
   return Status{message: message(), score: score()}
 }

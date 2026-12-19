@@ -7,27 +7,41 @@ type Snapshot struct {
 
 // Returning a parameter-backed slice is borrowed.
 // This is cheap and keeps the view tied to the caller's storage.
-func borrowedMiddle(xs []int) []int {
+func borrowedMiddle(xs []int) []int
+  requires len(xs) >= 3
+  requires len(xs) <= 32
+  ensures len(result) == 2 && result[0] == xs[1] && result[1] == xs[2]
+{
   return xs[1:3]
 }
 
 // `clone` makes the returned slice owned.
 // Use it when the caller should not observe later changes through the view.
-func ownedMiddle(xs []int) []int {
+func ownedMiddle(xs []int) []int
+  requires len(xs) >= 3
+  requires len(xs) <= 32
+  ensures len(result) == 2 && result[0] == xs[1] && result[1] == xs[2]
+{
   return clone(xs[1:3])
 }
 
 // Local arrays use function-frame memory.
 // Returning a slice of local frame memory copies the selected elements into
 // the result arena so the returned value remains valid after the call.
-func scratchMiddle() []int {
+func scratchMiddle() []int
+  ensures len(result) == 2 && result[0] == 20 && result[1] == 30
+{
   let xs [4]int = [4]int{10, 20, 30, 40}
   return xs[1:3]
 }
 
 // Ordinary parameter collections are read-only inside the callee.
 // Clone first when the caller should receive an edited owned copy.
-func cloneThenEdit(xs []int) []int {
+func cloneThenEdit(xs []int) []int
+  requires len(xs) >= 1
+  requires len(xs) <= 32
+  ensures len(result) == len(xs) && result[0] == 42
+{
   let owned []int = clone(xs[:])
   owned[0] = 42
   return owned
@@ -35,7 +49,9 @@ func cloneThenEdit(xs []int) []int {
 
 // A local clone allocates into the function frame.
 // Returning it copies the frame-owned data into the result arena.
-func frameLocalClone() []int {
+func frameLocalClone() []int
+  ensures len(result) == 3 && result[0] == 7 && result[2] == 9
+{
   let xs [3]int = [3]int{7, 8, 9}
   let ys []int = clone(xs[:])
   return ys
@@ -44,7 +60,9 @@ func frameLocalClone() []int {
 // Local lists and string concatenations use scratch memory.
 // Returning the list clones it into the result arena, including deep copies of
 // string elements.
-func builtWords() list[string] {
+func builtWords() list[string]
+  ensures len(result) == 2 && result[0] == "ab" && result[1] == "cd"
+{
   let words list[string] = list[string]{}
   append(words, "a" + "b")
   append(words, "c" + "d")
@@ -52,7 +70,9 @@ func builtWords() list[string] {
 }
 
 // `new(T)` allocates on the heap so the returned pointer outlives the call frame.
-func newSnapshot(label string, initial int) *Snapshot {
+func newSnapshot(label string, initial int) *Snapshot
+  ensures result.label == label && len(result.scores) == 1
+{
   let snap *Snapshot = new(Snapshot)
   snap.label = label
   snap.scores = make(map[string]int)
@@ -60,13 +80,16 @@ func newSnapshot(label string, initial int) *Snapshot {
   return snap
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let xs [4]int = [4]int{1, 2, 3, 4}
   let borrowed []int = borrowedMiddle(xs[:])
   let owned []int = ownedMiddle(xs[:])
 
   // The borrowed view observes the later mutation. The clone does not.
   xs[1] = 99
+  assert(borrowed[0] == 99 && owned[0] == 2, "view and clone")
   print(borrowed[0], " ", owned[0])
 
   let scratch []int = scratchMiddle()
@@ -85,6 +108,7 @@ func main() int {
   let original *Snapshot = newSnapshot("run-1", 10)
   let backup Snapshot = clone(*original)
   original.scores["base"] = 50
+  assert(original.scores["base"] == 50 && backup.scores["base"] == 10, "independent maps")
   print(original.label, " ", original.scores["base"], " ", backup.scores["base"])
 
   return 0

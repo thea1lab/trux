@@ -1,0 +1,299 @@
+package certificate
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"strconv"
+
+	"github.com/claudioscheer/trux/internal/ast"
+	"github.com/claudioscheer/trux/internal/ir"
+)
+
+// A nonconstant term is exactly the original input on the current row.
+// Arithmetic requires singleton operands. In particular, endpoint tests
+// never stand in for a proof of nonlinear arithmetic.
+type term struct{ low, high int64 }
+type env map[string]term
+type machine struct {
+	functions map[string]*ir.Func
+	fuel      int
+	depth     int
+}
+
+var errSplit = errors.New("split the input interval")
+
+type rejection struct{ error }
+
+func reject(msg string)     { panic(rejection{errors.New(msg)}) }
+func constant(n int64) term { return term{n, n} }
+func boolean(b bool) term {
+	if b {
+		return constant(1)
+	}
+	return constant(0)
+}
+func (t term) number() int64 {
+	if t.low != t.high {
+		panic(rejection{errSplit})
+	}
+	return t.low
+}
+func (m *machine) tick() {
+	m.fuel--
+	if m.fuel < 0 {
+		reject("certificate work limit exceeded")
+	}
+}
+
+func newMachine(p *ir.Program) (*machine, error) {
+	m := &machine{functions: map[string]*ir.Func{}, fuel: 2000000}
+	if len(p.Kernels) > 0 {
+		return nil, fmt.Errorf("kernels outside certificate rules")
+	}
+	for _, f := range p.Functions {
+		if f.Kernel || m.functions[f.Name] != nil || len(f.Params) > 1 || f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType {
+			return nil, fmt.Errorf("%s: certificate requires a scalar function with at most one parameter", f.Name)
+		}
+		for _, arg := range f.Params {
+			if arg.Mutable || arg.Type != ast.IntType && arg.Type != ast.BoolType {
+				return nil, fmt.Errorf("%s: unsupported parameter", f.Name)
+			}
+		}
+		post := false
+		for _, cl := range f.Contracts {
+			if cl.Kind == "ensures" {
+				post = true
+			} else if cl.Kind != "requires" || f.Name == "main" {
+				return nil, fmt.Errorf("%s: invalid contract", f.Name)
+			}
+		}
+		if !post {
+			return nil, fmt.Errorf("%s: missing postcondition", f.Name)
+		}
+		m.functions[f.Name] = f
+	}
+	if main := m.functions["main"]; main == nil || len(main.Params) != 0 || main.ReturnType != ast.IntType {
+		return nil, fmt.Errorf("invalid main")
+	}
+	return m, nil
+}
+
+func (m *machine) evaluate(f *ir.Func, a, b int64) (row Row, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if r, ok := v.(rejection); ok {
+				err = r.error
+			} else {
+				panic(v)
+			}
+		}
+	}()
+	row.Low, row.High = a, b
+	var args []term
+	if len(f.Params) == 1 {
+		args = []term{{a, b}}
+	}
+	v, allowed := m.call(f, args)
+	switch {
+	case !allowed:
+		row.Kind = "excluded"
+	case v.low == v.high:
+		row.Kind = "constant"
+		row.Constant = v.low
+	case v == (term{a, b}):
+		row.Kind = "identity"
+	default:
+		reject("invalid symbolic result")
+	}
+	return row, nil
+}
+
+func (m *machine) call(f *ir.Func, args []term) (term, bool) {
+	if f == nil || len(f.Params) != len(args) || m.depth >= 128 {
+		reject("unsupported call or excessive call depth")
+	}
+	m.depth++
+	defer func() { m.depth-- }()
+	s := env{}
+	for i, arg := range args {
+		s[f.Params[i].Name] = arg
+	}
+	for _, cl := range f.Contracts {
+		if cl.Kind == "requires" && m.expr(s, cl.Condition).number() == 0 {
+			return term{}, false
+		}
+	}
+	v, returned := m.block(maps.Clone(s), f.Body)
+	if !returned {
+		reject("function fell through")
+	}
+	s["result"] = v
+	for _, cl := range f.Contracts {
+		if cl.Kind == "ensures" && m.expr(s, cl.Condition).number() != 1 {
+			reject("failed postcondition")
+		}
+	}
+	return v, true
+}
+
+func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
+	for _, stmt := range body {
+		m.tick()
+		switch x := stmt.(type) {
+		case *ir.LetStmt:
+			if len(x.Bindings) > 1 {
+				reject("tuple binding")
+			}
+			s[x.Name] = m.expr(s, x.Value)
+		case *ir.ReturnStmt:
+			if len(x.Values) > 1 {
+				reject("tuple return")
+			}
+			return m.expr(s, x.Value), true
+		case *ir.IfStmt:
+			branch := x.Then
+			if m.expr(s, x.Condition).number() == 0 {
+				branch = x.Else
+			}
+			if v, ok := m.block(maps.Clone(s), branch); ok {
+				return v, true
+			}
+		case *ir.AssertStmt:
+			if _, ok := x.Message.(*ir.StringLiteral); !ok || m.expr(s, x.Condition).number() != 1 {
+				reject("unsupported or failed assertion")
+			}
+		default:
+			reject(fmt.Sprintf("no certificate rule for %T", stmt))
+		}
+	}
+	return term{}, false
+}
+
+func (m *machine) expr(s env, e ir.Expr) term {
+	m.tick()
+	if e == nil || e.Type() != ast.IntType && e.Type() != ast.BoolType {
+		reject("non-scalar expression")
+	}
+	switch x := e.(type) {
+	case *ir.IntLiteral:
+		n, err := strconv.ParseInt(x.Value, 10, 64)
+		if err != nil {
+			reject("invalid integer")
+		}
+		return constant(n)
+	case *ir.BoolLiteral:
+		return boolean(x.Value)
+	case *ir.IdentExpr:
+		v, ok := s[x.Name]
+		if !ok {
+			reject("unbound identifier")
+		}
+		return v
+	case *ir.CallExpr:
+		args := make([]term, len(x.Args))
+		for i, arg := range x.Args {
+			args[i] = m.expr(s, arg)
+		}
+		v, ok := m.call(m.functions[x.Callee], args)
+		if !ok {
+			reject("call violates precondition")
+		}
+		return v
+	case *ir.UnaryExpr:
+		a := m.expr(s, x.Operand).number()
+		if x.Operator == "!" {
+			return boolean(a == 0)
+		}
+		if x.Operator == "-" {
+			return calculate("-", 0, a)
+		}
+	case *ir.BinaryExpr:
+		a := m.expr(s, x.Left)
+		if x.Operator == "&&" && a.number() == 0 {
+			return constant(0)
+		}
+		if x.Operator == "||" && a.number() == 1 {
+			return constant(1)
+		}
+		b := m.expr(s, x.Right)
+		switch x.Operator {
+		case "&&", "||":
+			return b
+		case "==", "!=":
+			if a == b {
+				return boolean(x.Operator == "==")
+			}
+			if a.high < b.low || b.high < a.low {
+				return boolean(x.Operator == "!=")
+			}
+		case "<":
+			return boolean(less(a, b))
+		case ">":
+			return boolean(less(b, a))
+		case "<=":
+			return boolean(!less(b, a))
+		case ">=":
+			return boolean(!less(a, b))
+		case "min", "max":
+			if a == b {
+				return a
+			}
+			if a.high <= b.low {
+				if x.Operator == "min" {
+					return a
+				}
+				return b
+			}
+			if b.high <= a.low {
+				if x.Operator == "min" {
+					return b
+				}
+				return a
+			}
+		default:
+			return calculate(x.Operator, a.number(), b.number())
+		}
+		panic(rejection{errSplit})
+	}
+	reject("unsupported expression")
+	return term{}
+}
+
+func less(a, b term) bool {
+	if a == b || a.low >= b.high {
+		return false
+	}
+	if a.high < b.low {
+		return true
+	}
+	panic(rejection{errSplit})
+}
+
+func calculate(op string, a, b int64) term {
+	x, y := big.NewInt(a), big.NewInt(b)
+	var n big.Int
+	switch op {
+	case "+":
+		n.Add(x, y)
+	case "-":
+		n.Sub(x, y)
+	case "*":
+		n.Mul(x, y)
+	case "/", "%":
+		if b == 0 {
+			reject("zero divisor")
+		}
+		n.Quo(x, y)
+		if op == "%" && n.IsInt64() {
+			n.Rem(x, y)
+		}
+	default:
+		reject("unsupported arithmetic")
+	}
+	if !n.IsInt64() {
+		reject("integer overflow")
+	}
+	return constant(n.Int64())
+}

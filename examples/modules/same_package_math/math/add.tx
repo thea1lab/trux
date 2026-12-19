@@ -7,10 +7,22 @@ pub type Pair struct {
   b int
 }
 
-pub func add(a int, b int) int {
+pub func add(a int, b int) int
+  requires a >= -1000000
+  requires a <= 1000000
+  requires b >= -1000000
+  requires b <= 1000000
+  ensures result == a + b
+{
   return a + b
 }
 
-pub func squareSum(p Pair) int {
+pub func squareSum(p Pair) int
+  requires p.a >= -1000000
+  requires p.a <= 1000000
+  requires p.b >= -1000000
+  requires p.b <= 1000000
+  ensures result == p.a *p.a + p.b *p.b
+{
   return math.square(p.a) + math.square(p.b)
 }

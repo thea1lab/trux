@@ -55,7 +55,7 @@ $ trux run examples/nested_slices.tx
 
 ## matrix_multiply_2x2
 
-Passing and returning `Matrix2x2` structs and `*Matrix2x2` pointers.
+Both implementations accept matrices by value and prove the exact formula for each output cell.
 
 {{< details summary="`examples/matrix_multiply_2x2.tx`" >}}
 

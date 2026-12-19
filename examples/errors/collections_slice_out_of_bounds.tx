@@ -1,6 +1,8 @@
 package main
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let xs [4]int = [4]int{1, 2, 3, 4}
   let end int = 9
   print(len(xs[2:end]))

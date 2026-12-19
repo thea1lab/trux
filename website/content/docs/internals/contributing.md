@@ -33,6 +33,8 @@ A new feature usually touches the stages in order:
 8. Documentation: the relevant page under `docs/guide/` or `docs/stdlib/`, [`docs/SPECS.md`](/docs/design-notes/specs/), and an example
    in `examples/` if it helps.
 
+When a change affects typed IR, check `internal/verify` as well. An operation without a sound proof rule must produce `unknown` on reachable paths. Test a valid implementation, a failing example and the arithmetic boundaries. Use `make verify` for the broader Linux suite and `make bench-verify` to measure cold checks.
+
 Use `trux run --debug` to inspect each stage while you work.
 
 ## Conventions
@@ -59,7 +61,7 @@ hugo --gc --minify  # production build into website/public/
 ```
 
 - Show files from `examples/` with the `include` shortcode, for example `{{</* include "examples/hello.tx" */>}}` or a
-  line range such as `{{</* include "examples/gpu_matrix_multiply.tx:15:23" */>}}`, so the site always shows the real
+  line range such as `{{</* include "examples/gpu_matrix_multiply.tx:15:25" */>}}`, so the site always shows the real
   files. Prefer that over copying code into a page.
 - The design notes in `docs/*.md` are published unchanged under "Design notes" by
   `website/content/docs/design-notes/_content.gotmpl`. Edit them where they are; add a new note to the list in that file.

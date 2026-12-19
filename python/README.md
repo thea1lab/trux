@@ -1,9 +1,9 @@
 # TXM tools
 
-`txm.py` reads and writes TXM1 files, the container `gpu.mount` loads. It is one
+`txm.py` reads and writes TXM1 files, the container `gpu.tryMount` loads. It is one
 file, it uses only the Python standard library, and it enforces the rules in
 [`docs/TXM.md`](../../docs/TXM.md) when writing. A bad tensor fails in Python
-with a name and a shape instead of failing at `gpu.mount` on a machine with a
+with a name and a shape instead of failing at `gpu.tryMount` on a machine with a
 GPU.
 
 numpy arrays are accepted when numpy is installed. The module never imports

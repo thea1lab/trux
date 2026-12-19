@@ -119,7 +119,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var hostOut bytes.Buffer
-	if err := runFile(&hostOut, hostFile); err != nil {
+	if err := runBackendFixture(&hostOut, hostFile); err != nil {
 		t.Fatalf("host LANG-04 run failed: %v", err)
 	}
 	if hostOut.String() != "42 60 3 2\n" {
@@ -166,7 +166,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var modOut bytes.Buffer
-	if err := runFile(&modOut, modMainPath); err != nil {
+	if err := runBackendFixture(&modOut, modMainPath); err != nil {
 		t.Fatalf("module const run failed: %v", err)
 	}
 	if modOut.String() != "19\n" {
@@ -179,7 +179,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var privOut bytes.Buffer
-	if err := runFile(&privOut, privMainPath); err == nil || !strings.Contains(err.Error(), "private constant") {
+	if err := runBackendFixture(&privOut, privMainPath); err == nil || !strings.Contains(err.Error(), "private constant") {
 		t.Fatalf("private const err = %v, want private constant error", err)
 	}
 
@@ -271,7 +271,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := runFile(&buf, f)
+			err := runBackendFixture(&buf, f)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
 			}
@@ -319,7 +319,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var gpuOut bytes.Buffer
-	if err := runFile(&gpuOut, gpuFile); err != nil {
+	if err := runBackendFixture(&gpuOut, gpuFile); err != nil {
 		t.Fatalf("GPU LANG-04 run failed: %v", err)
 	}
 	if gpuOut.String() != "gpu-lang04-ok\n" {
@@ -328,7 +328,7 @@ func main() int {
 
 	// Verify compile-time folded constant offset enables GPU affine independence proof.
 	var explainOut bytes.Buffer
-	if err := buildFileWithOptions(gpuFile, "", buildOptions{
+	if err := buildFileWithOptions(gpuFile, "", buildOptions{fixture: backendTestCase{},
 		ExplainGPU: true,
 		ExplainOut: &explainOut,
 	}); err != nil {

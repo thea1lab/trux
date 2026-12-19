@@ -11,6 +11,7 @@ type CallKind string
 
 const (
 	CallReadLine              CallKind = "readLine"
+	CallTryReadInt            CallKind = "tryReadInt"
 	CallReadInt               CallKind = "readInt"
 	CallReadFloat             CallKind = "readFloat"
 	CallReadBool              CallKind = "readBool"
@@ -27,6 +28,7 @@ const (
 	CallWriteCSV              CallKind = "writeCsv"
 	CallImageWidth            CallKind = "imageWidth"
 	CallImageHeight           CallKind = "imageHeight"
+	CallReadPPMSized          CallKind = "readPpmSized"
 	CallReadPPM               CallKind = "readPpm"
 	CallWritePPM              CallKind = "writePpm"
 	CallTimeNowUnixMillis     CallKind = "nowUnixMillis"
@@ -67,6 +69,7 @@ const (
 	CallGPULaunch1D           CallKind = "gpuLaunch1d"
 	CallGPULaunch2D           CallKind = "gpuLaunch2d"
 	CallGPUFrom               CallKind = "gpuFrom"
+	CallGPUTryMount           CallKind = "gpuTryMount"
 	CallGPUMount              CallKind = "gpuMount"
 	CallGPUWorkspaceFloat     CallKind = "gpuWorkspaceFloat"
 	CallGPUWorkspaceInt       CallKind = "gpuWorkspaceInt"
@@ -242,7 +245,13 @@ var packages = []Package{
 			},
 			{
 				Package:      "io",
-				Name:         "readInt",
+				Name:         "tryReadInt",
+				Kind:         CallTryReadInt,
+				ReturnType:   &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}},
+				ResultOrigin: ResultFrameOwned,
+				Detail:       "read an integer, returning an error for invalid input",
+			},
+			{Package: "io", Name: "readInt",
 				Kind:         CallReadInt,
 				ReturnType:   ast.IntType,
 				ResultOrigin: ResultOwned,
@@ -521,6 +530,15 @@ var packages = []Package{
 				Detail:       "read P3 PPM RGB pixels into a flat slice",
 			},
 			{
+				Package:      "image",
+				Name:         "readPpmSized",
+				Kind:         CallReadPPMSized,
+				Params:       []Param{{Name: "path", Type: ast.StringType}, {Name: "width", Type: ast.IntType}, {Name: "height", Type: ast.IntType}},
+				ReturnType:   &ast.TupleType{Types: []ast.Type{&ast.SliceType{Elem: ast.IntType}, ast.ErrorType}},
+				ResultOrigin: ResultFrameOwned,
+				Detail:       "read RGB pixels from a P3 PPM file with the specified dimensions",
+			},
+			{
 				Package: "image",
 				Name:    "writePpm",
 				Kind:    CallWritePPM,
@@ -546,6 +564,7 @@ var packages = []Package{
 			{Package: "gpu", Name: "free", Kind: CallGPUFree, Detail: "free a device buffer", StatementOnly: true, SignatureText: "gpu.free(device gpu.Buffer[T])"},
 			{Package: "gpu", Name: "sync", Kind: CallGPUSync, Detail: "synchronize the CUDA device", StatementOnly: true},
 			{Package: "gpu", Name: "from", Kind: CallGPUFrom, Detail: "allocate a device buffer and copy a host slice into it", SignatureText: "gpu.from(host []T) gpu.Buffer[T]"},
+			{Package: "gpu", Name: "tryMount", Kind: CallGPUTryMount, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "check a TXM1 model layout before uploading", SignatureText: "gpu.tryMount(path string, layout string) bool"},
 			{Package: "gpu", Name: "mount", Kind: CallGPUMount, Detail: "load a TXM1 model once and keep it on the device", StatementOnly: true, SignatureText: "gpu.mount(path string)"},
 			{Package: "gpu", Name: "workspaceFloat", Kind: CallGPUWorkspaceFloat, Detail: "declare a reused float workspace", StatementOnly: true, SignatureText: "gpu.workspaceFloat(name string, n int)"},
 			{Package: "gpu", Name: "workspaceInt", Kind: CallGPUWorkspaceInt, Detail: "declare a reused int workspace", StatementOnly: true, SignatureText: "gpu.workspaceInt(name string, n int)"},

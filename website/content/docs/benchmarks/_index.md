@@ -16,6 +16,10 @@ with 0.93% failed requests. [Read the results, inspect the source and rerun the 
 
 For local programs, start with [CPU and GPU timings](/docs/examples/performance-gpu/). The [runtime benchmarks](#runtime) measure memory use without a GPU.
 
+### Contract proof time
+
+Run `make bench-verify` from the repository root. The benchmark checks all 11 [scorebook contracts](/docs/guide/contracts/) and a separate program with 1,000 clamps plus its entry point. Each workload gets 20 warmups and 200 timed checks with `GOMAXPROCS=1`. Each check starts without saved proofs and must prove the expected number of functions. The median and p95 exclude parsing, type checking, IR construction and native compilation.
+
 ### Servers
 
 1. **[HTTP](/docs/benchmarks/http/)**: `wrk` against containerized servers at 1, 2, and 4 vCPUs. Plaintext, JSON, and on-disk SQLite.

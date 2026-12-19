@@ -12,6 +12,8 @@ they predate this site, so some of them use a terser style than the guide.
 | Note | Topic |
 | --- | --- |
 | [Language specification](/docs/design-notes/specs/) | the compact, complete reference for the current language |
+| [Mandatory proof coverage](/docs/design-notes/verification-status/) | passing builds and remaining work |
+| [Contract verification](/docs/internals/compilation/#verification) | how the compiler proves function contracts and replays counterexamples |
 | [Arenas](/docs/design-notes/arenas/) | the arena memory model, borrowed and owned returns, `mut`, and `clone` |
 | [Modules design](/docs/design-notes/modules/) | how imports and packages are loaded and merged, and the plan toward separate compilation |
 | [GPU design](/docs/design-notes/gpu/) | the CUDA model: device buffers, kernels, and launches |

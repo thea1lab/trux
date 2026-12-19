@@ -691,6 +691,29 @@ static RT_UNUSED rt_txm_tensor* rt_txm_find(rt_string name) {
     return NULL;
 }
 
+// Validation and upload consume the same parsed bytes. Check the exact
+// dimensions and bound all floating inputs, including rejection of NaN.
+static RT_UNUSED bool rt_txm_matches(const char* key, uint32_t dtype, double lo, double hi, uint32_t rank,
+                                     uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    rt_string name = RT_LIT(rt_string, (const uint8_t*)key, strlen(key));
+    rt_txm_tensor* t = rt_txm_find(name);
+    if (!t || t->dtype != dtype || t->rank != rank) return false;
+    uint64_t dims[4] = {a, b, c, d};
+    for (uint32_t i = 0; i < rank; i++) if (dims[i] != t->dims[i]) return false;
+    if (dtype == RT_TXM_DTYPE_FLOAT) {
+        double* data = (double*)t->host;
+        for (uint64_t i = 0; i < t->count; i++)
+            if (!(data[i] >= lo && data[i] <= hi)) return false;
+    }
+    return true;
+}
+
+static RT_UNUSED bool rt_txm_count_at(const char* key, uint64_t i, int64_t expected) {
+    rt_string name = RT_LIT(rt_string, (const uint8_t*)key, strlen(key));
+    rt_txm_tensor* t = rt_txm_find(name);
+    return t && t->dtype == RT_TXM_DTYPE_INT && i < t->count && ((int64_t*)t->host)[i] == expected;
+}
+
 // CUDA dim3 stores each dimension in 32 bits. Round up without overflowing int64.
 static RT_UNUSED uint32_t rt_gpu_launch_dim(int64_t extent, uint32_t block) {
     if (extent <= 0) rt_runtime_fail("gpu launch dimension must be positive");

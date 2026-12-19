@@ -24,5 +24,9 @@ PASS examples/projects/scorebook/scores.test.tx testTotalAndAverage
 5 passed, 0 failed
 ```
 
+## A bug the tests miss
+
+Change `score > 100` to `score > 98` in a copy of `scores.tx`. The five test inputs miss this bug. The [contract proof](/docs/guide/contracts/#break-the-contract) catches it before the tests run because 99 becomes 100.
+
 The package under test is the `scorebook` example in [Projects with IO](/docs/examples/projects-io/#scorebook). For
 the file naming rules, the assertion behavior, and the exit code, see [Testing](/docs/guide/testing/).

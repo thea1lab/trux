@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/lexer"
 	"github.com/claudioscheer/trux/internal/parser"
 	"github.com/claudioscheer/trux/internal/token"
@@ -12,11 +13,12 @@ import (
 const indent = "  "
 
 func Format(path string, src string) (string, error) {
-	if _, err := parser.ParseFile(path, src); err != nil {
+	program, err := parser.ParseFile(path, src)
+	if err != nil {
 		return "", err
 	}
 
-	formatted, err := formatSource(path, src)
+	formatted, err := FormatParsed(path, src, program)
 	if err != nil {
 		return "", err
 	}
@@ -28,7 +30,9 @@ func Format(path string, src string) (string, error) {
 	return formatted, nil
 }
 
-func formatSource(path string, src string) (string, error) {
+// FormatParsed reuses the loader's syntax tree for read-only checks.
+func FormatParsed(path string, src string, program *ast.Program) (string, error) {
+	src, clauses := splitContracts(path, src, program)
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\r", "\n")
 
@@ -39,7 +43,7 @@ func formatSource(path string, src string) (string, error) {
 
 	indentLevel := 0
 	out := make([]string, 0, len(lines))
-	for _, line := range lines {
+	for index, line := range lines {
 		code, comment := splitLineComment(line)
 		code = strings.TrimSpace(code)
 		comment = strings.TrimSpace(comment)
@@ -59,7 +63,13 @@ func formatSource(path string, src string) (string, error) {
 		formattedCode := ""
 		if code != "" {
 			var err error
-			formattedCode, err = formatCodeLine(path, code)
+			if clauses[index] {
+				keyword, rest, _ := strings.Cut(code, " ")
+				formattedCode, err = formatCodeLine(path, rest)
+				formattedCode = indent + keyword + " " + formattedCode
+			} else {
+				formattedCode, err = formatCodeLine(path, code)
+			}
 			if err != nil {
 				return "", err
 			}
@@ -690,4 +700,70 @@ func braceDelta(code string, leadingClosers int) int {
 	}
 
 	return open - close
+}
+
+// Split only at parsed clause and body boundaries. Preserve intervening
+// comments and avoid treating contextual keywords in the body as clauses.
+func splitContracts(path, src string, program *ast.Program) (string, map[int]bool) {
+	var out strings.Builder
+	var clauses map[int]bool
+	offset, line := 0, 0
+	boundary := func(end int) {
+		part := src[offset:end]
+		out.WriteString(part)
+		line += strings.Count(part, "\n")
+		if strings.TrimSpace(part[strings.LastIndexByte(part, '\n')+1:]) != "" {
+			out.WriteByte('\n')
+			line++
+		}
+		offset = end
+	}
+	var block func(ast.Block, []ast.Contract)
+	block = func(body ast.Block, contracts []ast.Contract) {
+		if len(contracts) > 0 && !contracts[0].Synthetic {
+			if clauses == nil {
+				clauses = make(map[int]bool)
+			}
+			for _, clause := range contracts {
+				boundary(clause.Pos.Offset)
+				clauses[line] = true
+				out.WriteString(clause.Kind + " ")
+				offset += len(clause.Kind)
+			}
+			boundary(body.Start.Offset)
+			out.WriteByte('{')
+			offset++
+			rest, _, _ := strings.Cut(src[offset:], "\n")
+			if code, _ := splitLineComment(rest); strings.TrimSpace(code) != "" {
+				out.WriteByte('\n')
+				line++
+			}
+		}
+		for _, stmt := range body.Statements {
+			switch t := stmt.(type) {
+			case *ast.ForStmt:
+				block(t.Body, t.Contracts)
+			case *ast.ForRangeStmt:
+				block(t.Body, nil)
+			case *ast.IfStmt:
+				block(t.Then, nil)
+				if t.Else != nil {
+					block(*t.Else, nil)
+				}
+			}
+		}
+		if len(contracts) > 0 && !contracts[0].Synthetic {
+			boundary(body.End.Offset)
+		}
+	}
+	for _, fn := range program.Functions {
+		if fn.Pos.File == path {
+			block(fn.Body, fn.Contracts)
+		}
+	}
+	if clauses == nil {
+		return src, nil
+	}
+	out.WriteString(src[offset:])
+	return out.String(), clauses
 }

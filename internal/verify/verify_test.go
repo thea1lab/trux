@@ -1,0 +1,245 @@
+package verify
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/claudioscheer/trux/internal/ir"
+	"github.com/claudioscheer/trux/internal/parser"
+	"github.com/claudioscheer/trux/internal/types"
+)
+
+func fixture(t testing.TB, src string) *ir.Program {
+	t.Helper()
+	p, err := parser.Parse("package main\n" + src + "\nfunc main() int ensures result == 0 { return 0 }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := types.Check(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := ir.Build(p, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prog
+}
+
+const clamp = `func capScore(score int) int
+ ensures result == min(100, max(0, score))
+{
+ if score > 100 { return 100 }
+ if score < 0 { return 0 }
+ return score
+}`
+
+func TestVerify(t *testing.T) {
+	const divide = "func divide(a int, b int) int requires b > 0 ensures result == a / b { return a / b }"
+	for _, tt := range []struct{ name, source, status, reason string }{
+		{"original", clamp, "proven", ""},
+		{"equivalent", strings.Replace(clamp, "> 100", "> 99", 1), "proven", ""},
+		{"regression", strings.Replace(clamp, "> 100", "> 98", 1), "disproven", "score = 99, result = 100, expected = 99"},
+		{"constant", "func f(x int) int ensures result == min(100, max(0, x)) { return 0 }", "disproven", "expected = 100"},
+		{"shadow", "func f(x int) int ensures result == x { if x > 0 { let x = 0 return x } return x }", "disproven", "expected = 1"},
+		{"predicate", "func f(x int) bool ensures result == (x > 0) { return x > 0 }", "proven", ""},
+		{"boolean", "func f(x bool) bool ensures result == x { if x { return true } return false }", "proven", ""},
+		{"early return", "func f(x int) int ensures result >= 0 { if x <= 0 { return 0 } return divide(100,x) }\n" + divide, "proven", ""},
+		{"unrestricted", "func f(x int) int ensures result >= 0 { return divide(100,x) }\n" + divide, "disproven", "precondition"},
+		{"overflow", "func f(x int) int ensures result >= 0 { return capScore(x+1) }\n" + clamp, "disproven", "x = 9223372036854775807"},
+		{"guarded zero", "func f(x int) bool ensures result { return x == 0 || 100 / x <= 100 }", "proven", ""},
+		{"negative one", "func f(x int) int requires x != 0 ensures result <= 0 { return -9223372036854775808 / x }", "disproven", "overflow"},
+		{"short circuit", "func f(x int) bool ensures result { return x <= 0 || 100 / x >= 0 }", "proven", ""},
+		{"assert", "func f(x int) int ensures result == x { assert(x > 0, \"positive\") return x }", "disproven", "assertion"},
+		{"empty", "func f(x int) int requires x > 2 requires x < 3 ensures result == 1 { return 1 }", "unknown", "contradictory"},
+		{"loop", "func f(x int) int ensures result == 1 { for x > 0 { x = x - 1 } return 1 }", "unknown", "loop"},
+		{"recursion", "func f(x int) int ensures result == 1 { return f(x) }", "unknown", "recursive"},
+		{"unused", "func f() int { return 1 }", "unknown", "missing ensures"},
+		{"arithmetic", "func f(x int) int requires x < 100 ensures result == x + 1 { return x + 1 }", "proven", ""},
+		{"unrelated", "func f(x int,y int) int ensures result == y { return x }", "disproven", "expected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report := Check(fixture(t, tt.source), DefaultLimit)
+			r := report.Results[0]
+			if r.Status != tt.status || !strings.Contains(r.Reason, tt.reason) || report.Passed() != (tt.status == "proven") {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestBudgetAndSelection(t *testing.T) {
+	p := fixture(t, clamp)
+	if r := Check(p, 1); r.Passed() || !strings.Contains(r.Results[0].Reason, "limit") {
+		t.Fatal(r)
+	}
+	for _, fn := range p.Functions {
+		fn.Contracts = nil
+	}
+	if r := Check(p, DefaultLimit); r.Passed() || r.Unchecked != 0 || r.Checked != 2 {
+		t.Fatal(r)
+	}
+}
+
+func TestArithmeticExtremes(t *testing.T) {
+	for _, tt := range []struct {
+		op   string
+		x, y int64
+	}{
+		{"+", math.MaxInt64, 1}, {"-", math.MinInt64, 1}, {"*", math.MinInt64, -1}, {"*", -1, math.MinInt64},
+		{"/", math.MinInt64, -1}, {"%", math.MinInt64, -1}, {"/", 0, 0}, {"%", 1, 0},
+	} {
+		if _, err := arithmetic(tt.op, point(tt.x), point(tt.y)); err == "" {
+			t.Fatal(tt)
+		}
+	}
+}
+
+func TestSmallIntervals(t *testing.T) {
+	var ranges []value
+	for i := int64(-4); i <= 4; i++ {
+		for j := i; j <= 4; j++ {
+			ranges = append(ranges, value{lo: i, hi: j})
+		}
+	}
+	for _, a := range ranges {
+		for _, b := range ranges {
+			for _, op := range []string{"+", "-", "*", "/", "%", "<", "<=", "==", "!=", ">", ">="} {
+				var result value
+				if inverse[op] != "" {
+					result = compare(op, a, b)
+				} else {
+					var problem string
+					result, problem = arithmetic(op, a, b)
+					if problem != "" {
+						if (op != "/" && op != "%") || !b.contains(0) {
+							t.Fatal(problem)
+						}
+						continue
+					}
+				}
+				for x := a.lo; x <= a.hi; x++ {
+					for y := b.lo; y <= b.hi; y++ {
+						var n int64
+						if inverse[op] != "" {
+							n = bit(map[string]bool{"<": x < y, "<=": x <= y, ">": x > y, ">=": x >= y, "==": x == y, "!=": x != y}[op])
+							if n == 1 {
+								s := scope{{"x", a}, {"y", b}}
+								if !narrow(s, &ir.IdentExpr{Name: "x"}, op, b) || !s[0].v.contains(x) {
+									t.Fatalf("lost %d %s %d", x, op, y)
+								}
+							}
+						} else {
+							n = (&replay{}).calculate(op, x, y)
+						}
+						if !result.contains(n) {
+							t.Fatalf("%v %s %v excludes %d", a, op, b, n)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestLoopAndMemoryProofs(t *testing.T) {
+	const down = `func f(n int) int requires n >= 0 ensures result == 0 {
+ let left = n
+ for left > 0 invariant left >= 0 decreases left { left -= 1 }
+ return left
+ }`
+	for _, test := range []struct{ name, src, want string }{
+		{"inductive", down, ""},
+		{"base", strings.Replace(down, "left >= 0", "left > 0", 1), "not established"},
+		{"preservation", strings.Replace(down, "left > 0", "left >= 0", 1), "not preserved"},
+		{"progress", strings.Replace(down, "left -= 1", "left -= 0", 1), "strict decrease"},
+		{"measure", strings.Replace(down, "decreases left", "decreases -1", 1), "negative"},
+		{"missing", strings.Replace(down, "decreases left", "", 1), "decreases"},
+		{"counter shadow", strings.Replace(down, "left -= 1", "let left = 2 left -= 1", 1), "shadowed"},
+		{"writes after let", "func f() int ensures result == 0 { let x=0 if true { let a=1 let b=2 let c=3 x=a+b+c } return x }", "ensures"},
+		{"branch join", "func f(b bool) int ensures result == 1 { let x=1 if b { x=2 } return x }", "ensures"},
+		{"finite recursion", "func f(n int) int requires n>=0 requires n<=8 ensures result == n { if n==0 {return 0} return 1+f(n-1) }", ""},
+		{"recursive cycle", "func f(n int) int requires n>=0 requires n<=8 ensures result == n {return f(n)}", "recursive"},
+		{"lookup", "func f(i int) int requires i>=0 requires i<2 ensures result>0 {let a=[2]int{1,2} return a[i]}", ""},
+		{"upper", "func f() int ensures result>=0 {let a=[2]int{1,2} return a[2]}", "bounds"},
+		{"lower", "func f() int ensures result>=0 {let a=list[int]{1} return a[-1]}", "bounds"},
+		{"make", "func f() int ensures result==0 { let a=make([]int,3) return a[2] }", ""},
+		{"slice", "func f() int ensures result==1 { let a=list[int]{0} let b=a[:] b[0]=1 return a[0] }", ""},
+		{"stale alias", "func f() int ensures result==0 { let a=list[int]{0} let b=a[:] b[0]=1 return a[0] }", "ensures"},
+		{"bad slice", "func f() int ensures result==0 { let a=list[int]{0} let b=a[1:0] return 0 }", "bounds"},
+		{"range", "func f() int ensures result==8 { let a=list[int]{1,2} let sum=0 for let i,x in a { sum+=x a[1]=7 } return sum }", ""},
+		{"pointer", "func f() int ensures result==4 {let x=1 let p *int=&x if true { *p=4 } return x}", ""},
+		{"pointer alias", "func f() int ensures result==1 {let x=1 let p *int=&x x=2 return *p}", "ensures"},
+		{"record", "type Pair struct { x int } func f(p Pair) Pair requires p.x>0 ensures result.x>0 {return Pair{x:p.x}}", ""},
+		{"record copy", "type Pair struct { x int } func f() int ensures result==1 {let a=Pair{x:1} let b=a b.x=2 return a.x}", ""},
+		{"same length", "func f() bool ensures result { return \"ab\" == \"cd\" }", "ensures"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := Check(fixture(t, test.src), DefaultLimit)
+			if r.Passed() != (test.want == "") || !strings.Contains(r.Results[0].Reason, test.want) {
+				t.Fatalf("%+v", r.Results[0])
+			}
+		})
+	}
+}
+
+func TestCollectionContracts(t *testing.T) {
+	const sum = `func sum(xs list[int]) int
+ requires len(xs)<=4 requires allBetween(xs,0,10)
+ ensures result>=0 ensures result<=len(xs)*10 {
+ let total=0
+ for let x in xs {total+=x}
+ return total
+ }`
+	for _, tc := range []struct{ name, src, reason string }{
+		{"sum", sum, ""},
+		{"unconstrained cells", strings.Replace(sum, "requires allBetween(xs,0,10)", "", 1), "ensures"},
+		{"length coverage", strings.Replace(sum, "result<=len(xs)*10", "result<=39", 1), "ensures"},
+		{"empty input", "func f(xs []int) int requires len(xs)<=2 ensures result==xs[0] {return xs[0]}", "bounds"},
+		{"contradiction", "func f(xs []int) int requires len(xs)<=2 requires len(xs)>2 ensures result==0 {return 0}", "satisfiable"},
+		{"index", "func f(xs [2]int) int ensures result==xs[1] {return xs[1]}", ""},
+		{"bad call", "func f() int ensures result>0 {return sum(list[int]{11})}\n" + sum, "requires"},
+		{"append", "func f() int ensures result==4 {let a=list[int]{3} append(a,4) return a[1]}", ""},
+		{"clone", "func f() int ensures result==3 {let a=list[int]{3} let b=clone(a) b[0]=4 return a[0]}", ""},
+		{"map", "func f() int ensures result==4 {let m=make(map[string]int) m[\"x\"]=4 return m[\"x\"]}", ""},
+		{"absent", "func f() int ensures result==0 {let m=make(map[string]int) return m[\"x\"]}", "key present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check(fixture(t, tc.src), DefaultLimit)
+			if r.Passed() != (tc.reason == "") || !strings.Contains(r.Results[0].Reason, tc.reason) {
+				t.Fatalf("%+v", r.Results[0])
+			}
+		})
+	}
+}
+
+func TestMemoryBackedges(t *testing.T) {
+	const churn = `func f() int ensures result==0 {
+ let m=make(map[int]int)
+ for let i=0; i<2000000; i+=1
+ invariant i>=0 invariant i<=2000000 invariant len(m)==0 decreases 2000000-i {
+ m[i]=i delete(m,i)
+ }
+ return len(m)
+ }`
+	for _, tc := range []struct{ name, src, reason string }{
+		{"restore", churn, ""},
+		{"wrong key", strings.Replace(churn, "delete(m,i)", "delete(m,i+1)", 1), "deleted key"},
+		{"leak", strings.Replace(churn, "delete(m,i)", "", 1), "backedge"},
+		{"list alias", "func f() int ensures result==2 {let a=list[int]{1} let b=a append(b,2) return a[1]}", ""},
+		{"append invalidates view", "func f() int ensures result==0 {let a=list[int]{1} let b=a[:] append(a,2) return 0}", "live view"},
+		{"row bounds", "func f() int ensures result==0 {let a=list[list[int]]{list[int]{1}} append(a[1],2) return 0}", "bounds"},
+		{"row alias", "func f() int ensures result==1 {let a=list[list[int]]{list[int]{1}} let b=a[0] append(a[0],2) return len(b)}", "alias"},
+		{"bytes", "func f() string ensures result==\"ru\" {let a=\"trux\" return a[1:3]}", ""},
+		{"bytes out of range", "func f() string ensures result==\"\" {let a=\"trux\" return a[4]}", "bounds"},
+		{"struct pointer", "type Pair struct { x int } func f() int ensures result==2 {let a=Pair{x:1} let p *Pair=&a p.x+=1 return a.x}", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check(fixture(t, tc.src), DefaultLimit)
+			if r.Passed() != (tc.reason == "") || !strings.Contains(r.Results[0].Reason, tc.reason) {
+				t.Fatalf("%+v", r.Results[0])
+			}
+		})
+	}
+}

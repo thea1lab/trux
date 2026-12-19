@@ -1,3 +1,4 @@
-execute /tmp/trux-run-<id>/main: exit status 1
-trux runtime error: integer division by zero
-  at operators_divide_by_zero.tx:4
+2 checked, 0 unchecked. Roots: average, main
+examples/errors/operators_divide_by_zero.tx:6:3: average contract disproven: possible zero divisor in /: total = 0, count = 0, zero divisor in /
+examples/errors/operators_divide_by_zero.tx:12:3: main contract unknown: unproven callee average
+verification failed

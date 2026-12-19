@@ -5,7 +5,9 @@ type Item struct {
   count int
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // Arrays have fixed length and store scalar elements.
   let xs [3]int = [3]int{1, 2, 3}
   print(len(xs))

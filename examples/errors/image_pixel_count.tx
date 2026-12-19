@@ -1,12 +1,13 @@
 package main
 
 import "image"
-import "errors"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let pixels []int = make([]int, 5)
   let err error = image.writePpm("tiny.ppm", pixels, 2, 1)
-  assert(err == nil, errors.message(err))
+  assert(err == nil, "expected success")
   return 0
 }
 

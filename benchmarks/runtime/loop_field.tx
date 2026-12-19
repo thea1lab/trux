@@ -4,7 +4,9 @@ type State struct {
   total int
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let s State = State{total: 0}
   for let i int = 0; i < 128; i = i + 1 {
     let buf []int = make([]int, 131072)

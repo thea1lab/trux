@@ -8,7 +8,7 @@ The trained model is `weights.txm`. That file is binary. `examples/projects/digi
 python3 examples/projects/digits_server/export_svm.py --output benchmarks/digits/weights.txm
 ```
 
-The harness copies `weights.txm` to `digits.txm` for `gpu.mount` and deletes the copy when the run ends. `digits.txm` is gitignored.
+The harness copies `weights.txm` to `digits.txm` for `gpu.tryMount` and deletes the copy when the run ends. `digits.txm` is gitignored. The layout pins all ten class counts and the 519 support vectors. Update the layout and recheck the proof when replacing the export.
 
 A request copies the 64 floats into that worker's workspace, launches the RBF kernel, and finishes on the `io_uring` loop. The worker does not load the file again and does not allocate the weights again.
 

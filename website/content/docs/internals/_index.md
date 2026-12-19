@@ -11,6 +11,7 @@ Trux.
 
 - **[Compiling to C and CUDA](/docs/internals/compilation/)**: what happens to a `.tx` file, stage by stage, and what the generated C
   and CUDA look like.
+- [Contract verification](/docs/internals/compilation/#verification) explains what Trux proves before C generation.
 - **[Codebase tour](/docs/internals/architecture/)**: how the Go repository is organized and where each stage lives.
 - **[Contributing](/docs/internals/contributing/)**: building, testing, and the conventions to follow when you change the compiler or
   these docs.
@@ -31,7 +32,9 @@ flowchart TD
         T --> I["ir.Build<br/>(internal/ir)"]
     end
     subgraph Back end
-        I --> G["codegen C<br/>(internal/codegen/c)"]
+        I --> V["verify.Check<br/>(internal/verify)"]
+        V -- proven --> G["codegen C<br/>(internal/codegen/c)"]
+        V -- otherwise --> STOP["Stop"]
         R["runtime headers<br/>(internal/runtime/c)"] --> W
         G --> W["write .c or .cu<br/>plus headers"]
         W --> CC["cc / $CC<br/>or nvcc / $NVCC"]

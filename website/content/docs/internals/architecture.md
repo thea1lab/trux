@@ -10,7 +10,7 @@ The compiler is a Go module, `github.com/claudioscheer/trux`, with one third-par
 
 ```text
 trux/
-├── cmd/trux/                 the trux command: run, build, emit-c, fmt, test
+├── cmd/trux/                 the trux command: run, build, emit-c, fmt, test, verify
 ├── internal/
 │   ├── token/                token types, keywords, and source positions
 │   ├── lexer/                source text -> tokens
@@ -20,6 +20,7 @@ trux/
 │   ├── stdlib/               signatures of the io, csv, image, time, and http packages
 │   ├── types/                type checker and ownership-origin analysis
 │   ├── ir/                   typed intermediate representation
+│   ├── verify/               contract proofs and concrete counterexample replay
 │   ├── codegen/c/            C and CUDA code generator
 │   ├── runtime/c/            the C runtime headers, embedded as Go strings
 │   ├── formatter/            source formatter used by trux fmt and the language server
@@ -38,11 +39,13 @@ trux/
 | File | Responsibility |
 | --- | --- |
 | `main.go`, `root.go` | entry point and the root Cobra command (`trux --version` reads `internal/language.Version`) |
-| `compile.go` | the pipeline: `modules.Load` → `types.Check` → `ir.Build` → `codegen.GenerateWithOptions`; writing generated files; invoking `cc`/`nvcc`; running executables |
+| `compile.go` | the pipeline: `modules.Load` → `types.Check` → `ir.Build` → mandatory contract verification → `codegen.GenerateWithOptions`; writing generated files; invoking `cc`/`nvcc`; running executables |
 | `run.go` | `trux run`, and formatting compile errors with file, line, column, and source context |
-| `build.go` | `trux build -o` |
+| `build.go` | `trux build [--verified] -o` |
+| `certificate.go` | `trux check-proof [--native]` and certificate export |
+| `verify.go` | `trux verify [--all] [--json]`, formatting checks and proof reports |
 | `emit_c.go` | `trux emit-c --out-dir` |
-| `fmt.go` | `trux fmt [-r]` |
+| `fmt.go` | `trux fmt [--check] [-r]` |
 | `test.go` | `trux test`: discovers `.test.tx` files, builds one harness program per test, and reports results |
 | `debug.go` | `--debug` phase dumps (tokens, AST JSON, types, IR JSON, C) |
 
@@ -68,6 +71,7 @@ trux/
   origins, resolved calls, and per-builtin side tables. Kernel bodies are checked by separate functions
   (`checkKernelFunc`, `checkKernelStmt`, `checkKernelExpr`).
 - **`internal/ir`** (`ir.Build`) turns AST + `Info` into typed IR nodes that are convenient for code generation.
+- **`internal/verify`** checks contracts and safety obligations on the typed IR. [See the proof step](/docs/internals/compilation/#verification) for its rules and limits.
 
 ## Back end
 
@@ -98,6 +102,8 @@ Every package has Go tests next to it (`*_test.go`). Notable ones:
 
 | Tests | What they cover |
 | --- | --- |
+| `internal/verify/verify_test.go` | Interval rules, arithmetic boundaries, calls, counterexamples and work limits |
+| `cmd/trux/verify_test.go` | Strict builds, imported files, proof erasure and native execution |
 | `cmd/trux/run_test.go` | end-to-end: compiles and runs programs (including many files in `examples/`) and checks their output |
 | `cmd/trux/test_test.go` | the `trux test` runner |
 | `internal/codegen/c/c_test.go` | shape of the generated C |

@@ -2,6 +2,9 @@
      appears with enableGitInfo off and on the design-note pages (see partials/docs/gitinfo.html). */ -}}
 {{ define "main" }}
     {{ partial "docs/page-markdown-actions.html" . }}
+    {{ if ne .RelPermalink "/docs/guide/contracts/" }}
+    <p class="alert alert-info"><strong>Proofs are mandatory.</strong> Some syntax examples omit contracts. See <a href="/docs/design-notes/verification-status/">which programs build</a> and what each proof covers. <a href="/docs/guide/contracts/">See the proof rules</a>.</p>
+    {{ end }}
     <!-- override Prism's default copy messages to 'empty'. Required by CSS styling.
          see: https://prismjs.com/plugins/copy-to-clipboard/#styling -->
     <div data-prismjs-copy="" data-prismjs-copy-success="" data-prismjs-copy-error="">

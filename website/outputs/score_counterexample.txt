@@ -1,0 +1,1 @@
+main.tx:7:5: capScore contract disproven: cannot prove ensures at line 4: score = 99, result = 100, expected = 99

@@ -6,12 +6,13 @@ file, and run in Trux. The whole 10,000-row test set is classified in three
 network with host loops and with the kernels, so the CPU and GPU timings use the
 same weights and the same value check.
 
-Running either program needs an NVIDIA GPU and `nvcc`, because `gpu.mount` is
-the only TXM reader. The CPU section of `bench.tx` launches no kernels. The
+Running either program needs an NVIDIA GPU and `nvcc`, because `gpu.tryMount` uploads the validated tensors. The CPU section of `bench.tx` launches no kernels. The
 export does not need a GPU.
 
 This is the end-to-end model example: real data, real weights, and the last
 layer's ten values for every test row that the program has to reproduce.
+
+The classifier proves both declared layouts, the two-row 8/4 fixture and the 10,000-row 128/64 export. The benchmark requires the large export. A missing or incompatible model returns status 1. The proof checks the dense layers and access bounds. The program checks prediction agreement and the 1e-9 tolerance when it runs.
 
 ## Run
 
@@ -135,8 +136,7 @@ compile path used to leave host code at `-O0`; the full-set CPU pass then took
 about 13 s, which overstated the GPU speedup. Both paths now pass the same
 optimization flag.
 
-The CPU half still needs `gpu.mount`, because it is the only TXM reader in Trux
-today. It therefore needs a CUDA build, but the timed CPU section launches no
+The CPU half still needs `gpu.tryMount` to upload the validated model. It therefore needs a CUDA build, but the timed CPU section launches no
 kernels. Mount is outside every timer.
 
 ## Tensor layout
@@ -161,7 +161,7 @@ exporter transposes.
 `main.tx` reads every size from the file with `gpu.dim`, including the hidden
 widths, so `sample.txm` can use an 8/4 network without changing the program.
 
-The pixels live in the same file as the weights because `gpu.mount` accepts one
+The pixels live in the same file as the weights because `gpu.tryMount` accepts one
 file per process, and a batched launch needs them on the device anyway. The
 exporter divides by 255 before writing, because that is what the model was
 trained on. Feeding raw 0 through 255 pixels to the same weights would produce

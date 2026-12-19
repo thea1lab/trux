@@ -5,11 +5,18 @@ type CellPos struct {
   col int
 }
 
-func cellAt(rows [][]float, pos CellPos) float {
-  return rows[pos.row][pos.col]
+func cellAt(row []float, col int) float
+  requires len(row) <= 32
+  requires col >= 0
+  requires col < len(row)
+  ensures result == row[col]
+{
+  return row[col]
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let rows [][]float = make([][]float, 3)
 
   rows[0] = make([]float, 1)
@@ -28,6 +35,9 @@ func main() int {
 
   let target CellPos = CellPos{row: 1, col: 0}
   print(len(rows[0]), " ", len(rows[1]), " ", len(rows[2]))
-  print(cellAt(rows, target), " ", cellAt(copied, target))
+  let original = cellAt(rows[target.row], target.col)
+  let edited = cellAt(copied[target.row], target.col)
+  assert(original == 2.5 && edited == 9.5, "clone must preserve the source row")
+  print(original, " ", edited)
   return 0
 }

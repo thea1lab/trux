@@ -16,10 +16,13 @@ type Pair struct {
 
 type Outer struct {
   items list[string]
-  saved []int
+  saved[]int
 }
 
-func buildDirectSlice(n int) []int {
+func buildDirectSlice(n int) []int
+  requires n == 8
+  ensures len(result) == n && result[7] == 14
+{
   let out []int = make([]int, n)
   for let i int = 0; i < n; i = i + 1 {
     out[i] = i * 2
@@ -27,37 +30,55 @@ func buildDirectSlice(n int) []int {
   return out
 }
 
-func buildCycle() *Node {
+func buildCycle() *Node
+  ensures result.value == 10 && result.label == "a1"
+{
   let a *Node = &Node{value: 10, label: "a" + "1", next: nil}
   let b *Node = &Node{value: 20, label: "b" + "2", next: a}
   a.next = b
   return a
 }
 
-func buildSharedPair() Pair {
+func buildSharedPair() Pair
+  ensures *result.first == 42 && *result.second == 42
+{
   let v int = 42
   let p *int = &v
   return Pair{first: p, second: p}
 }
 
-func pushDeep(mut items list[string], tag string) int {
+func pushDeep(mut items list[string], tag string) int
+  requires len(items) <= 32
+  requires len(tag) <= 1024
+  ensures result == len(items) + 1
+{
   let s string = "item-" + tag
   append(items, s)
-  return 0
+  return len(items)
 }
 
-func pushViaMiddle(mut items list[string], tag string) int {
-  let _ int = pushDeep(items, tag)
-  return 0
+func pushViaMiddle(mut items list[string], tag string) int
+  requires len(items) <= 32
+  requires len(tag) <= 1024
+  ensures result == len(items) + 1
+{
+  let size int = pushDeep(items, tag)
+  return size
 }
 
-func replaceWithAliasCheck(mut m map[string]string, key string, nextVal string) int {
+func replaceWithAliasCheck(mut m map[string]string, key string, nextVal string) int
+  requires len(m) <= 32
+  requires len(nextVal) <= 1024
+  ensures result == 0
+{
   let fresh string = "next-" + nextVal
   m[key] = fresh
   return 0
 }
 
-func nestedScopes() Outer {
+func nestedScopes() Outer
+  ensures len(result.items) == 4 && len(result.saved) == 8 && result.saved[7] == 14
+{
   let out Outer = Outer{items: list[string]{}, saved: make([]int, 0)}
   for let i int = 0; i < 4; i = i + 1 {
     for let j int = 0; j < 3; j = j + 1 {
@@ -74,7 +95,9 @@ func nestedScopes() Outer {
   return out
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let out Outer = nestedScopes()
   assert(len(out.items) == 4 && out.items[3] == "item-ok", "nested loop mut list append survives")
   assert(len(out.saved) == 8 && out.saved[7] == 14, "nested loop direct returned slice survives")

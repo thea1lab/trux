@@ -3,151 +3,20 @@ package main
 import "gpu"
 import "hostmath.tx"
 import "io"
-import "strings"
 import "time"
 
-// The Tiny Shakespeare model is trained only in Python. This program loads the
-// exported weights, checks every final-layer value against the Python
-// reference on both the CPU and GPU, then compares the generated text.
-//
-// The model is small enough to stay resident: the host copy used by the CPU
-// path and the device copy used by the GPU path both fit in a few megabytes.
-
-type HostModel struct {
-  tokEmb[]float
-  posEmb[]float
-  ln1G[]float
-  ln1B[]float
-  wq[]float
-  bq[]float
-  wk[]float
-  bk[]float
-  wv[]float
-  bv[]float
-  wo[]float
-  bo[]float
-  ln2G[]float
-  ln2B[]float
-  w1[]float
-  b1[]float
-  w2[]float
-  b2[]float
-  lnfG[]float
-  lnfB[]float
-  wout[]float
-  bout[]float
-  promptTokens[]int
-  expectedPromptLogits[]float
-  expectedStepLogits[]float
-  expectedTokens[]int
-  vocab string
-  prompt string
-  vocabSize int
-  blockSize int
-  layers int
-  heads int
-  width int
-  hidden int
-  promptLen int
-  genLen int
-  invWidth float
-  attnScale float
-  lnEps float
-}
-
-type DeviceModel struct {
-  tokEmb gpu.Buffer[float]
-  posEmb gpu.Buffer[float]
-  ln1G gpu.Buffer[float]
-  ln1B gpu.Buffer[float]
-  wq gpu.Buffer[float]
-  bq gpu.Buffer[float]
-  wk gpu.Buffer[float]
-  bk gpu.Buffer[float]
-  wv gpu.Buffer[float]
-  bv gpu.Buffer[float]
-  wo gpu.Buffer[float]
-  bo gpu.Buffer[float]
-  ln2G gpu.Buffer[float]
-  ln2B gpu.Buffer[float]
-  w1 gpu.Buffer[float]
-  b1 gpu.Buffer[float]
-  w2 gpu.Buffer[float]
-  b2 gpu.Buffer[float]
-  lnfG gpu.Buffer[float]
-  lnfB gpu.Buffer[float]
-  wout gpu.Buffer[float]
-  bout gpu.Buffer[float]
-  vocabSize int
-  layers int
-  heads int
-  width int
-  hidden int
-}
-
-type CpuScratch struct {
-  x[]float
-  xn[]float
-  q[]float
-  k[]float
-  v[]float
-  attn[]float
-  scores[]float
-  h[]float
-  logits[]float
-  promptLogits[]float
-  stepLogits[]float
-  tokens[]int
-  genTokens[]int
-}
-
-type DeviceScratch struct {
-  tokens gpu.Buffer[int]
-  x gpu.Buffer[float]
-  xn gpu.Buffer[float]
-  q gpu.Buffer[float]
-  k gpu.Buffer[float]
-  v gpu.Buffer[float]
-  attn gpu.Buffer[float]
-  scores gpu.Buffer[float]
-  h gpu.Buffer[float]
-  logits gpu.Buffer[float]
-  hostTokens[]int
-  genTokens[]int
-  hostLogits[]float
-}
-
-type Diff struct {
-  outside int
-  maxDiff float
-  firstIndex int
-  firstDiff float
-}
-
-type Stats struct {
-  outside int
-  tokenMismatch int
-  promptMismatch int
-  maxDiff float
-  values int
-  failures int
-  firstStep int
-  firstIndex int
-  firstDiff float
-}
-
-// ---------------------------------------------------------------------------
-// GPU kernels
-// ---------------------------------------------------------------------------
-
-kernel func embedK(i int, tokens gpu.Buffer [int], tokEmb gpu.Buffer [float], posEmb gpu.Buffer [float], out gpu.Buffer [float], width int) {
+kernel func embedK(i int, tokens gpu.Buffer[int], tokEmb gpu.Buffer[float], posEmb gpu.Buffer[float], out gpu.Buffer[float], width int)
+  ensures embedding(tokens, tokEmb, posEmb, out, width)
+{
   let t int = i / width
   let d int = i - t * width
   let token int = tokens[t]
   out[i] = tokEmb[token * width + d] + posEmb[t * width + d]
 }
 
-kernel func layerNormK(i int, input gpu.Buffer [float], gamma gpu.Buffer [float], beta gpu.Buffer [float], out gpu.Buffer [float], width int, offset int, invWidth float, eps float) {
+kernel func layerNormK(i int, input gpu.Buffer[float], gamma gpu.Buffer[float], beta gpu.Buffer[float], out gpu.Buffer[float], width int, offset int, invWidth float, eps float)
+  ensures normalizeRows(input, gamma, beta, out, width, offset, invWidth, eps)
+{
   let base int = i * width
   let sum float = 0.0
   for let d int = 0; d < width; d = d + 1 {
@@ -165,14 +34,16 @@ kernel func layerNormK(i int, input gpu.Buffer [float], gamma gpu.Buffer [float]
   }
 }
 
-kernel func linearK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, weightBase int, biasBase int, relu int) {
+kernel func linearK(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, weightBase int, biasBase int, relu int)
+  ensures projection(input, weight, bias, out, inDim, outDim, weightBase, biasBase, relu)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[biasBase + oc]
   let inputBase int = row * inDim
   let weightRow int = weightBase + oc * inDim
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightRow + k] *input[inputBase + k]
+    sum = sum + weight[weightRow + k] * input[inputBase + k]
   }
   if relu == 1 && sum < 0.0 {
     sum = 0.0
@@ -180,21 +51,23 @@ kernel func linearK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], 
   out[i] = sum
 }
 
-kernel func linearAddK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, weightBase int, biasBase int) {
+kernel func linearAddK(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, weightBase int, biasBase int)
+  ensures residual(input, weight, bias, out, inDim, outDim, weightBase, biasBase)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[biasBase + oc]
   let inputBase int = row * inDim
   let weightRow int = weightBase + oc * inDim
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightRow + k] *input[inputBase + k]
+    sum = sum + weight[weightRow + k] * input[inputBase + k]
   }
   out[i] = out[i] + sum
 }
 
-// scoresK computes one element of the lower triangle; the upper triangle is
-// never read by the causal softmax.
-kernel func scoresK(i int, q gpu.Buffer [float], k gpu.Buffer [float], out gpu.Buffer [float], length int, heads int, width int, scale float) {
+kernel func scoresK(i int, q gpu.Buffer[float], k gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int, scale float)
+  ensures causalScores(q, k, out, length, heads, width, scale)
+{
   let perHead int = length * length
   let h int = i / perHead
   let rem int = i - h * perHead
@@ -207,13 +80,15 @@ kernel func scoresK(i int, q gpu.Buffer [float], k gpu.Buffer [float], out gpu.B
     let kBase int = keyIdx * width + headOffset
     let sum float = 0.0
     for let d int = 0; d < headDim; d = d + 1 {
-      sum = sum + q[qBase + d] *k[kBase + d]
+      sum = sum + q[qBase + d] * k[kBase + d]
     }
     out[i] = sum * scale
   }
 }
 
-kernel func softmaxK(i int, scores gpu.Buffer [float], length int) {
+kernel func softmaxK(i int, scores gpu.Buffer[float], length int)
+  ensures causalSoftmax(scores, length)
+{
   let h int = i / length
   let t int = i - h * length
   let base int = (h *length + t) * length
@@ -231,11 +106,13 @@ kernel func softmaxK(i int, scores gpu.Buffer [float], length int) {
   }
   let inv float = 1.0 / sum
   for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-    scores[base + keyIdx] = scores[base + keyIdx] *inv
+    scores[base + keyIdx] = scores[base + keyIdx] * inv
   }
 }
 
-kernel func weightedK(i int, scores gpu.Buffer [float], v gpu.Buffer [float], out gpu.Buffer [float], length int, heads int, width int) {
+kernel func weightedK(i int, scores gpu.Buffer[float], v gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int)
+  ensures weightedRows(scores, v, out, length, heads, width)
+{
   let t int = i / width
   let d int = i - t * width
   let headDim int = width / heads
@@ -243,39 +120,157 @@ kernel func weightedK(i int, scores gpu.Buffer [float], v gpu.Buffer [float], ou
   let base int = (h *length + t) * length
   let sum float = 0.0
   for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-    sum = sum + scores[base + keyIdx] *v[keyIdx * width + d]
+    sum = sum + scores[base + keyIdx] * v[keyIdx * width + d]
   }
   out[i] = sum
 }
 
-// ---------------------------------------------------------------------------
-// CPU helpers
-// ---------------------------------------------------------------------------
+func forwardCpu(n int, tokens []int, mut logits []float, mut x []float, mut xn []float, mut q []float, mut k []float, mut v []float, mut attn []float, mut scores []float, mut h []float) int
+  requires n >= 1 && n <= 128
+  requires len(tokens) == 128
+  requires len(logits) == 8320
+  requires len(x) == 16384
+  requires len(xn) == 16384
+  requires len(q) == 16384
+  requires len(k) == 16384
+  requires len(v) == 16384
+  requires len(attn) == 16384
+  requires len(scores) == 65536
+  requires len(h) == 65536
+  requires allBetween(tokens, 0, 64)
+  ensures result == 0
+{
+  let width int = 128
+  let hidden int = 512
+  let layers int = 2
+  let heads int = 4
+  let vocabSize int = 65
+  let invWidth float = gpu.scalar("inv_width")
+  let attnScale float = gpu.scalar("attn_scale")
+  let lnEps float = gpu.scalar("ln_eps")
+  hostmath.embedHost(n *width, tokens, gpu.hostFloats("tok_emb"), gpu.hostFloats("pos_emb"), x, width)
 
-func findToken(vocab string, ch string) int {
-  for let i int = 0; i < len(vocab); i = i + 1 {
-    if vocab[i] == ch {
-      return i
+  for let layer int = 0; layer < layers; layer = layer + 1 {
+    hostmath.layerNormHost(n, x, gpu.hostFloats("ln1_g"), gpu.hostFloats("ln1_b"), xn, width, layer *width, invWidth, lnEps)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wq"), gpu.hostFloats("bq"), q, width, width, layer *width *width, layer *width, 0)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wk"), gpu.hostFloats("bk"), k, width, width, layer *width *width, layer *width, 0)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wv"), gpu.hostFloats("bv"), v, width, width, layer *width *width, layer *width, 0)
+    hostmath.scoresHost(heads *n *n, q, k, scores, n, heads, width, attnScale)
+    hostmath.softmaxHost(heads *n, scores, n)
+    hostmath.weightedHost(n *width, scores, v, attn, n, heads, width)
+    hostmath.linearAddHost(n *width, attn, gpu.hostFloats("wo"), gpu.hostFloats("bo"), x, width, width, layer *width *width, layer *width)
+    hostmath.layerNormHost(n, x, gpu.hostFloats("ln2_g"), gpu.hostFloats("ln2_b"), xn, width, layer *width, invWidth, lnEps)
+    hostmath.linearHost(n *hidden, xn, gpu.hostFloats("w1"), gpu.hostFloats("b1"), h, width, hidden, layer *hidden *width, layer *hidden, 1)
+    hostmath.linearAddHost(n *width, h, gpu.hostFloats("w2"), gpu.hostFloats("b2"), x, hidden, width, layer *width *hidden, layer *width)
+  }
+
+  hostmath.layerNormHost(n, x, gpu.hostFloats("lnf_g"), gpu.hostFloats("lnf_b"), xn, width, 0, invWidth, lnEps)
+  hostmath.linearHost(n *vocabSize, xn, gpu.hostFloats("wout"), gpu.hostFloats("bout"), logits, width, vocabSize, 0, 0, 0)
+  return 0
+}
+
+func forwardGpu(n int, tokens []int, mut logits []float) int
+  requires n >= 1 && n <= 128
+  requires len(tokens) == 128
+  requires len(logits) == 8320
+  requires allBetween(tokens, 0, 64)
+  ensures result == 0
+{
+  let width int = 128
+  let hidden int = 512
+  let layers int = 2
+  let heads int = 4
+  let vocabSize int = 65
+  let invWidth float = gpu.scalar("inv_width")
+  let attnScale float = gpu.scalar("attn_scale")
+  let lnEps float = gpu.scalar("ln_eps")
+  let dTokens gpu.Buffer[int] = gpu.borrowInt("tokens")
+  let dX gpu.Buffer[float] = gpu.borrowFloat("x")
+  let dXn gpu.Buffer[float] = gpu.borrowFloat("xn")
+  let dQ gpu.Buffer[float] = gpu.borrowFloat("q")
+  let dK gpu.Buffer[float] = gpu.borrowFloat("k")
+  let dV gpu.Buffer[float] = gpu.borrowFloat("v")
+  let dAttn gpu.Buffer[float] = gpu.borrowFloat("attn")
+  let dScores gpu.Buffer[float] = gpu.borrowFloat("scores")
+  let dH gpu.Buffer[float] = gpu.borrowFloat("h")
+  let dLogits gpu.Buffer[float] = gpu.borrowFloat("logits")
+
+  gpu.copyToDevice(tokens[0:n], dTokens)
+  gpu.launch1d(embedK, n *width, dTokens, gpu.floats("tok_emb"), gpu.floats("pos_emb"), dX, width)
+
+  for let layer int = 0; layer < layers; layer = layer + 1 {
+    gpu.launch1d(layerNormK, n, dX, gpu.floats("ln1_g"), gpu.floats("ln1_b"), dXn, width, layer *width, invWidth, lnEps)
+    gpu.launch1d(linearK, n *width, dXn, gpu.floats("wq"), gpu.floats("bq"), dQ, width, width, layer *width *width, layer *width, 0)
+    gpu.launch1d(linearK, n *width, dXn, gpu.floats("wk"), gpu.floats("bk"), dK, width, width, layer *width *width, layer *width, 0)
+    gpu.launch1d(linearK, n *width, dXn, gpu.floats("wv"), gpu.floats("bv"), dV, width, width, layer *width *width, layer *width, 0)
+    gpu.launch1d(scoresK, heads *n *n, dQ, dK, dScores, n, heads, width, attnScale)
+    gpu.launch1d(softmaxK, heads *n, dScores, n)
+    gpu.launch1d(weightedK, n *width, dScores, dV, dAttn, n, heads, width)
+    gpu.launch1d(linearAddK, n *width, dAttn, gpu.floats("wo"), gpu.floats("bo"), dX, width, width, layer *width *width, layer *width)
+    gpu.launch1d(layerNormK, n, dX, gpu.floats("ln2_g"), gpu.floats("ln2_b"), dXn, width, layer *width, invWidth, lnEps)
+    gpu.launch1d(linearK, n *hidden, dXn, gpu.floats("w1"), gpu.floats("b1"), dH, width, hidden, layer *hidden *width, layer *hidden, 1)
+    gpu.launch1d(linearAddK, n *width, dH, gpu.floats("w2"), gpu.floats("b2"), dX, hidden, width, layer *width *hidden, layer *width)
+  }
+
+  gpu.launch1d(layerNormK, n, dX, gpu.floats("lnf_g"), gpu.floats("lnf_b"), dXn, width, 0, invWidth, lnEps)
+  gpu.launch1d(linearK, n *vocabSize, dXn, gpu.floats("wout"), gpu.floats("bout"), dLogits, width, vocabSize, 0, 0, 0)
+  gpu.sync()
+  gpu.to(dLogits, logits[0:n *vocabSize])
+  return 0
+}
+
+func findToken(vocab string, ch string) int
+  requires len(vocab) == 65
+  ensures result >= -1 && result < 65
+{
+  for let pos int = 0; pos < 65; pos = pos + 1
+    invariant pos >= 0
+    decreases 65 - pos
+  {
+    if vocab[pos] == ch {
+      return pos
     }
   }
   return -1
 }
 
-func unescapePrompt(raw string) string {
+// Decode the command line escape for a newline. Other bytes are literal.
+func unescapePrompt(raw string) string
+  requires len(raw) <= 256
+  ensures len(result) <= 256
+{
   let out string = ""
-  let i int = 0
-  for; i < len(raw); i = i + 1 {
-    if raw[i] == "\\" && i + 1 < len(raw) && raw[i + 1] == "n" {
-      out = out + "\n"
-      i = i + 1
+  let slash bool = false
+  for let i int = 0; i < len(raw); i = i + 1
+    invariant i >= 0
+    invariant len(out) <= 256
+    decreases 256 - i
+  {
+    let ch string = raw[i]
+    if slash && ch == "n" {
+      if len(out) < 256 {
+        out = out + "\n"
+      }
+      slash = false
     } else {
-      out = out + raw[i]
+      if slash && len(out) < 256 {
+        out = out + "\\"
+      }
+      slash = ch == "\\"
+      if !slash && len(out) < 256 {
+        out = out + ch
+      }
     }
+  }
+  if slash && len(out) < 256 {
+    out = out + "\\"
   }
   return out
 }
 
-func findDigit(ch string) int {
+func findDigit(ch string) int
+  ensures result >= -1 && result <= 9
+{
   let digits string = "0123456789"
   for let i int = 0; i < 10; i = i + 1 {
     if digits[i] == ch {
@@ -285,460 +280,40 @@ func findDigit(ch string) int {
   return -1
 }
 
-func parsePositiveInt(raw string) int {
-  if len(raw) == 0 {
+func parseTokens(raw string) int
+  ensures result >= -1 && result <= 1024
+{
+  if len(raw) > 4 {
     return -1
   }
-  let value int = 0
-  for let i int = 0; i < len(raw); i = i + 1 {
+  let count int = 0
+  for let i int = 0; i < len(raw); i = i + 1
+    invariant i >= 0
+    invariant count >= 0 && count <= 1024
+    decreases 4 - i
+  {
     let digit int = findDigit(raw[i])
     if digit < 0 {
       return -1
     }
-    value = value * 10 + digit
-  }
-  if value < 1 {
-    return -1
-  }
-  return value
-}
-
-func tokenizePrompt(vocab string, prompt string, mut out []int) int {
-  for let i int = 0; i < len(prompt); i = i + 1 {
-    let id int = findToken(vocab, prompt[i])
-    if id < 0 {
+    count = count * 10 + digit
+    if count > 1024 {
       return -1
     }
-    out[i] = id
   }
-  return len(prompt)
+  return count
 }
 
-func appendContextToken(mut tokens []int, n int, blockSize int, id int) int {
-  if n < blockSize {
-    tokens[n] = id
-    return n + 1
-  }
-  for let k int = 0; k < blockSize - 1; k = k + 1 {
-    tokens[k] = tokens[k + 1]
-  }
-  tokens[blockSize - 1] = id
-  return blockSize
-}
-
-func layerNormHost(input []float, gamma []float, beta []float, mut out []float, rows int, width int, offset int, invWidth float, eps float) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let base int = row * width
-    let sum float = 0.0
-    for let d int = 0; d < width; d = d + 1 {
-      sum = sum + input[base + d]
-    }
-    let mean float = sum * invWidth
-    let variance float = 0.0
-    for let d int = 0; d < width; d = d + 1 {
-      let delta float = input[base + d] - mean
-      variance = variance + delta * delta
-    }
-    let inv float = 1.0 / hostmath.hsqrt(variance *invWidth + eps)
-    for let d int = 0; d < width; d = d + 1 {
-      out[base + d] = (input[base + d] - mean) * inv * gamma[offset + d] + beta[offset + d]
-    }
-  }
-  return 0
-}
-
-func linearHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, weightBase int, biasBase int, relu int) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let inputBase int = row * inDim
-    let outputBase int = row * outDim
-    for let oc int = 0; oc < outDim; oc = oc + 1 {
-      let sum float = bias[biasBase + oc]
-      let weightRow int = weightBase + oc * inDim
-      for let k int = 0; k < inDim; k = k + 1 {
-        sum = sum + weight[weightRow + k] *input[inputBase + k]
-      }
-      if relu == 1 && sum < 0.0 {
-        sum = 0.0
-      }
-      out[outputBase + oc] = sum
-    }
-  }
-  return 0
-}
-
-func linearAddHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, weightBase int, biasBase int) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let inputBase int = row * inDim
-    let outputBase int = row * outDim
-    for let oc int = 0; oc < outDim; oc = oc + 1 {
-      let sum float = bias[biasBase + oc]
-      let weightRow int = weightBase + oc * inDim
-      for let k int = 0; k < inDim; k = k + 1 {
-        sum = sum + weight[weightRow + k] *input[inputBase + k]
-      }
-      out[outputBase + oc] = out[outputBase + oc] + sum
-    }
-  }
-  return 0
-}
-
-func softmaxHost(mut scores []float, length int, heads int) int {
-  for let h int = 0; h < heads; h = h + 1 {
-    for let t int = 0; t < length; t = t + 1 {
-      let base int = (h *length + t) * length
-      let best float = scores[base]
-      for let a int = 1; a <= t; a = a + 1 {
-        if scores[base + a] > best {
-          best = scores[base + a]
-        }
-      }
-      let sum float = 0.0
-      for let b int = 0; b <= t; b = b + 1 {
-        let e float = hostmath.hexp(scores[base + b] - best)
-        scores[base + b] = e
-        sum = sum + e
-      }
-      let inv float = 1.0 / sum
-      for let c int = 0; c <= t; c = c + 1 {
-        scores[base + c] = scores[base + c] *inv
-      }
-    }
-  }
-  return 0
-}
-
-func argmax(values []float, base int, count int) int {
-  let bestIndex int = 0
-  let best float = values[base]
-  for let i int = 1; i < count; i = i + 1 {
-    let value float = values[base + i]
-    if value > best {
-      best = value
-      bestIndex = i
-    }
-  }
-  return bestIndex
-}
-
-func forwardCpu(m HostModel, s *CpuScratch, n int) int {
-  let width int = m.width
-  let heads int = m.heads
-  let headDim int = width / heads
-  let hidden int = m.hidden
-
-  for let t int = 0; t < n; t = t + 1 {
-    let token int = s.tokens[t]
-    let tokenBase int = token * width
-    let posBase int = t * width
-    for let d int = 0; d < width; d = d + 1 {
-      s.x[t * width + d] = m.tokEmb[tokenBase + d] + m.posEmb[posBase + d]
-    }
-  }
-
-  for let layer int = 0; layer < m.layers; layer = layer + 1 {
-    layerNormHost(s.x, m.ln1G, m.ln1B, s.xn, n, width, layer *width, m.invWidth, m.lnEps)
-    linearHost(s.xn, m.wq, m.bq, s.q, n, width, width, layer *width *width, layer *width, 0)
-    linearHost(s.xn, m.wk, m.bk, s.k, n, width, width, layer *width *width, layer *width, 0)
-    linearHost(s.xn, m.wv, m.bv, s.v, n, width, width, layer *width *width, layer *width, 0)
-
-    for let h int = 0; h < heads; h = h + 1 {
-      let headOffset int = h * headDim
-      for let t int = 0; t < n; t = t + 1 {
-        let qBase int = t * width + headOffset
-        for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-          let kBase int = keyIdx * width + headOffset
-          let sum float = 0.0
-          for let d int = 0; d < headDim; d = d + 1 {
-            sum = sum + s.q[qBase + d] *s.k[kBase + d]
-          }
-          s.scores[(h *n + t) * n + keyIdx] = sum * m.attnScale
-        }
-      }
-    }
-
-    softmaxHost(s.scores, n, heads)
-
-    for let t int = 0; t < n; t = t + 1 {
-      for let d int = 0; d < width; d = d + 1 {
-        let h int = d / headDim
-        let base int = (h *n + t) * n
-        let sum float = 0.0
-        for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-          sum = sum + s.scores[base + keyIdx] *s.v[keyIdx * width + d]
-        }
-        s.attn[t * width + d] = sum
-      }
-    }
-
-    linearAddHost(s.attn, m.wo, m.bo, s.x, n, width, width, layer *width *width, layer *width)
-    layerNormHost(s.x, m.ln2G, m.ln2B, s.xn, n, width, layer *width, m.invWidth, m.lnEps)
-    linearHost(s.xn, m.w1, m.b1, s.h, n, width, hidden, layer *hidden *width, layer *hidden, 1)
-    linearAddHost(s.h, m.w2, m.b2, s.x, n, hidden, width, layer *width *hidden, layer *width)
-  }
-
-  layerNormHost(s.x, m.lnfG, m.lnfB, s.xn, n, width, 0, m.invWidth, m.lnEps)
-  linearHost(s.xn, m.wout, m.bout, s.logits, n, width, m.vocabSize, 0, 0, 0)
-  return 0
-}
-
-func forwardGpu(m DeviceModel, s *DeviceScratch, h HostModel, n int) int {
-  let hostTokens []int = s.hostTokens[0:n]
-  gpu.copyToDevice(hostTokens, s.tokens)
-  gpu.launch1d(embedK, n *m.width, s.tokens, m.tokEmb, m.posEmb, s.x, m.width)
-
-  for let layer int = 0; layer < m.layers; layer = layer + 1 {
-    gpu.launch1d(layerNormK, n, s.x, m.ln1G, m.ln1B, s.xn, m.width, layer *m.width, h.invWidth, h.lnEps)
-    gpu.launch1d(linearK, n *m.width, s.xn, m.wq, m.bq, s.q, m.width, m.width, layer *m.width *m.width, layer *m.width, 0)
-    gpu.launch1d(linearK, n *m.width, s.xn, m.wk, m.bk, s.k, m.width, m.width, layer *m.width *m.width, layer *m.width, 0)
-    gpu.launch1d(linearK, n *m.width, s.xn, m.wv, m.bv, s.v, m.width, m.width, layer *m.width *m.width, layer *m.width, 0)
-    gpu.launch1d(scoresK, m.heads *n *n, s.q, s.k, s.scores, n, m.heads, m.width, h.attnScale)
-    gpu.launch1d(softmaxK, m.heads *n, s.scores, n)
-    gpu.launch1d(weightedK, n *m.width, s.scores, s.v, s.attn, n, m.heads, m.width)
-    gpu.launch1d(linearAddK, n *m.width, s.attn, m.wo, m.bo, s.x, m.width, m.width, layer *m.width *m.width, layer *m.width)
-    gpu.launch1d(layerNormK, n, s.x, m.ln2G, m.ln2B, s.xn, m.width, layer *m.width, h.invWidth, h.lnEps)
-    gpu.launch1d(linearK, n *m.hidden, s.xn, m.w1, m.b1, s.h, m.width, m.hidden, layer *m.hidden *m.width, layer *m.hidden, 1)
-    gpu.launch1d(linearAddK, n *m.width, s.h, m.w2, m.b2, s.x, m.hidden, m.width, layer *m.width *m.hidden, layer *m.width)
-  }
-
-  gpu.launch1d(layerNormK, n, s.x, m.lnfG, m.lnfB, s.xn, m.width, 0, h.invWidth, h.lnEps)
-  gpu.launch1d(linearK, n *m.vocabSize, s.xn, m.wout, m.bout, s.logits, m.width, m.vocabSize, 0, 0, 0)
-  return 0
-}
-
-func compareValues(actual []float, expected []float, actualBase int, expectedBase int, count int) Diff {
-  let outside int = 0
-  let maxDiff float = 0.0
-  let firstIndex int = -1
-  let firstDiff float = 0.0
-
-  for let i int = 0; i < count; i = i + 1 {
-    let diff float = actual[actualBase + i] - expected[expectedBase + i]
-    if diff < 0.0 {
-      diff = 0.0 - diff
-    }
-    if diff > maxDiff {
-      maxDiff = diff
-    }
-    if diff > 0.000000001 {
-      outside = outside + 1
-      if firstIndex < 0 {
-        firstIndex = i
-        firstDiff = diff
-      }
-    }
-  }
-
-  return Diff{outside: outside, maxDiff: maxDiff, firstIndex: firstIndex, firstDiff: firstDiff}
-}
-
-func generateCpu(m HostModel, s *CpuScratch, check int) Stats {
-  let outside int = 0
-  let tokenMismatch int = 0
-  let promptMismatch int = 0
-  let maxDiff float = 0.0
-  let firstStep int = -1
-  let firstIndex int = -1
-  let firstDiff float = 0.0
-
-  let promptCount int = tokenizePrompt(m.vocab, m.prompt, s.tokens)
-  if promptCount != m.promptLen{
-    print("cpu prompt tokenization failed")
-    return Stats{outside: 0, tokenMismatch: 0, promptMismatch: 1, maxDiff: 0.0, values: 0, failures: 1, firstStep: -1, firstIndex: -1, firstDiff: 0.0}
-  }
-
-  if check == 1 {
-    for let i int = 0; i < m.promptLen; i = i + 1 {
-      if s.tokens[i] != m.promptTokens[i]{
-        if promptMismatch < 5 {
-          print("cpu prompt token ", i, " trux ", s.tokens[i], " python ", m.promptTokens[i])
-        }
-        promptMismatch = promptMismatch + 1
-      }
-    }
-  }
-
-  let n int = m.promptLen
-  forwardCpu(m, s, n)
-
-  for let i int = 0; i < n * m.vocabSize; i = i + 1 {
-    s.promptLogits[i] = s.logits[i]
-  }
-
-  if check == 1 {
-    let d Diff = compareValues(s.logits, m.expectedPromptLogits, 0, 0, n *m.vocabSize)
-    outside = outside + d.outside
-    if d.maxDiff > maxDiff {
-      maxDiff = d.maxDiff
-    }
-    if d.outside > 0 && firstIndex < 0 {
-      firstIndex = d.firstIndex
-      firstDiff = d.firstDiff
-    }
-  }
-
-  for let step int = 0; step < m.genLen; step = step + 1 {
-    let logitBase int = (n - 1) * m.vocabSize
-
-    for let i int = 0; i < m.vocabSize; i = i + 1 {
-      s.stepLogits[step * m.vocabSize + i] = s.logits[logitBase + i]
-    }
-
-    if check == 1 {
-      let d Diff = compareValues(s.logits, m.expectedStepLogits, logitBase, step *m.vocabSize, m.vocabSize)
-      outside = outside + d.outside
-      if d.maxDiff > maxDiff {
-        maxDiff = d.maxDiff
-      }
-      if d.outside > 0 && firstIndex < 0 {
-        firstStep = step
-        firstIndex = d.firstIndex
-        firstDiff = d.firstDiff
-      }
-    }
-
-    let id int = argmax(s.logits, logitBase, m.vocabSize)
-    if check == 1 && id != m.expectedTokens[step]{
-      if tokenMismatch < 5 {
-        print("cpu step ", step, " token ", id, " python ", m.expectedTokens[step])
-      }
-      tokenMismatch = tokenMismatch + 1
-    }
-
-    s.genTokens[step] = id
-    n = appendContextToken(s.tokens, n, m.blockSize, id)
-
-    if step + 1 < m.genLen{
-      forwardCpu(m, s, n)
-    }
-  }
-
-  let values int = 0
-  if check == 1 {
-    values = (m.promptLen + m.genLen) * m.vocabSize
-  }
-  let failures int = outside + tokenMismatch + promptMismatch
-  return Stats{outside: outside, tokenMismatch: tokenMismatch, promptMismatch: promptMismatch, maxDiff: maxDiff, values: values, failures: failures, firstStep: firstStep, firstIndex: firstIndex, firstDiff: firstDiff}
-}
-
-func generateGpu(m DeviceModel, s *DeviceScratch, h HostModel, check int) Stats {
-  let outside int = 0
-  let tokenMismatch int = 0
-  let promptMismatch int = 0
-  let maxDiff float = 0.0
-  let firstStep int = -1
-  let firstIndex int = -1
-  let firstDiff float = 0.0
-
-  let promptCount int = tokenizePrompt(h.vocab, h.prompt, s.hostTokens)
-  if promptCount != h.promptLen{
-    print("gpu prompt tokenization failed")
-    return Stats{outside: 0, tokenMismatch: 0, promptMismatch: 1, maxDiff: 0.0, values: 0, failures: 1, firstStep: -1, firstIndex: -1, firstDiff: 0.0}
-  }
-
-  if check == 1 {
-    for let i int = 0; i < h.promptLen; i = i + 1 {
-      if s.hostTokens[i] != h.promptTokens[i]{
-        if promptMismatch < 5 {
-          print("gpu prompt token ", i, " trux ", s.hostTokens[i], " python ", h.promptTokens[i])
-        }
-        promptMismatch = promptMismatch + 1
-      }
-    }
-  }
-
-  let n int = h.promptLen
-  forwardGpu(m, s, h, n)
-  gpu.sync()
-  let promptSlice []float = s.hostLogits[0:n * h.vocabSize]
-  gpu.to(s.logits, promptSlice)
-
-  if check == 1 {
-    let d Diff = compareValues(s.hostLogits, h.expectedPromptLogits, 0, 0, n *h.vocabSize)
-    outside = outside + d.outside
-    if d.maxDiff > maxDiff {
-      maxDiff = d.maxDiff
-    }
-    if d.outside > 0 && firstIndex < 0 {
-      firstIndex = d.firstIndex
-      firstDiff = d.firstDiff
-    }
-  }
-
-  for let step int = 0; step < h.genLen; step = step + 1 {
-    let logitBase int = (n - 1) * h.vocabSize
-
-    if check == 1 {
-      let d Diff = compareValues(s.hostLogits, h.expectedStepLogits, logitBase, step *h.vocabSize, h.vocabSize)
-      outside = outside + d.outside
-      if d.maxDiff > maxDiff {
-        maxDiff = d.maxDiff
-      }
-      if d.outside > 0 && firstIndex < 0 {
-        firstStep = step
-        firstIndex = d.firstIndex
-        firstDiff = d.firstDiff
-      }
-    }
-
-    let id int = argmax(s.hostLogits, logitBase, h.vocabSize)
-    if check == 1 && id != h.expectedTokens[step]{
-      if tokenMismatch < 5 {
-        print("gpu step ", step, " token ", id, " python ", h.expectedTokens[step])
-      }
-      tokenMismatch = tokenMismatch + 1
-    }
-
-    s.genTokens[step] = id
-    n = appendContextToken(s.hostTokens, n, h.blockSize, id)
-
-    if step + 1 < h.genLen{
-      forwardGpu(m, s, h, n)
-      gpu.sync()
-      let stepSlice []float = s.hostLogits[0:n * h.vocabSize]
-      gpu.to(s.logits, stepSlice)
-    }
-  }
-
-  let values int = 0
-  if check == 1 {
-    values = (h.promptLen + h.genLen) * h.vocabSize
-  }
-  let failures int = outside + tokenMismatch + promptMismatch
-  return Stats{outside: outside, tokenMismatch: tokenMismatch, promptMismatch: promptMismatch, maxDiff: maxDiff, values: values, failures: failures, firstStep: firstStep, firstIndex: firstIndex, firstDiff: firstDiff}
-}
-
-func decodeTokens(vocab string, tokens []int, start int, count int) string {
-  let out *strings.Builder = strings.builder()
-  for let i int = 0; i < count; i = i + 1 {
-    strings.append(out, vocab[tokens[start + i]])
-  }
-  return strings.build(out)
-}
-
-func printStats(label string, s Stats) int {
-  print(label, " values checked ", s.values)
-  print(label, " values outside 1e-9 ", s.outside)
-  print(label, " max logit difference ", s.maxDiff)
-  print(label, " token mismatches ", s.tokenMismatch)
-  print(label, " prompt token mismatches ", s.promptMismatch)
-  if s.firstIndex >= 0 {
-    if s.firstStep < 0 {
-      print(label, " first mismatch at prompt index ", s.firstIndex, " diff ", s.firstDiff)
-    } else {
-      print(label, " first mismatch at step ", s.firstStep, " index ", s.firstIndex, " diff ", s.firstDiff)
-    }
-  }
-  return 0
-}
-
-func printRatio(label string, cpuNanos int, gpuNanos int) int {
-  if gpuNanos <= 0 {
-    print(label, " gpu time is zero")
+func printRatio(label string, cpuNanos int, gpuNanos int) int
+  ensures result == 0
+{
+  if gpuNanos <= 0 || cpuNanos < 0 || cpuNanos > 92233720368547758 {
+    print(label, " timing unavailable")
     return 0
   }
   let hundredths int = cpuNanos * 100 / gpuNanos
   let whole int = hundredths / 100
-  let fraction int = hundredths - whole * 100
+  let fraction int = hundredths % 100
   if fraction < 10 {
     print(label, " ", whole, ".0", fraction, "x")
   } else {
@@ -747,371 +322,328 @@ func printRatio(label string, cpuNanos int, gpuNanos int) int {
   return 0
 }
 
-func main() int {
-  gpu.mount("model.txm")
-
-  let config []int = gpu.hostInts("config")
-  if len(config) != 6 {
-    print("model config must have 6 values")
+func main() int
+  ensures result == 0 || result == 1
+{
+  if !gpu.tryMount("model.txm", "config counts 65 128 2 4 128 512, inv_width scale 1, attn_scale scale 1, ln_eps scale 1, tok_emb weight 65 128, pos_emb weight 128 128, ln1_g weight 2 128, ln1_b weight 2 128, wq weight 2 128 128, bq weight 2 128, wk weight 2 128 128, bk weight 2 128, wv weight 2 128 128, bv weight 2 128, wo weight 2 128 128, bo weight 2 128, ln2_g weight 2 128, ln2_b weight 2 128, w1 weight 2 512 128, b1 weight 2 512, w2 weight 2 128 512, b2 weight 2 128, lnf_g weight 128, lnf_b weight 128, wout weight 65 128, bout weight 65, prompt_tokens int 8, expected_prompt_logits weight 8 65, expected_step_logits weight 108 65, expected_tokens int 108") {
     return 1
   }
 
-  let vocabSize int = config[0]
-  let blockSize int = config[1]
-  let layers int = config[2]
-  let heads int = config[3]
-  let width int = config[4]
-  let hidden int = config[5]
+  gpu.workspaceInt("tokens", 128)
+  gpu.workspaceFloat("x", 16384)
+  gpu.workspaceFloat("xn", 16384)
+  gpu.workspaceFloat("q", 16384)
+  gpu.workspaceFloat("k", 16384)
+  gpu.workspaceFloat("v", 16384)
+  gpu.workspaceFloat("attn", 16384)
+  gpu.workspaceFloat("scores", 65536)
+  gpu.workspaceFloat("h", 65536)
+  gpu.workspaceFloat("logits", 8320)
 
   let vocab string = "\n !$&',-.3:;?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-  let fixturePromptLen int = gpu.dim("prompt_tokens", 0)
-  let fixtureGenLen int = gpu.dim("expected_tokens", 0)
-
-  // Default prompt and token count. Override either one here or pass
-  // PROMPT="..." and TOKENS=N on the command line (for example:
-  // `make transformer PROMPT="ROMEO:\n" TOKENS=80`).
   let prompt string = "JULIET:\n"
-  let genLen int = fixtureGenLen
-
+  let genLen int = gpu.dim("expected_tokens", 0)
   let env map[string]string = io.env()
-  let envPrompt string, hasEnvPrompt bool = env["PROMPT"]
-  if hasEnvPrompt && len(envPrompt) > 0 {
-    prompt = unescapePrompt(envPrompt)
-  }
-  let envTokens string, hasEnvTokens bool = env["TOKENS"]
-  if hasEnvTokens && len(envTokens) > 0 {
-    let parsedTokens int = parsePositiveInt(envTokens)
-    if parsedTokens < 1 {
-      print("TOKENS must be a positive integer, got ", envTokens)
+  let envPrompt string, hasPrompt bool = env["PROMPT"]
+  if hasPrompt && len(envPrompt) > 0 {
+    if len(envPrompt) > 256 {
+      print("escaped prompt is too long")
       return 1
     }
-    genLen = parsedTokens
+    prompt = unescapePrompt(envPrompt)
+  }
+  let envTokens string, hasTokens bool = env["TOKENS"]
+  if hasTokens && len(envTokens) > 0 {
+    genLen = parseTokens(envTokens)
+  }
+  if genLen < 1 || genLen > 1024 {
+    print("TOKENS must be a positive integer from 1 to 1024")
+    return 1
+  }
+  if len(prompt) < 1 || len(prompt) > 128 {
+    print("prompt length must be between 1 and 128")
+    return 1
   }
 
   let promptLen int = len(prompt)
-  if promptLen < 1 || promptLen > blockSize {
-    print("prompt length (", promptLen, ") must be between 1 and ", blockSize)
-    return 1
+  let fixturePrompt []int = gpu.hostInts("prompt_tokens")
+  let fixturePromptLogits []float = gpu.hostFloats("expected_prompt_logits")
+  let fixtureSteps []float = gpu.hostFloats("expected_step_logits")
+  let fixtureTokens []int = gpu.hostInts("expected_tokens")
+  let fixture bool = promptLen == 8 && genLen <= 108
+  let initial []int = make([]int, 128)
+  for let i int = 0; i < len(prompt); i = i + 1
+    invariant i >= 0
+    decreases 128 - i
+  {
+    let token int = findToken(vocab, prompt[i])
+    if token < 0 {
+      print("prompt contains a character outside the 65-character Tiny Shakespeare vocabulary")
+      return 1
+    }
+    initial[i] = token
+    if i < 8 && token != fixturePrompt[i]{
+      fixture = false
+    }
   }
 
-  if vocabSize != len(vocab) {
-    print("vocab size mismatch: model ", vocabSize, " program ", len(vocab))
-    return 1
-  }
-  if layers < 1 || heads < 1 || width < 1 || hidden < 1 || blockSize < 1 {
-    print("model dimensions must be positive")
-    return 1
-  }
-  if width % heads != 0 {
-    print("width must be divisible by heads")
-    return 1
-  }
-  if genLen < 1 {
-    print("generated tokens must be positive")
-    return 1
-  }
-  if gpu.dim("tok_emb", 0) != vocabSize || gpu.dim("tok_emb", 1) != width {
-    print("tok_emb shape mismatch")
-    return 1
-  }
-  if gpu.dim("pos_emb", 0) != blockSize || gpu.dim("pos_emb", 1) != width {
-    print("pos_emb shape mismatch")
-    return 1
-  }
-  if gpu.dim("w1", 0) != layers || gpu.dim("w1", 1) != hidden || gpu.dim("w1", 2) != width {
-    print("w1 shape mismatch")
-    return 1
-  }
-  if gpu.dim("wout", 0) != vocabSize || gpu.dim("wout", 1) != width {
-    print("wout shape mismatch")
-    return 1
-  }
-  if gpu.dim("expected_prompt_logits", 0) != fixturePromptLen || gpu.dim("expected_prompt_logits", 1) != vocabSize {
-    print("expected prompt logits shape mismatch")
-    return 1
-  }
-  if gpu.dim("expected_step_logits", 0) != fixtureGenLen || gpu.dim("expected_step_logits", 1) != vocabSize {
-    print("expected step logits shape mismatch")
-    return 1
-  }
+  // Keep the two traces separate. A row contains all 65 logits.
+  let cpuPrompt []float = make([]float, 8320)
+  let gpuPrompt []float = make([]float, 8320)
+  let cpuSteps []float = make([]float, 66560)
+  let gpuSteps []float = make([]float, 66560)
+  let cpuTokens []int = make([]int, 1024)
+  let gpuTokens []int = make([]int, 1024)
+  let cpuNanos int = 0
+  let gpuNanos int = 0
+  let tokens []int = make([]int, 128)
+  let logits []float = make([]float, 8320)
+  let x []float = make([]float, 16384)
+  let xn []float = make([]float, 16384)
+  let q []float = make([]float, 16384)
+  let k []float = make([]float, 16384)
+  let v []float = make([]float, 16384)
+  let attn []float = make([]float, 16384)
+  let scores []float = make([]float, 65536)
+  let h []float = make([]float, 65536)
 
-  let promptCheckTokens []int = make([]int, blockSize)
-  if tokenizePrompt(vocab, prompt, promptCheckTokens) != promptLen {
-    print("prompt contains a character outside the 65-character Tiny Shakespeare vocabulary")
-    return 1
-  }
+  // Warm up each backend, then time the same generation with trace capture.
+  for let pass int = 0; pass < 4; pass = pass + 1 {
+    let cpu bool = pass < 2
+    let n int = promptLen
+    for let i int = 0; i < promptLen; i = i + 1
+      invariant i >= 0
+      decreases 128 - i
+    {
+      tokens[i] = initial[i]
+    }
+    let started int = time.monotonicNanos()
+    for let step int = 0; step < genLen; step = step + 1
+      invariant step >= 0
+      invariant n >= 1 && n <= 128
+      decreases 1024 - step
+    {
+      if cpu {
+        forwardCpu(n, tokens, logits, x, xn, q, k, v, attn, scores, h)
+      } else {
+        forwardGpu(n, tokens, logits)
+      }
+      if step == 0 {
+        let count int = n * 65
+        for let j int = 0; j < count; j = j + 1
+          invariant j >= 0
+          decreases 8320 - j
+        {
+          if cpu {
+            cpuPrompt[j] = logits[j]
+          } else {
+            gpuPrompt[j] = logits[j]
+          }
+        }
+      }
+      let logitBase int = (n - 1) * 65
+      let best float = logits[logitBase]
+      let id int = 0
+      for let col int = 1; col < 65; col = col + 1
+        invariant col >= 1
+        invariant id >= 0 && id < 65
+        decreases 65 - col
+      {
+        let score float = logits[logitBase + col]
+        if score > best {
+          best = score
+          id = col
+        }
+      }
 
-  let fixturePromptTokens []int = gpu.hostInts("prompt_tokens")
-  let matchesFixture int = 0
-  if promptLen == fixturePromptLen && genLen <= fixtureGenLen {
-    matchesFixture = 1
-    for let i int = 0; i < promptLen; i = i + 1 {
-      if promptCheckTokens[i] != fixturePromptTokens[i]{
-        matchesFixture = 0
+      for let j int = 0; j < 65; j = j + 1
+        invariant j >= 0
+        decreases 65 - j
+      {
+        if cpu {
+          cpuSteps[step * 65 + j] = logits[logitBase + j]
+        } else {
+          gpuSteps[step * 65 + j] = logits[logitBase + j]
+        }
+      }
+      if cpu {
+        cpuTokens[step] = id
+      } else {
+        gpuTokens[step] = id
+      }
+      if n < 128 {
+        tokens[n] = id
+        n = n + 1
+      } else {
+        for let shift int = 0; shift < 127; shift = shift + 1
+          invariant shift >= 0
+          decreases 127 - shift
+        {
+          tokens[shift] = tokens[shift + 1]
+        }
+        tokens[127] = id
       }
     }
-  }
-
-  let invWidth float = gpu.hostFloats("inv_width")[0]
-  let attnScale float = gpu.hostFloats("attn_scale")[0]
-  let lnEps float = gpu.hostFloats("ln_eps")[0]
-  if invWidth <= 0.0 || attnScale <= 0.0 || lnEps <= 0.0 {
-    print("model constants must be positive")
-    return 1
-  }
-
-  let hm HostModel = HostModel{
-    tokEmb: gpu.hostFloats("tok_emb"),
-    posEmb: gpu.hostFloats("pos_emb"),
-    ln1G: gpu.hostFloats("ln1_g"),
-    ln1B: gpu.hostFloats("ln1_b"),
-    wq: gpu.hostFloats("wq"),
-    bq: gpu.hostFloats("bq"),
-    wk: gpu.hostFloats("wk"),
-    bk: gpu.hostFloats("bk"),
-    wv: gpu.hostFloats("wv"),
-    bv: gpu.hostFloats("bv"),
-    wo: gpu.hostFloats("wo"),
-    bo: gpu.hostFloats("bo"),
-    ln2G: gpu.hostFloats("ln2_g"),
-    ln2B: gpu.hostFloats("ln2_b"),
-    w1: gpu.hostFloats("w1"),
-    b1: gpu.hostFloats("b1"),
-    w2: gpu.hostFloats("w2"),
-    b2: gpu.hostFloats("b2"),
-    lnfG: gpu.hostFloats("lnf_g"),
-    lnfB: gpu.hostFloats("lnf_b"),
-    wout: gpu.hostFloats("wout"),
-    bout: gpu.hostFloats("bout"),
-    promptTokens: gpu.hostInts("prompt_tokens"),
-    expectedPromptLogits: gpu.hostFloats("expected_prompt_logits"),
-    expectedStepLogits: gpu.hostFloats("expected_step_logits"),
-    expectedTokens: gpu.hostInts("expected_tokens"),
-    vocab: vocab,
-    prompt: prompt,
-    vocabSize: vocabSize,
-    blockSize: blockSize,
-    layers: layers,
-    heads: heads,
-    width: width,
-    hidden: hidden,
-    promptLen: promptLen,
-    genLen: genLen,
-    invWidth: invWidth,
-    attnScale: attnScale,
-    lnEps: lnEps,
-  }
-
-  let dm DeviceModel = DeviceModel{
-    tokEmb: gpu.floats("tok_emb"),
-    posEmb: gpu.floats("pos_emb"),
-    ln1G: gpu.floats("ln1_g"),
-    ln1B: gpu.floats("ln1_b"),
-    wq: gpu.floats("wq"),
-    bq: gpu.floats("bq"),
-    wk: gpu.floats("wk"),
-    bk: gpu.floats("bk"),
-    wv: gpu.floats("wv"),
-    bv: gpu.floats("bv"),
-    wo: gpu.floats("wo"),
-    bo: gpu.floats("bo"),
-    ln2G: gpu.floats("ln2_g"),
-    ln2B: gpu.floats("ln2_b"),
-    w1: gpu.floats("w1"),
-    b1: gpu.floats("b1"),
-    w2: gpu.floats("w2"),
-    b2: gpu.floats("b2"),
-    lnfG: gpu.floats("lnf_g"),
-    lnfB: gpu.floats("lnf_b"),
-    wout: gpu.floats("wout"),
-    bout: gpu.floats("bout"),
-    vocabSize: vocabSize,
-    layers: layers,
-    heads: heads,
-    width: width,
-    hidden: hidden,
-  }
-
-  let cpuScratch CpuScratch = CpuScratch{
-    x: make([]float, blockSize *width),
-    xn: make([]float, blockSize *width),
-    q: make([]float, blockSize *width),
-    k: make([]float, blockSize *width),
-    v: make([]float, blockSize *width),
-    attn: make([]float, blockSize *width),
-    scores: make([]float, heads *blockSize *blockSize),
-    h: make([]float, blockSize *hidden),
-    logits: make([]float, blockSize *vocabSize),
-    promptLogits: make([]float, blockSize *vocabSize),
-    stepLogits: make([]float, genLen *vocabSize),
-    tokens: make([]int, blockSize),
-    genTokens: make([]int, genLen),
-  }
-
-  let dTokens gpu.Buffer[int] = gpu.alloc(blockSize)
-  let dX gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dXn gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dQ gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dK gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dV gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dAttn gpu.Buffer[float] = gpu.alloc(blockSize *width)
-  let dScores gpu.Buffer[float] = gpu.alloc(heads *blockSize * blockSize)
-  let dH gpu.Buffer[float] = gpu.alloc(blockSize *hidden)
-  let dLogits gpu.Buffer[float] = gpu.alloc(blockSize *vocabSize)
-
-  let gpuScratch DeviceScratch = DeviceScratch{
-    tokens: dTokens,
-    x: dX,
-    xn: dXn,
-    q: dQ,
-    k: dK,
-    v: dV,
-    attn: dAttn,
-    scores: dScores,
-    h: dH,
-    logits: dLogits,
-    hostTokens: make([]int, blockSize),
-    genTokens: make([]int, genLen),
-    hostLogits: make([]float, blockSize *vocabSize),
-  }
-
-  // Warm both paths before timing. The CPU loop and the GPU launches execute
-  // the same arithmetic in the same order inside each layer.
-  generateCpu(hm, &cpuScratch, 0)
-  let cpuStarted int = time.monotonicNanos()
-  let cpuStats Stats = generateCpu(hm, &cpuScratch, matchesFixture)
-  let cpuFinished int = time.monotonicNanos()
-
-  let gpuRefModel HostModel = hm
-  if matchesFixture == 0 {
-    gpuRefModel = HostModel{
-      tokEmb: hm.tokEmb,
-      posEmb: hm.posEmb,
-      ln1G: hm.ln1G,
-      ln1B: hm.ln1B,
-      wq: hm.wq,
-      bq: hm.bq,
-      wk: hm.wk,
-      bk: hm.bk,
-      wv: hm.wv,
-      bv: hm.bv,
-      wo: hm.wo,
-      bo: hm.bo,
-      ln2G: hm.ln2G,
-      ln2B: hm.ln2B,
-      w1: hm.w1,
-      b1: hm.b1,
-      w2: hm.w2,
-      b2: hm.b2,
-      lnfG: hm.lnfG,
-      lnfB: hm.lnfB,
-      wout: hm.wout,
-      bout: hm.bout,
-      promptTokens: promptCheckTokens,
-      expectedPromptLogits: cpuScratch.promptLogits,
-      expectedStepLogits: cpuScratch.stepLogits,
-      expectedTokens: cpuScratch.genTokens,
-      vocab: vocab,
-      prompt: prompt,
-      vocabSize: vocabSize,
-      blockSize: blockSize,
-      layers: layers,
-      heads: heads,
-      width: width,
-      hidden: hidden,
-      promptLen: promptLen,
-      genLen: genLen,
-      invWidth: invWidth,
-      attnScale: attnScale,
-      lnEps: lnEps,
+    let elapsed int = time.monotonicNanos() - started
+    if cpu {
+      cpuNanos = elapsed
+    } else {
+      gpuNanos = elapsed
     }
   }
 
-  generateGpu(dm, &gpuScratch, gpuRefModel, 0)
-  let gpuStarted int = time.monotonicNanos()
-  let gpuStats Stats = generateGpu(dm, &gpuScratch, gpuRefModel, 1)
-  let gpuFinished int = time.monotonicNanos()
+  let n int = promptLen + genLen
+  if n > 128 { n = 128 }
+  let cpuStart int = time.monotonicNanos()
+  forwardCpu(n, tokens, logits, x, xn, q, k, v, attn, scores, h)
+  let cpuPrefill int = time.monotonicNanos() - cpuStart
+  let gpuStart int = time.monotonicNanos()
+  forwardGpu(n, tokens, logits)
+  let gpuPrefill int = time.monotonicNanos() - gpuStart
 
-  let cpuText string = prompt + decodeTokens(vocab, cpuScratch.genTokens, 0, genLen)
-  let gpuText string = prompt + decodeTokens(vocab, gpuScratch.genTokens, 0, genLen)
-
-  let textMismatch int = 0
-  if cpuText != gpuText {
-    textMismatch = textMismatch + 1
-  }
-  let expectedText string = ""
-  if matchesFixture == 1 {
-    expectedText = prompt + decodeTokens(vocab, hm.expectedTokens, 0, genLen)
-    if cpuText != expectedText {
-      textMismatch = textMismatch + 1
+  // Default runs compare both backends with the exporter. For custom
+  // prompts or longer generations the CPU trace is the reference.
+  let cpuText string = prompt
+  let gpuText string = prompt
+  let reference string = prompt
+  let cpuMismatch int = 0
+  let gpuMismatch int = 0
+  for let i int = 0; i < genLen; i = i + 1
+    invariant i >= 0
+    invariant cpuMismatch >= 0 && cpuMismatch <= 1024
+    invariant gpuMismatch >= 0 && gpuMismatch <= 1024
+    invariant len(cpuText) <= 1152
+    invariant len(gpuText) <= 1152
+    invariant len(reference) <= 1152
+    decreases 1024 - i
+  {
+    let expected int = cpuTokens[i]
+    if fixture && i < 108 {
+      expected = fixtureTokens[i]
+      if expected < 0 || expected >= 65 {
+        print("invalid reference token")
+        return 1
+      }
+    }
+    if cpuTokens[i] != expected && cpuMismatch < 1024 {
+      cpuMismatch = cpuMismatch + 1
+    }
+    if gpuTokens[i] != expected && gpuMismatch < 1024 {
+      gpuMismatch = gpuMismatch + 1
+    }
+    if len(cpuText) < 1152 && len(gpuText) < 1152 && len(reference) < 1152 {
+      cpuText = cpuText + vocab[cpuTokens[i]]
+      gpuText = gpuText + vocab[gpuTokens[i]]
+      reference = reference + vocab[expected]
     }
   }
-
-  // One full-context forward measures prefill separately from the
-  // autoregressive loop. It includes the token upload and the host copy, the
-  // same work the generation loop does for every step.
-  let totalLen int = promptLen + genLen
-  if totalLen > blockSize {
-    totalLen = blockSize
-  }
-  let cpuPrefillStarted int = time.monotonicNanos()
-  forwardCpu(hm, &cpuScratch, totalLen)
-  let cpuPrefillFinished int = time.monotonicNanos()
-
-  let gpuPrefillStarted int = time.monotonicNanos()
-  forwardGpu(dm, &gpuScratch, hm, totalLen)
-  gpu.sync()
-  let gpuPrefillFinished int = time.monotonicNanos()
-
-  let cpuNanos int = cpuFinished - cpuStarted
-  let gpuNanos int = gpuFinished - gpuStarted
-  let cpuPrefillNanos int = cpuPrefillFinished - cpuPrefillStarted
-  let gpuPrefillNanos int = gpuPrefillFinished - gpuPrefillStarted
-
-  print("")
-  print("model: layers ", layers, " heads ", heads, " width ", width, " mlp ", hidden, " vocab ", vocabSize, " context ", blockSize)
+  print("model: layers 2 heads 4 width 128 mlp 512 vocab 65 context 128")
   print("prompt:")
   print(prompt)
-  if matchesFixture == 1 {
+  if fixture {
     print("reference text:")
-    print(expectedText)
+    print(reference)
   }
   print("cpu text:")
   print(cpuText)
   print("gpu text:")
   print(gpuText)
-  print("")
-  if matchesFixture == 1 {
-    printStats("cpu", cpuStats)
+  let textMismatch int = 0
+  if cpuText != gpuText || cpuText != reference {
+    textMismatch = 1
   }
-  printStats("gpu", gpuStats)
+
+  let cpuOutside int = 0
+  let gpuOutside int = 0
+  let cpuMax float = 0.0
+  let gpuMax float = 0.0
+  let countPrompt int = promptLen * 65
+  for let j int = 0; j < countPrompt; j = j + 1
+    invariant j >= 0
+    invariant cpuOutside >= 0 && cpuOutside <= 74880
+    invariant gpuOutside >= 0 && gpuOutside <= 74880
+    decreases 8320 - j
+  {
+    let expected float = cpuPrompt[j]
+    if fixture && j < 520 {
+      expected = fixturePromptLogits[j]
+    }
+    let cpuDiff float = cpuPrompt[j] - expected
+    if cpuDiff < 0.0 {
+      cpuDiff = 0.0 - cpuDiff
+    }
+    if cpuDiff > cpuMax {
+      cpuMax = cpuDiff
+    }
+    if cpuDiff > 0.000000001 && cpuOutside < 74880 {
+      cpuOutside = cpuOutside + 1
+    }
+    let gpuDiff float = gpuPrompt[j] - expected
+    if gpuDiff < 0.0 {
+      gpuDiff = 0.0 - gpuDiff
+    }
+    if gpuDiff > gpuMax {
+      gpuMax = gpuDiff
+    }
+    if gpuDiff > 0.000000001 && gpuOutside < 74880 {
+      gpuOutside = gpuOutside + 1
+    }
+  }
+  let countSteps int = genLen * 65
+  for let j int = 0; j < countSteps; j = j + 1
+    invariant j >= 0
+    invariant cpuOutside >= 0 && cpuOutside <= 74880
+    invariant gpuOutside >= 0 && gpuOutside <= 74880
+    decreases 66560 - j
+  {
+    let expected float = cpuSteps[j]
+    if fixture && j < 7020 {
+      expected = fixtureSteps[j]
+    }
+    let cpuDiff float = cpuSteps[j] - expected
+    if cpuDiff < 0.0 {
+      cpuDiff = 0.0 - cpuDiff
+    }
+    if cpuDiff > cpuMax {
+      cpuMax = cpuDiff
+    }
+    if cpuDiff > 0.000000001 && cpuOutside < 74880 {
+      cpuOutside = cpuOutside + 1
+    }
+    let gpuDiff float = gpuSteps[j] - expected
+    if gpuDiff < 0.0 {
+      gpuDiff = 0.0 - gpuDiff
+    }
+    if gpuDiff > gpuMax {
+      gpuMax = gpuDiff
+    }
+    if gpuDiff > 0.000000001 && gpuOutside < 74880 {
+      gpuOutside = gpuOutside + 1
+    }
+  }
+  let values int = countPrompt + countSteps
+  if fixture {
+    print("cpu values checked ", values)
+    print("cpu values outside 1e-9 ", cpuOutside)
+    print("cpu max logit difference ", cpuMax)
+    print("cpu token mismatches ", cpuMismatch)
+  }
+  print("gpu values checked ", values)
+  print("gpu values outside 1e-9 ", gpuOutside)
+  print("gpu max logit difference ", gpuMax)
+  print("gpu token mismatches ", gpuMismatch)
   print("text mismatches ", textMismatch)
-  print("")
   print("cpu generation nanos ", cpuNanos)
   print("gpu generation nanos ", gpuNanos)
   print("cpu nanoseconds per token ", cpuNanos / genLen)
   print("gpu nanoseconds per token ", gpuNanos / genLen)
-  print("cpu prefill nanos ", cpuPrefillNanos)
-  print("gpu prefill nanos ", gpuPrefillNanos)
+  print("cpu prefill nanos ", cpuPrefill)
+  print("gpu prefill nanos ", gpuPrefill)
   printRatio("cpu/gpu generation", cpuNanos, gpuNanos)
-  printRatio("cpu/gpu prefill", cpuPrefillNanos, gpuPrefillNanos)
-
-  gpu.free(dTokens)
-  gpu.free(dX)
-  gpu.free(dXn)
-  gpu.free(dQ)
-  gpu.free(dK)
-  gpu.free(dV)
-  gpu.free(dAttn)
-  gpu.free(dScores)
-  gpu.free(dH)
-  gpu.free(dLogits)
-
-  let failures int = cpuStats.failures + gpuStats.failures + textMismatch
-  if failures != 0 {
+  printRatio("cpu/gpu prefill", cpuPrefill, gpuPrefill)
+  if cpuOutside + gpuOutside + cpuMismatch + gpuMismatch + textMismatch != 0 {
     print("Trux CPU and GPU or the Python exporter disagree")
     return 1
   }
-
   return 0
 }

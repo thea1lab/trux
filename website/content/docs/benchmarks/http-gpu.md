@@ -65,7 +65,7 @@ The same pixels, in the file, are one JSON array:
 
 Open `benchmarks/digits/weights.txm`. That is the model this benchmark serves. It is a binary TXM1 file, so a text editor will not show the coefficients. The readable description is the five tensors below, and the script that packed them is `examples/projects/digits_server/export_svm.py`.
 
-The harness copies `weights.txm` to `benchmarks/digits/digits.txm` for the run, because `server.tx` calls `gpu.mount("digits.txm")`. The copy is deleted when the run ends. `digits.txm` is in `.gitignore`. The committed model is `weights.txm`.
+The harness copies `weights.txm` to `benchmarks/digits/digits.txm` for the run, because `server.tx` calls `gpu.tryMount("digits.txm", layout)`. The copy is deleted when the run ends. `digits.txm` is in `.gitignore`. The committed model is `weights.txm`.
 
 The fit keeps 519 support vectors. `n_support` is 34, 64, 55, 52, 43, 50, 35, 56, 65, 65 for digits 0 through 9.
 
@@ -118,7 +118,7 @@ On this image the dataset label is 7, and the fitted vote is 7. The closest pair
 
 ## How a TXM file is laid out
 
-`gpu.mount` reads a TXM1 file: a little-endian list of named tensors. The reader does not know what the names mean. The program does. The byte rules are on the [TXM1](/docs/design-notes/txm/) page. Two shapes are enough to see the idea.
+`gpu.tryMount` reads a TXM1 file: a little-endian list of named tensors. The reader does not know what the names mean. The program does. The byte rules are on the [TXM1](/docs/design-notes/txm/) page. Two shapes are enough to see the idea.
 
 A linear regression `y = w0*x0 + w1*x1 + b` is two tensors. The formula stays in the program.
 
@@ -148,7 +148,7 @@ The correct digit is the dataset label, 7.
 
 Before the timer, the harness votes `image.json` on the host with the same one-vs-one loop as `server.tx`. That vote must be 7. It then posts the image and requires the body `{"digit":7}`. The timer starts only after that response. Every timed response must be the same body. A wrong digit, a non-200 status, or a failed request increments the error count and fails the run.
 
-`-model` still posts this image and still requires digit 7. A file that votes for another digit fails before the timer. Device `exp` and host `exp` can land on opposite sides of a sum that is almost zero, and that run fails on purpose.
+The declared layout requires 519 support vectors with the ten class counts in `server.tx`. A different partition needs a new layout and a fresh proof. The `-model` option still posts this image and still requires digit 7. A file that votes for another digit fails before the timer. Device `exp` and host `exp` can land on opposite sides of a sum that is almost zero, and that run fails on purpose.
 
 ## This run
 

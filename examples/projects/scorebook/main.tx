@@ -2,7 +2,9 @@ package main
 
 import "scores.tx"
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let values list[int] = list[int]{58, 72, 88, 104}
   let summary scores.Summary = scores.summarize(values)
   let curved list[int] = scores.curve(values, 5)

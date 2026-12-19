@@ -1,9 +1,17 @@
 package math
 
-pub func double(n int) int {
+pub func double(n int) int
+  requires n >= -1000000
+  requires n <= 1000000
+  ensures result == n + n
+{
   return n + n
 }
 
-pub func square(n int) int {
+pub func square(n int) int
+  requires n >= -1000000
+  requires n <= 1000000
+  ensures result == n *n
+{
   return n * n
 }

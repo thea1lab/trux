@@ -87,13 +87,28 @@ clean:
 	rm -rf bin/ tmp/ *.tx.c
 	go clean -cache
 
-.PHONY: verify bench-runtime soak-http
-verify: build
+.PHONY: verify verify-core verify-programs bench-runtime soak-http
+verify-core: build
+	$(RUN_BIN) fmt --check -r examples/projects/scorebook
+	$(RUN_BIN) fmt --check -r examples/projects/verified_scores
+	$(RUN_BIN) verify examples/projects/scorebook/main.tx
+	$(RUN_BIN) verify examples/projects/verified_loops/main.tx
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	$(RUN_BIN) verify --certificate "$$work/scores.json" examples/projects/verified_scores/main.tx; \
+	$(RUN_BIN) check-proof --native examples/projects/verified_scores/main.tx "$$work/scores.json"
+	$(RUN_BIN) test examples/greeting
+	$(RUN_BIN) test examples/projects
+	go test ./internal/verify ./internal/certificate
+
+verify-programs: build
+	./tooling/verify-programs.sh
+
+verify: verify-core
 	go vet ./...
 	go test -count=1 ./...
 	go test -race ./internal/...
 	go test ./internal/formatter -fuzz=FuzzRoundTrip -fuzztime=30s -parallel=2
-	$(RUN_BIN) test examples/projects
+	./tooling/verify-programs.sh
 	./benchmarks/runtime/sanitize.sh
 
 bench-runtime: build
@@ -101,3 +116,7 @@ bench-runtime: build
 
 soak-http: build
 	python3 benchmarks/http/soak.py $(SOAK_FLAGS)
+
+.PHONY: bench-verify
+bench-verify:
+	GOMAXPROCS=1 $(GO) run ./benchmarks/verify

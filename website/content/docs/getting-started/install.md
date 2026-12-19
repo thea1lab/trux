@@ -8,6 +8,8 @@ weight: 100
 Trux is distributed as source. You build the `trux` compiler with Go, and `trux` then uses a C compiler on your machine to
 produce executables.
 
+Once you build Trux, [contract verification](/docs/guide/contracts/) runs inside the compiler. `trux verify` needs no external prover or C toolchain. `trux build --verified` needs a C11 compiler to produce the executable.
+
 ## Requirements
 
 For your first program, check that Git, Go and your C compiler are available. The remaining tools
@@ -79,6 +81,10 @@ The `Makefile` has small convenience wrappers:
 | `make emit-c FILE=path.tx` | builds, then `./bin/trux emit-c path.tx` |
 | `make test` | `go test ./...` (the compiler's own Go test suite) |
 | `make fmt` | builds, then `./bin/trux fmt -r` (formats every `.tx` file under the current directory) |
+| `make verify-core` | Check the proof examples, scalar certificates, native samples and Trux tests. |
+| `make verify-programs` | Build every example and benchmark entry point outside the intentional error fixtures. Every build must pass. |
+| `make verify` | Run core checks, Go tests, the build inventory and sanitizers. |
+| `make bench-verify` | Measures proof time after typed IR construction. |
 | `make bench` | builds, then runs the integer, GPU matrix multiply, stencil, and CNN examples |
 | `make lsp` | `go build -o bin/trux-lsp ./tooling/lsp` (the language server) |
 | `make clean` | removes `bin/`, `tmp/`, and stray generated files, then runs `go clean -cache` |
@@ -99,6 +105,7 @@ NVCC=/usr/local/cuda/bin/nvcc trux run examples/gpu_matrix_multiply.tx
 ## Verify your setup
 
 ```bash
+./bin/trux verify --all examples/projects/verified_scores/main.tx  # 3 checked, 0 unchecked
 ./bin/trux test examples/projects    # expect 5 passed, 0 failed
 ```
 

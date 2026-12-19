@@ -16,7 +16,7 @@ func testAdds() {
 }`)
 
 	var out bytes.Buffer
-	err := runTests(&out, path, testOptions{})
+	err := runTests(&out, path, testOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func testPasses() {
 }`)
 
 	var out bytes.Buffer
-	err := runTests(&out, path, testOptions{})
+	err := runTests(&out, path, testOptions{fixture: backendTestCase{}})
 	if err == nil {
 		t.Fatal("expected failure")
 	}
@@ -98,7 +98,7 @@ func testB() {
 }`)
 
 	var out bytes.Buffer
-	err := runTests(&out, path, testOptions{FailFast: true})
+	err := runTests(&out, path, testOptions{fixture: backendTestCase{}, FailFast: true})
 	if err == nil {
 		t.Fatal("expected failure")
 	}
@@ -131,7 +131,7 @@ func double(x int) int {
 }`)
 
 	var out bytes.Buffer
-	err := runTests(&out, testPath, testOptions{})
+	err := runTests(&out, testPath, testOptions{fixture: backendTestCase{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func testWouldFail() {
 }`)
 
 	var out bytes.Buffer
-	err := runFile(&out, mainPath)
+	err := runBackendFixture(&out, mainPath)
 	if err != nil {
 		t.Fatal(err)
 	}

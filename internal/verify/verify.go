@@ -1,0 +1,974 @@
+// Package verify checks total correctness for a subset of typed host IR.
+package verify
+
+import (
+	"fmt"
+	"github.com/claudioscheer/trux/internal/types"
+	"math"
+	"slices"
+	"strconv"
+
+	"github.com/claudioscheer/trux/internal/ast"
+	"github.com/claudioscheer/trux/internal/ir"
+	"github.com/claudioscheer/trux/internal/token"
+)
+
+const DefaultLimit = 100000
+
+type Result struct {
+	Name       string
+	Pos        token.Position
+	Status     string
+	Reason     string `json:",omitempty"`
+	Work       int
+	Functional bool
+}
+
+type Report struct {
+	Roots              []string
+	Results            []*Result
+	Checked, Unchecked int
+}
+
+func (r Report) Passed() bool {
+	if len(r.Roots) == 0 || len(r.Results) != len(r.Roots) || r.Unchecked != 0 {
+		return false
+	}
+	for _, f := range r.Results {
+		if f.Status != "proven" || !f.Functional {
+			return false
+		}
+	}
+	return true
+}
+
+type program struct {
+	layout    int
+	attention bool
+	batches   map[string]map[int]value
+	roles     map[string]callback
+	input     *ir.Program
+	functions map[string]*ir.Func
+	results   map[string]*Result
+	limit     int
+	report    Report
+}
+
+// Check requires a postcondition on every loaded declaration, including
+// unused helpers and dependencies. No caller can select a weaker policy.
+func Check(input *ir.Program, limit int) Report {
+	report := checkLayout(input, limit, 0)
+	for _, f := range input.Functions {
+		if f.Name != "main" {
+			continue
+		}
+		if guard := mountGuard(f); guard != nil {
+			// Recheck the entire call graph, including registered callbacks, with
+			// fresh summaries. No proof can mix facts from different layouts.
+			for i := 1; i < len(guard.Layouts) && report.Passed(); i++ {
+				next := checkLayout(input, limit, i)
+				if !next.Passed() {
+					return next
+				}
+				byName := map[string]int{}
+				for _, r := range next.Results {
+					byName[r.Name] = r.Work
+				}
+				for j, r := range report.Results {
+					report.Results[j].Work += byName[r.Name]
+					if report.Results[j].Work > limit {
+						report.Results[j].Status = "unknown"
+						report.Results[j].Reason = "work limit exceeded across model layouts"
+					}
+				}
+			}
+		}
+	}
+	return report
+}
+func checkLayout(input *ir.Program, limit, layout int) Report {
+	funcs := slices.Concat(input.Functions, input.Kernels)
+	p := program{layout: layout, input: input, functions: make(map[string]*ir.Func, len(funcs)), results: make(map[string]*Result), limit: limit}
+	for _, f := range funcs {
+		p.functions[f.Name] = f
+		if f.Kernel && attentionOp(f) != "" {
+			p.attention = true
+		}
+		p.report.Roots = append(p.report.Roots, f.Name)
+	}
+	p.roles = callbacks(p.functions["main"])
+	for _, fn := range input.Functions {
+		if p.roles[fn.Name] != route {
+			continue
+		}
+		for _, stmt := range fn.Body {
+			if x, ok := stmt.(*ir.GPUFinishStmt); ok {
+				p.roles[x.HandlerName] |= continuation
+			}
+		}
+	}
+	for _, name := range p.report.Roots {
+		p.check(name)
+	}
+	p.report.Checked = len(p.report.Results)
+	p.report.Unchecked = len(funcs) - p.report.Checked
+	return p.report
+}
+
+func (p *program) check(name string) *Result {
+	if r := p.results[name]; r != nil {
+		return r
+	}
+	f := p.functions[name]
+	r := &Result{Name: name, Pos: f.Pos, Status: "checking"}
+	p.results[name] = r
+	p.report.Results = append(p.report.Results, r)
+	c := checker{program: p, fn: f, Result: r}
+	c.run()
+	return r
+}
+
+// Intern deterministic arithmetic on known operands. Negative identities
+// distinguish expressions from parameters without relying on a hash alone.
+type operation struct {
+	op          string
+	left, right value
+}
+
+type checker struct {
+	indices    map[string]string
+	split      bool
+	grids      map[grid]*grid
+	before     scope
+	after      scope
+	identities map[operation]int
+	fieldID    int
+	depth      int
+	inlined    bool
+	proved     map[int64]int64
+	returns    []value
+	*program
+	fn *ir.Func
+	*Result
+}
+
+type stopped struct{}
+
+func (c *checker) stop(reason string) {
+	c.Status = "unknown"
+	c.Reason = reason
+	panic(stopped{})
+}
+
+func (c *checker) charge(n int) {
+	c.Work += n
+	if c.Work > c.limit {
+		c.stop("work limit exceeded")
+	}
+}
+
+func (c *checker) run() {
+	defer func() {
+		if v := recover(); v != nil && v != (stopped{}) {
+			panic(v)
+		}
+	}()
+	if op := attentionOp(c.fn); op != "" {
+		c.attentionProof(op)
+		c.Functional = true
+		c.Status = "proven"
+		return
+	}
+	if tensorOp(c.fn) != "" {
+		c.tensorProof(c.fn)
+		c.Functional = true
+		c.Status = "proven"
+		return
+	}
+	if c.fn.Kernel {
+		if c.fn.Injected == 1 && len(c.fn.Params) == 6 {
+			c.rbfKernel(c.fn)
+		} else if c.fn.Injected == 1 && len(c.fn.Params) == 7 {
+			c.rotationKernel(c.fn)
+		} else if c.fn.Injected == 2 {
+			c.gridKernel(c.fn)
+		} else {
+			c.scaleKernel(c.fn)
+		}
+		c.Functional = true
+		c.Status = "proven"
+		return
+	}
+	for _, cl := range c.fn.Contracts {
+		c.charge(1)
+		switch cl.Kind {
+		case "ensures":
+			c.Functional = true
+			if call, ok := cl.Condition.(*ir.CallExpr); ok && call.Callee == "$serving" {
+				c.checkService(call.Args[0])
+				c.Status = "proven"
+				return
+			}
+		case "requires":
+			if c.roles[c.Name] != 0 {
+				c.stop("HTTP callback must accept every request")
+			}
+			if c.Name == "main" {
+				c.stop("main must be unconditional")
+			}
+		default:
+			c.stop("unknown contract clause")
+		}
+	}
+	if !c.Functional {
+		c.stop("missing ensures clause")
+	}
+	if batchFunction(c.fn) {
+		c.proveBatch()
+		c.Status = "proven"
+		c.Pos = c.fn.Pos
+		return
+	}
+	if c.tableInputs() || c.fixedInputs() || c.referenceInputs() || c.sequenceInputs() {
+		c.Status = "proven"
+		c.Pos = c.fn.Pos
+		return
+	}
+	env := make(scope, 0, len(c.fn.Params)+1)
+	for i, p := range c.fn.Params {
+		c.charge(1)
+		if p.Mutable {
+			c.stop("mutable parameter")
+		}
+		env = append(env, binding{p.Name, c.domain(p.Type, i+1)})
+	}
+	_, recordResult := c.fn.ReturnType.(*ast.StructType)
+	if _, ptr := c.fn.ReturnType.(*ast.PointerType); !ptr && !recordResult && !collectionType(c.fn.ReturnType) {
+		c.domain(c.fn.ReturnType, 0)
+	}
+	hasPre := false
+	for _, cl := range c.fn.Contracts {
+		if cl.Kind == "requires" {
+			hasPre = true
+			c.Pos = cl.Pos
+			if !c.assume(env, cl.Condition, true) {
+				c.stop("contradictory preconditions")
+			}
+		}
+	}
+	env = c.checkCallback(env)
+	if hasPre && !c.feasible(env) {
+		c.stop("could not establish satisfiable preconditions")
+	}
+	c.Pos = c.fn.Pos
+	if len(env) == 1 && c.fn.Params[0].Type == ast.IntType && c.fn.ReturnType == ast.IntType && uint64(env[0].v.hi)-uint64(env[0].v.lo) < 128 && !hasLoop(c.fn.Body) {
+		c.finite(env)
+	} else if c.block(env, c.fn.Body) {
+		c.stop("missing return")
+	}
+	c.Status = "proven"
+	c.Pos = c.fn.Pos
+}
+
+func (c *checker) domain(t ast.Type, id int) value {
+	if record, ok := t.(*ast.StructType); ok {
+		return c.recordDomain(record, id)
+	}
+	switch t {
+	case ast.FloatType:
+		return value{lo: rank(-math.MaxFloat64), hi: rank(math.MaxFloat64), source: id}
+	case ast.IntType:
+		return value{lo: math.MinInt64, hi: math.MaxInt64, source: id}
+	case ast.StringType:
+		return value{hi: math.MaxInt64, source: id}
+	case ast.ErrorType, ast.BoolType:
+		return value{hi: 1, source: id}
+	default:
+		c.stop(fmt.Sprintf("unsupported type %v", t))
+		return value{}
+	}
+}
+
+type binding struct {
+	name string
+	v    value
+}
+
+type scope []binding
+
+func (s scope) find(name string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i].name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *checker) block(s scope, body []ir.Stmt) bool {
+	// A let can reallocate the scope. Propagate writes to outer bindings
+	// regardless of slice capacity, but discard block-local declarations.
+	outer := s
+	defer func() { copy(outer, s) }()
+	for pc := 0; pc < len(body); pc++ {
+		stmt := body[pc]
+		c.charge(1)
+		switch t := stmt.(type) {
+		case *ir.LetStmt:
+			c.Pos = t.Pos
+			if c.exchange(s, body[pc:]) {
+				pc += 2
+				continue
+			}
+			if gpu, ok := t.Value.(*ir.GPUNameExpr); ok {
+				if c.fn.Name == "main" && (gpu.Kind == types.GPUCallHostInts || gpu.Kind == types.GPUCallHostFloats || gpu.Kind == types.GPUCallFloats) {
+					spec := c.tensor(gpu)
+					if (gpu.Kind == types.GPUCallHostInts) != (spec.Kind == "int" || spec.Kind == "counts") {
+						c.stop("incorrect tensor type")
+					}
+					s = append(s, binding{t.Name, value{device: gpu.Kind == types.GPUCallFloats, grid: &grid{op: "table", w: spec.Count, h: 1, elem: tensorRange(spec)}}})
+					continue
+				}
+				if gpu.Kind == types.GPUCallHostInts || gpu.Kind == types.GPUCallHostFloats {
+					s = append(s, binding{t.Name, c.hostTensor(gpu)})
+					continue
+				}
+				if gpu.Kind == types.GPUCallDim {
+					s = append(s, binding{t.Name, c.modelExpr(s, gpu)})
+					continue
+				}
+				if gpu.Kind == types.GPUCallReady {
+					s = append(s, binding{t.Name, c.ready(s, gpu)})
+					continue
+				}
+				if len(body) != len(c.fn.Body) || &body[0] != &c.fn.Body[0] {
+					c.stop("nested GPU handoff")
+				}
+				c.dispatch(s, body[pc:], gpu)
+				pc += 3
+				continue
+			}
+			if x, ok := t.Value.(*ir.MapLookupExpr); ok && len(t.Bindings) == 2 {
+				v, found := c.lookup(s, x.Map, x.Key)
+				s = append(s, binding{t.Bindings[0].Name, v}, binding{t.Bindings[1].Name, found})
+				continue
+			}
+			if len(t.Bindings) == 2 {
+				if call, ok := t.Value.(*ir.CallExpr); ok {
+					v := c.call(s, call)
+					if v.pair == nil {
+						c.stop("unproven tuple call")
+					}
+					s = append(s, binding{t.Bindings[0].Name, v.pair[0]}, binding{t.Bindings[1].Name, v.pair[1]})
+					continue
+				}
+				if a, b, ok := c.readInput(s, t.Value); ok {
+					s = append(s, binding{t.Bindings[0].Name, a}, binding{t.Bindings[1].Name, b})
+					continue
+				}
+			}
+			if len(t.Bindings) > 1 {
+				c.stop("unsupported tuple binding")
+			}
+			s = append(s, c.local(s, t))
+		case *ir.IfStmt:
+			c.Pos = t.Pos
+			c.charge(len(s))
+			yes, no := slices.Clone(s), slices.Clone(s)
+			takeYes, takeNo := c.assume(yes, t.Condition, true), c.assume(no, t.Condition, false)
+			thenLive := takeYes && c.block(yes, t.Then)
+			c.Pos = t.Pos
+			elseLive := takeNo && c.block(no, t.Else)
+			switch {
+			case !thenLive && !elseLive:
+				return false
+			case !thenLive:
+				copy(s, no)
+			case !elseLive:
+				copy(s, yes)
+			default:
+				c.merge(s, yes, no)
+			}
+		case *ir.ForStmt:
+			c.Pos = t.Pos
+			if !c.loop(s, t) {
+				return false
+			}
+		case *ir.ForRangeStmt:
+			c.Pos = t.Pos
+			if !c.rangeLoop(s, t) {
+				return false
+			}
+		case *ir.AssignStmt:
+			c.Pos = t.Pos
+			c.assign(s, t)
+		case *ir.DerefAssignStmt:
+			c.Pos = t.Pos
+			if c.outputWrite(s, t) {
+				continue
+			}
+			if obj := c.nodeValue(s, t.Target); obj != nil {
+				if c.split || c.before != nil || t.Value.Type() != ast.IntType || t.Operator != "" {
+					c.stop("unsupported shared pointer mutation")
+				}
+				obj.content = c.eval(s, t.Value)
+				continue
+			}
+			i := c.dereference(s, t.Target)
+			v := c.eval(s, t.Value)
+			if t.Operator != "" {
+				v = c.math(s, t.Operator, s[i].v, v)
+			}
+			s[i].v = v
+		case *ir.DeleteStmt:
+			c.Pos = t.Pos
+			c.remove(s, t)
+		case *ir.AppendStmt:
+			c.Pos = t.Pos
+			c.grow(s, t)
+		case *ir.FieldAssignStmt:
+			c.Pos = t.Pos
+			c.writeField(s, t)
+		case *ir.IndexAssignStmt:
+			c.Pos = t.Pos
+			if c.gridWrite(s, t) {
+				continue
+			}
+			if _, ok := t.Target.Collection.Type().(*ast.MapType); ok {
+				c.insert(s, t)
+			} else {
+				if _, row := t.Target.Collection.(*ir.IndexExpr); row || nested(t.Target.Collection.Type()) {
+					c.nestedWrite(s, t)
+				} else {
+					c.write(s, t)
+				}
+			}
+		case *ir.ExprStmt:
+			c.Pos = t.Pos
+			c.statementValue(s, t.Expr)
+		case *ir.GPUWorkspaceStmt:
+			if c.fn.Name != "main" || mountGuard(c.fn) == nil || pc < 1 || pc >= len(c.fn.Body) || c.fn.Body[pc] != stmt {
+				c.stop("expected top-level workspace")
+			}
+			if pc > 1 {
+				if _, ok := body[pc-1].(*ir.GPUWorkspaceStmt); !ok {
+					c.stop("group workspaces directly after model guard")
+				}
+			}
+			c.workspaceSize(t.Name, t.Kind == types.GPUCallWorkspaceInt)
+		case *ir.GPULaunchStmt:
+			c.Pos = t.Pos
+			c.launch(s, t)
+		case *ir.GPUCopyStmt:
+			c.Pos = t.Pos
+			if t.Kind == types.GPUCallCopyToDevice {
+				if len(body) != len(c.fn.Body) || &body[0] != &c.fn.Body[0] {
+					c.stop("nested score dispatch")
+				}
+				c.scoreDispatch(s, body[pc:])
+				pc += 2
+				continue
+			}
+			c.transfer(s, t)
+		case *ir.GPUSyncStmt:
+			for i := range s {
+				s[i].v.pending = false
+			}
+		case *ir.GPUFreeStmt:
+			i := c.gridSlot(s, t.Buffer, true)
+			if s[i].v.pending {
+				c.stop("synchronize before freeing device storage")
+			}
+			s[i].v = value{}
+		case *ir.TimeSleepStmt:
+			c.Pos = t.Pos
+			if c.eval(s, t.Millis).lo < 0 {
+				c.stop("sleep duration may be negative")
+			}
+		case *ir.HTTPTextStmt:
+			c.response(s, t.Request, t.Status, t.Body)
+		case *ir.HTTPJSONStmt:
+			c.response(s, t.Request, t.Status, t.Body)
+		case *ir.HTTPStatusStmt:
+			c.response(s, t.Request, t.Status, nil)
+		case *ir.HTTPSetHeaderStmt:
+			c.request(s, t.Request)
+			c.routeText(t.Name)
+			c.routeText(t.Val)
+		case *ir.HTTPSetStmt:
+			c.request(s, t.Request)
+			c.routeText(t.Key)
+			if c.eval(s, t.Val).hi > requestLimit {
+				c.stop("unbounded context value")
+			}
+		case *ir.PrintStmt:
+			c.Pos = t.Pos
+			// Output is an external effect. Prove evaluation of every argument,
+			// assuming the stream accepts each scalar or literal write.
+			for _, a := range t.Args {
+				if _, literal := a.(*ir.StringLiteral); !literal {
+					c.eval(s, a)
+				}
+			}
+		case *ir.AssertStmt:
+			c.Pos = t.Pos
+			if _, ok := t.Message.(*ir.StringLiteral); !ok && t.Message != nil {
+				c.stop("unsupported assertion message")
+			}
+			if c.eval(s, t.Condition).lo != 1 {
+				c.violation(s, "assertion may fail")
+			}
+		case *ir.ReturnStmt:
+			c.Pos = t.Pos
+			var v value
+			if tup, ok := c.fn.ReturnType.(*ast.TupleType); ok {
+				if len(tup.Types) != 2 || !intList(tup.Types[0]) || !intList(tup.Types[1]) {
+					c.stop("expected a pair of integer lists")
+				}
+				if len(t.Values) == 2 {
+					v.pair = &[2]value{}
+					for i, e := range t.Values {
+						v.pair[i] = c.eval(s, e)
+						v.pair[i].listHandle = true
+					}
+				} else if call, ok := t.Value.(*ir.CallExpr); ok {
+					v = c.call(s, call)
+				}
+				if v.pair == nil {
+					c.stop("unproven tuple result")
+				}
+			} else {
+				v = c.returned(s, t.Value)
+			}
+			c.callbackReturn(s, v)
+			c.released(s, 0)
+			if v.mem != nil && v.mem.borrowed && !c.returnsView(s, t.Value, v.mem) {
+				c.stop("cannot prove ownership of returned view")
+			}
+			if c.proved != nil || c.inlined {
+				c.returns = append(c.returns, v)
+			}
+			entry := s[:len(c.fn.Params):len(c.fn.Params)]
+			if c.before != nil {
+				c.after = slices.Clone(entry)
+				entry = c.before[:len(c.before):len(c.before)]
+			}
+			post := append(entry, binding{"result", v})
+			if v.pair != nil {
+				post = append(post, binding{"result0", v.pair[0]}, binding{"result1", v.pair[1]})
+			}
+			for _, cl := range c.fn.Contracts {
+				if cl.Kind != "ensures" {
+					continue
+				}
+				if c.eval(post, cl.Condition).lo != 1 {
+					c.violation(s, fmt.Sprintf("cannot prove ensures at line %d", cl.Pos.Line))
+				}
+			}
+			return false
+		default:
+			c.stop(fmt.Sprintf("unsupported statement %T", stmt))
+		}
+	}
+	c.released(s, len(outer))
+	return true
+}
+
+func (c *checker) eval(s scope, e ir.Expr) value {
+	c.charge(1)
+	if e == nil {
+		c.stop("missing expression")
+	}
+	if x, ok := e.(*ir.GPUNameExpr); ok {
+		return c.modelExpr(s, x)
+	}
+	if x, ok := e.(*ir.JSONCallExpr); ok {
+		return c.json(s, x)
+	}
+	if nested(e.Type()) {
+		return c.nestedValue(s, e)
+	}
+	if _, ok := ast.ElementType(e.Type()); ok {
+		m := c.collection(s, e)
+		return value{mem: &m}
+	}
+	if _, ok := e.Type().(*ast.MapType); ok {
+		return c.dictionary(s, e)
+	}
+	if _, ptr := e.Type().(*ast.PointerType); ptr {
+		if addr, ok := e.(*ir.UnaryExpr); ok && addr.Operator == "&" {
+			return c.addressOfInt(s, e)
+		}
+		if _, nilValue := e.(*ir.NilLiteral); nilValue {
+			return value{}
+		}
+		if ref := c.nodeValue(s, e); ref != nil {
+			return value{ref: ref}
+		}
+		if id, ok := e.(*ir.IdentExpr); ok {
+			if i := s.find(id.Name); i >= len(c.fn.Params) && s[i].v.heap {
+				return s[i].v
+			}
+		}
+		c.stop("expected uniquely owned heap record")
+	}
+	if _, record := e.Type().(*ast.StructType); !record {
+		c.domain(e.Type(), 0)
+	}
+	switch x := e.(type) {
+	case *ir.ErrorsNewExpr:
+		msg := c.eval(s, x.Message)
+		return value{lo: 1, hi: 1, message: &msg}
+	case *ir.ErrorsMessageExpr:
+		err := c.eval(s, x.Err)
+		if err.message == nil {
+			c.stop("unknown error message")
+		}
+		return *err.message
+	case *ir.StringsCallExpr:
+		return c.builderResult(s, x)
+	case *ir.NilLiteral:
+		if x.Type() == ast.ErrorType {
+			return point(0)
+		}
+	case *ir.HTTPRequestStringExpr:
+		c.request(s, x.Request)
+		if x.Name != nil {
+			c.routeText(x.Name)
+		}
+		return value{hi: requestLimit}
+	case *ir.TimeNowExpr:
+		if x.Kind == types.IOCallTimeMonotonicNanos {
+			return value{hi: math.MaxInt64}
+		}
+	case *ir.ReadIntExpr:
+		c.stop("use io.tryReadInt to handle invalid input")
+	case *ir.ReadLineExpr:
+		return c.domain(ast.StringType, 0)
+	case *ir.WritePPMExpr:
+		c.outputPath(s, x.Path)
+		w, h := c.dimension(s, x.Width), c.dimension(s, x.Height)
+		var length int64
+		if id, ok := x.Pixels.(*ir.IdentExpr); ok && s.find(id.Name) >= 0 && s[s.find(id.Name)].v.grid != nil {
+			length = s[c.gridSlot(s, x.Pixels, false)].v.grid.length()
+		} else {
+			m := c.collection(s, x.Pixels)
+			length = int64(m.end - m.start)
+		}
+		if w*h*3 != length {
+			c.stop("pixel count does not match dimensions")
+		}
+		return value{hi: 1}
+	case *ir.WriteFileExpr:
+		c.outputPath(s, x.Path)
+		c.eval(s, x.Contents)
+		return value{hi: 1}
+	case *ir.WriteCSVExpr:
+		c.outputPath(s, x.Path)
+		if dynamicSlot(s, x.Cells) < 0 {
+			c.collection(s, x.Cells)
+		}
+		if c.eval(s, x.Columns).lo < 1 {
+			c.stop("unproved CSV width")
+		}
+		return value{hi: 1}
+	case *ir.CloneExpr:
+		if _, id := x.Value.(*ir.IdentExpr); id {
+			return c.copyGraph(c.eval(s, x.Value))
+		}
+		return c.cloneRecord(s, x)
+	case *ir.StructLiteral:
+		fields := record{}
+		for _, field := range x.Fields {
+			if collectionType(field.Value.Type()) && !nested(field.Value.Type()) {
+				_, fresh := field.Value.(*ir.MakeExpr)
+				if _, ok := field.Value.(*ir.ListLiteral); !ok && !fresh {
+					c.stop("expected fresh list field")
+				}
+			}
+			v := c.eval(s, field.Value)
+			if v.heap {
+				c.stop("aliased heap record")
+			}
+			fields[field.Name] = v
+		}
+		return value{fields: &fields}
+	case *ir.FieldExpr:
+		return c.fieldValue(s, x)
+	case *ir.StringLiteral:
+		return literalText(x.Value)
+	case *ir.SliceExpr:
+		if x.Collection.Type() == ast.StringType {
+			return c.substring(s, x.Collection, x.Start, x.End, false)
+		}
+	case *ir.IndexExpr:
+		if g := c.readGrid(s, x.Collection, false); g != nil {
+			i := c.eval(s, x.Index)
+			if i.lo < 0 || i.hi >= g.length() {
+				c.stop("unproved table index")
+			}
+			return g.elem
+		}
+		if slot := dynamicSlot(s, x.Collection); slot >= 0 {
+			return c.dynamicRead(s, slot, x.Index)
+		}
+		if x.Collection.Type() == ast.StringType {
+			return c.substring(s, x.Collection, x.Index, nil, true)
+		}
+		if _, ok := x.Collection.Type().(*ast.MapType); ok {
+			v, found := c.lookup(s, x.Collection, x.Index)
+			if found.lo != 1 {
+				c.stop("cannot prove key present")
+			}
+			return v
+		}
+		return c.read(s, x)
+	case *ir.LenExpr:
+		if g := c.readGrid(s, x.Value, false); g != nil {
+			return point(g.length())
+		}
+		if slot := dynamicSlot(s, x.Value); slot >= 0 {
+			v := s[slot].v
+			return value{lo: v.lo, hi: v.hi}
+		}
+		if nested(x.Value.Type()) {
+			v := c.nestedValue(s, x.Value)
+			return point(int64(len(*v.rows)))
+		}
+		if _, ok := x.Value.Type().(*ast.MapType); ok {
+			return c.dictionary(s, x.Value).dict.size
+		}
+		if x.Value.Type() == ast.StringType {
+			v := c.eval(s, x.Value)
+			if v.byteCount != nil {
+				return *v.byteCount
+			}
+			return value{lo: v.lo, hi: v.hi}
+		}
+		m := c.collection(s, x.Value)
+		return point(int64(m.end - m.start))
+	case *ir.FloatLiteral:
+		return c.floatLiteral(x.Value)
+	case *ir.IntLiteral:
+		n, err := strconv.ParseInt(x.Value, 10, 64)
+		if err != nil {
+			c.stop("invalid integer")
+		}
+		return point(n)
+	case *ir.BoolLiteral:
+		return truth(x.Value)
+	case *ir.IdentExpr:
+		i := s.find(x.Name)
+		c.charge(len(s) - i)
+		if i < 0 || s[i].v.mem != nil || s[i].v.box != nil {
+			c.stop("unknown binding " + x.Name)
+		}
+		return s[i].v
+	case *ir.UnaryExpr:
+		if x.Operator == "*" {
+			if obj := c.nodeValue(s, x.Operand); obj != nil {
+				return obj.content
+			}
+			return s[c.dereference(s, x.Operand)].v
+		}
+		v := c.eval(s, x.Operand)
+		switch x.Operator {
+		case "!":
+			return c.identify(negate(v), "!", v, point(0))
+		case "-":
+			if x.Type() == ast.FloatType {
+				return c.floatOp("-", point(0), v)
+			}
+			return c.math(s, "-", point(0), v)
+		}
+	case *ir.BinaryExpr:
+		if _, ptr := x.Left.Type().(*ast.PointerType); ptr {
+			c.stop("pointer comparison")
+		}
+		if x.Left.Type() == ast.ErrorType {
+			_, leftNil := x.Left.(*ir.NilLiteral)
+			_, rightNil := x.Right.(*ir.NilLiteral)
+			if !leftNil && !rightNil {
+				c.stop("errors can only be compared to nil")
+			}
+		}
+		a := c.eval(s, x.Left)
+		if x.Left.Type() == ast.FloatType {
+			return c.floatOp(x.Operator, a, c.eval(s, x.Right))
+		}
+		if x.Left.Type() == ast.StringType {
+			return c.textOp(x.Operator, a, c.eval(s, x.Right))
+		}
+		switch x.Operator {
+		case "&&", "||":
+			and := x.Operator == "&&"
+			if !a.contains(truth(and).lo) {
+				return truth(!and)
+			}
+			if a.lo == a.hi {
+				return c.eval(s, x.Right)
+			}
+			c.charge(len(s))
+			branch := slices.Clone(s)
+			if !c.refine(branch, x.Left, and) {
+				return truth(!and)
+			}
+			b := c.eval(branch, x.Right)
+			if b.same(truth(!and)) {
+				return b
+			}
+			return value{hi: 1}
+		case "==", "!=", "<", "<=", ">", ">=":
+			b := c.eval(s, x.Right)
+			v := compare(x.Operator, a, b)
+			if c.fn.ReturnType == ast.BoolType {
+				return c.identify(v, x.Operator, a, b)
+			}
+			return v
+		case "min", "max":
+			return extrema(x.Operator, a, c.eval(s, x.Right))
+		default:
+			return c.math(s, x.Operator, a, c.eval(s, x.Right))
+		}
+	case *ir.CallExpr:
+		if x.Callee == "$allBetween" {
+			return c.allBetween(s, x)
+		}
+		return c.call(s, x)
+	}
+	c.stop(fmt.Sprintf("unsupported expression %T", e))
+	return value{}
+}
+
+func (c *checker) math(s scope, op string, a, b value) value {
+	if op == "+" && a.same(point(0)) {
+		return b
+	}
+	v, problem := arithmetic(op, a, b)
+	if problem != "" {
+		c.violation(s, problem)
+	}
+	return c.identify(v, op, a, b)
+}
+
+func (c *checker) identify(v value, op string, a, b value) value {
+	if op == "concat" && ((!a.knownText && a.source == 0) || (!b.knownText && b.source == 0)) {
+		return v
+	}
+	if (v.lo != v.hi || op == "concat") && (a.source != 0 || a.lo == a.hi) && (b.source != 0 || b.lo == b.hi) {
+		if c.identities == nil {
+			c.identities = make(map[operation]int)
+		}
+		key := operation{op, a, b}
+		if c.identities[key] == 0 {
+			c.identities[key] = -1 - len(c.identities)
+		}
+		v.source = c.identities[key]
+	}
+	return v
+}
+
+func (c *checker) call(s scope, x *ir.CallExpr) value {
+	if c.roles[x.Callee] != 0 || x.Callee == "main" {
+		c.stop("direct callback or entry call")
+	}
+	f := c.functions[x.Callee]
+	if f == nil || len(f.Params) != len(x.Args) {
+		c.stop("unsupported call " + x.Callee)
+	}
+	if batchFunction(f) || attentionOp(f) != "" || tensorOp(f) != "" || effectful(f) {
+		c.stop("bind the result of a mutable call before use")
+	}
+	args := make(scope, len(x.Args), len(x.Args)+1)
+	for i, a := range x.Args {
+		if g := c.readGrid(s, a, false); g != nil && tables(f) {
+			args[i] = binding{f.Params[i].Name, value{grid: &grid{op: "table", w: g.length(), h: 1, elem: g.elem}}}
+		} else {
+			args[i] = binding{f.Params[i].Name, c.eval(s, a)}
+		}
+	}
+	r := c.check(x.Callee)
+	if f == c.fn && c.proved != nil && args[0].v.lo == args[0].v.hi {
+		if result, ok := c.proved[args[0].v.lo]; ok {
+			return point(result)
+		}
+	}
+	if r.Status == "checking" {
+		c.stop("recursive call to " + x.Callee)
+	}
+	if r.Status != "proven" {
+		c.stop("unproven callee " + x.Callee)
+	}
+	for _, cl := range f.Contracts {
+		if cl.Kind == "requires" && c.eval(args, cl.Condition).lo != 1 {
+			c.violation(s, "cannot prove requires for "+x.Callee)
+		}
+	}
+	exact := len(args) == 2 && f.ReturnType == ast.IntType && !hasLoop(f.Body)
+	for i, b := range args {
+		exact = exact && f.Params[i].Type == ast.IntType && b.v.lo == b.v.hi
+	}
+	if needsBody(f) && !tables(f) || exact {
+		return c.specialize(f, args)
+	}
+	// Use only facts proved for the callee. An exact equality transfers
+	// parameter identity as well as its range.
+	result := c.domain(f.ReturnType, 0)
+	for _, cl := range f.Contracts {
+		if cl.Kind != "ensures" {
+			continue
+		}
+		if eq, ok := cl.Condition.(*ir.BinaryExpr); ok && eq.Operator == "==" {
+			if id, ok := eq.Left.(*ir.IdentExpr); ok && id.Name == "result" {
+				return c.eval(append(args, binding{"result", result}), eq.Right)
+			}
+		}
+		post := append(args, binding{"result", result})
+		if !c.refine(post, cl.Condition, true) {
+			c.stop("inconsistent callee summary")
+		}
+		result = post[len(args)].v
+	}
+	return result
+}
+
+// On small integer domains, prove each admissible input in ascending
+// order. A recursive call may use only a completed case. This proves
+// termination as well as the postconditions, without a recursion-depth
+// assumption or an unchecked induction hypothesis.
+func (c *checker) finite(env scope) {
+	c.proved = map[int64]int64{}
+	for n := env[0].v.lo; ; n++ {
+		c.charge(1)
+		args := scope{{env[0].name, point(n)}}
+		allowed := true
+		for _, cl := range c.fn.Contracts {
+			if cl.Kind == "requires" {
+				v := c.eval(args, cl.Condition)
+				if v.lo != v.hi {
+					c.stop("inconclusive finite precondition")
+				}
+				if v.hi == 0 {
+					allowed = false
+					break
+				}
+			}
+		}
+		if allowed {
+			c.returns = nil
+			if c.block(args, c.fn.Body) || len(c.returns) == 0 {
+				c.stop("missing return")
+			}
+			result := c.returns[0]
+			for _, other := range c.returns[1:] {
+				result = join(result, other)
+			}
+			if result.lo == result.hi {
+				c.proved[n] = result.lo
+			}
+		}
+		if n == env[0].v.hi {
+			break
+		}
+	}
+}

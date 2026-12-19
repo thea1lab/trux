@@ -21,6 +21,7 @@ and GPU.
 | --- | --- | --- |
 | `image.width(path string)` | `int` | Width in pixels, read from the file header. |
 | `image.height(path string)` | `int` | Height in pixels, read from the file header. |
+| `image.readPpmSized(path string, width int, height int)` | `([]int, error)` | Checks the expected dimensions and RGB data in one read. Verify the error is nil before using the pixels. |
 | `image.readPpm(path string)` | `([]int, error)` | All channel values as a flat slice: `R G B R G B ...`, row by row. |
 | `image.writePpm(path string, pixels []int, width int, height int)` | `error` | Writes a P3 PPM file. Requires `len(pixels) == width * height * 3`. |
 

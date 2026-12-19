@@ -13,7 +13,9 @@ import "time"
 // neighbors. Border cells are copied unchanged so the CPU and GPU stay on the
 // same edge rule. Each thread writes one cell of nextGrid and only reads
 // currentGrid.
-kernel func jacobiKernel(row int, col int, currentGrid gpu.Buffer [int], nextGrid gpu.Buffer [int], width int, height int) {
+kernel func jacobiKernel(row int, col int, currentGrid gpu.Buffer[int], nextGrid gpu.Buffer[int], width int, height int)
+  ensures jacobi(currentGrid, nextGrid, width, height)
+{
   let index int = row * width + col
 
   if row == 0 || col == 0 || row == height - 1 || col == width - 1 {
@@ -28,45 +30,13 @@ kernel func jacobiKernel(row int, col int, currentGrid gpu.Buffer [int], nextGri
   }
 }
 
-// jacobiCpu is the same step as jacobiKernel. The two must stay in lockstep:
-// a mismatch below means the GPU path drifted from this formula.
-func jacobiCpu(currentGrid []int, mut nextGrid []int, width int, height int) int {
-  for let row int = 0; row < height; row = row + 1 {
-    for let col int = 0; col < width; col = col + 1 {
-      let index int = row * width + col
-
-      if row == 0 || col == 0 || row == height - 1 || col == width - 1 {
-        nextGrid[index] = currentGrid[index]
-      } else {
-        let sum int = currentGrid[index]
-        sum = sum + currentGrid[(row - 1) * width + col]
-        sum = sum + currentGrid[(row + 1) * width + col]
-        sum = sum + currentGrid[index - 1]
-        sum = sum + currentGrid[index + 1]
-        nextGrid[index] = sum / 5
-      }
-    }
-  }
-
-  return 0
-}
-
-// checksum compares large grids without printing every cell.
-func checksum(values []int) int {
-  let total int = 0
-
-  for let i int = 0; i < len(values); i = i + 1 {
-    total = total + values[i]
-  }
-
-  return total
-}
-
 // printSeconds prints a nanosecond duration as seconds.milliseconds.
 // Trux has no int-to-float cast, so the millisecond part is padded by hand.
-func printSeconds(label string, nanos int) int {
+func printSeconds(label string, nanos int) int
+  ensures result == 0
+{
   let seconds int = nanos / 1000000000
-  let remainder int = nanos - seconds * 1000000000
+  let remainder int = nanos % 1000000000
   let millis int = remainder / 1000000
 
   if millis < 10 {
@@ -80,7 +50,9 @@ func printSeconds(label string, nanos int) int {
   return 0
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   // 1024x1024 for 200 steps is enough work that launch overhead does not hide
   // the kernel, while the CPU pass still finishes on a laptop.
   let width int = 1024
@@ -107,7 +79,22 @@ func main() int {
   // values just written. An even step count leaves the result in cpuCurrent.
   let cpuStart int = time.monotonicNanos()
   for let step int = 0; step < steps; step = step + 1 {
-    jacobiCpu(cpuCurrent, cpuNext, width, height)
+    for let row int = 0; row < height; row = row + 1 {
+      for let col int = 0; col < width; col = col + 1 {
+        let index int = row * width + col
+
+        if row == 0 || col == 0 || row == height - 1 || col == width - 1 {
+          cpuNext[index] = cpuCurrent[index]
+        } else {
+          let sum int = cpuCurrent[index]
+          sum = sum + cpuCurrent[(row - 1) * width + col]
+          sum = sum + cpuCurrent[(row + 1) * width + col]
+          sum = sum + cpuCurrent[index - 1]
+          sum = sum + cpuCurrent[index + 1]
+          cpuNext[index] = sum / 5
+        }
+      }
+    }
     let swap []int = cpuCurrent
     cpuCurrent = cpuNext
     cpuNext = swap
@@ -140,8 +127,16 @@ func main() int {
     }
   }
 
-  print("cpu checksum ", checksum(cpuCurrent))
-  print("gpu checksum ", checksum(gpuOut))
+  let cpuSum int = 0
+  for let i int = 0; i < total; i += 1 {
+    cpuSum += cpuCurrent[i]
+  }
+  let gpuSum int = 0
+  for let i int = 0; i < total; i += 1 {
+    gpuSum += gpuOut[i]
+  }
+  print("cpu checksum ", cpuSum)
+  print("gpu checksum ", gpuSum)
   print("mismatches ", mismatches)
   printSeconds("cpu seconds ", cpuEnd - cpuStart)
   printSeconds("gpu seconds ", gpuEnd - gpuStart)

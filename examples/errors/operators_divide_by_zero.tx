@@ -1,10 +1,14 @@
 package main
 
-func average(total int, count int) int {
+func average(total int, count int) int
+  ensures result == total / count
+{
   return total / count
 }
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   print(average(10, 0))
   return 0
 }

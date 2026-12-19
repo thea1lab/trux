@@ -93,7 +93,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runFile(&out, okFile); err != nil {
+	if err := runBackendFixture(&out, okFile); err != nil {
 		t.Fatalf("host conversion test failed: %v", err)
 	}
 	if out.String() != "ok\n" {
@@ -120,7 +120,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := runFile(&buf, f)
+			err := runBackendFixture(&buf, f)
 			if err == nil {
 				t.Fatalf("expected runtime error for %s, got stdout %q", tc.name, buf.String())
 			}
@@ -180,7 +180,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runFile(&out, okFile); err != nil {
+	if err := runBackendFixture(&out, okFile); err != nil {
 		t.Fatalf("GPU conversion test failed: %v", err)
 	}
 	if out.String() != "gpu-ok\n" {
@@ -219,7 +219,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			if err := runFile(&buf, f); err == nil {
+			if err := runBackendFixture(&buf, f); err == nil {
 				t.Fatalf("expected GPU trap for %s", tc.name)
 			}
 		})
@@ -322,7 +322,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runFile(&out, hostFile); err != nil {
+	if err := runBackendFixture(&out, hostFile); err != nil {
 		t.Fatalf("host int32/float32 test failed: %v", err)
 	}
 	if out.String() != "5 2.5\n" {
@@ -349,7 +349,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := runFile(&buf, f)
+			err := runBackendFixture(&buf, f)
 			if err == nil {
 				t.Fatalf("expected runtime error for %s", tc.name)
 			}
@@ -419,7 +419,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var gpuOut bytes.Buffer
-	if err := runFile(&gpuOut, gpuFile); err != nil {
+	if err := runBackendFixture(&gpuOut, gpuFile); err != nil {
 		t.Fatalf("GPU int32/float32 test failed: %v", err)
 	}
 	if gpuOut.String() != "gpu32-ok\n" {
@@ -449,7 +449,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var trapBuf bytes.Buffer
-	if err := runFile(&trapBuf, trapFile); err == nil {
+	if err := runBackendFixture(&trapBuf, trapFile); err == nil {
 		t.Fatalf("expected GPU trap on int32 overflow")
 	}
 }
@@ -499,7 +499,7 @@ func TestUint8Uint32BitwiseAndExplicitSpellingsHostAndGPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := runFile(&buf, f)
+			err := runBackendFixture(&buf, f)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
 			}
@@ -591,7 +591,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var hostOut bytes.Buffer
-	if err := runFile(&hostOut, hostFile); err != nil {
+	if err := runBackendFixture(&hostOut, hostFile); err != nil {
 		t.Fatalf("host LANG-03 run failed: %v", err)
 	}
 	if hostOut.String() != "222 3735928559\n" {
@@ -627,7 +627,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := runFile(&buf, f)
+			err := runBackendFixture(&buf, f)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
 			}
@@ -699,7 +699,7 @@ func main() int {
 		t.Fatal(err)
 	}
 	var gpuOut bytes.Buffer
-	if err := runFile(&gpuOut, gpuFile); err != nil {
+	if err := runBackendFixture(&gpuOut, gpuFile); err != nil {
 		t.Fatalf("GPU LANG-03 test failed: %v", err)
 	}
 	if gpuOut.String() != "gpu-lang03-ok\n" {
@@ -751,7 +751,7 @@ func main() int {
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			if err := runFile(&buf, f); err == nil {
+			if err := runBackendFixture(&buf, f); err == nil {
 				t.Fatalf("expected GPU trap for %s", tc.name)
 			}
 		})

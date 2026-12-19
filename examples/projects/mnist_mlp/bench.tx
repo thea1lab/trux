@@ -5,7 +5,9 @@ import "time"
 
 // dense is the GPU version of one fully connected layer. It is the same kernel
 // as main.tx, so the two timings below run the same arithmetic.
-kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, relu int) {
+kernel func dense(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, relu int)
+  ensures denseLayer(input, weight, bias, out, inDim, outDim, relu)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[oc]
@@ -13,7 +15,7 @@ kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bi
   let weightBase int = oc * inDim
 
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightBase + k] *input[base + k]
+    sum = sum + weight[weightBase + k] * input[base + k]
   }
 
   if relu == 1 && sum < 0.0 {
@@ -26,7 +28,11 @@ kernel func dense(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bi
 // denseHost is the CPU version. It walks the same [outDim, inDim] weights in the
 // same order as the kernel, so a difference in the outputs points at the GPU
 // path rather than at a different layer.
-func denseHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, relu int) int {
+func denseHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, relu int) int
+  requires fitsDense(input, weight, bias, out, rows, inDim, outDim, relu)
+  ensures denseLayer(input, weight, bias, out, rows, inDim, outDim, relu)
+  ensures result == 0
+{
   for let row int = 0; row < rows; row = row + 1 {
     let base int = row * inDim
     let outBase int = row * outDim
@@ -36,7 +42,7 @@ func denseHost(input []float, weight []float, bias []float, mut out []float, row
       let weightBase int = oc * inDim
 
       for let k int = 0; k < inDim; k = k + 1 {
-        sum = sum + weight[weightBase + k] *input[base + k]
+        sum = sum + weight[weightBase + k] * input[base + k]
       }
 
       if relu == 1 && sum < 0.0 {
@@ -53,7 +59,16 @@ func denseHost(input []float, weight []float, bias []float, mut out []float, row
 // check compares one forward pass with the exporter's last layer. It returns 1
 // if any value or prediction differs, so the benchmark cannot report a time for
 // the wrong answer.
-func check(name string, values []float, expected []float, expectedPredictions []int, rows int, classes int) int {
+func check(name string, values []float, expected []float, expectedPredictions []int, rows int, classes int) int
+  requires len(values) == 100000
+  requires len(expected) == 100000
+  requires len(expectedPredictions) == 10000
+  requires allBetween(values, 0.0 - 10000000000000000000000000000000000000000.0, 10000000000000000000000000000000000000000.0)
+  requires allBetween(expected, 0.0 - 1000000.0, 1000000.0)
+  requires rows >= 1 && rows <= 10000
+  requires classes == 10
+  ensures result >= 0 && result <= 1
+{
   let mismatches int = 0
   let outside int = 0
   let maxDiff float = 0.0
@@ -99,8 +114,12 @@ func check(name string, values []float, expected []float, expectedPredictions []
   return 0
 }
 
-func main() int {
-  gpu.mount("model.txm")
+func main() int
+  ensures result == 0 || result == 1
+{
+  if !gpu.tryMount("model.txm", "w1 float 128 784, b1 float 128, w2 float 64 128, b2 float 64, w3 float 10 64, b3 float 10, test_images float 10000 784, test_labels int 10000, expected_predictions int 10000, expected_logits float 10000 10") {
+    return 1
+  }
 
   let maxRows int = gpu.dim("test_images", 0)
   let features int = gpu.dim("test_images", 1)
@@ -173,8 +192,7 @@ func main() int {
         gpu.launch1d(dense, rows *classes, dH2, dW3, dB3, dLogits, hidden2, classes, 0)
         gpu.sync()
         let gpuComputeEnd int = time.monotonicNanos()
-        let gpuSlice []float = gpuLogits[0:rows * classes]
-        gpu.to(dLogits, gpuSlice)
+        gpu.to(dLogits, gpuLogits[0:rows *classes])
         let gpuEnd int = time.monotonicNanos()
 
         if run > 0 {

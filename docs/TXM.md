@@ -1,6 +1,31 @@
 # TXM1
 
-TXM1 is a file of named numeric tensors. `gpu.mount` reads one file, copies each tensor to the GPU, and keeps that device memory for the rest of the process. The reader does not interpret names. A digits SVM, a small network, and a transformer are the same container. The Trux program decides what each name means.
+TXM1 is a file of named numeric tensors. `gpu.tryMount` reads one file, copies each tensor to the GPU, and keeps that device memory for the rest of the process. The reader does not interpret names. A digits SVM, a small network, and a transformer are the same container. The Trux program decides what each name means.
+
+## Checked model layouts
+
+Use a literal layout in the first statement of `main`. This guard authorizes the subsequent tensor lookups only after a successful load.
+
+```trux
+if !gpu.tryMount("model.txm", "weights float 10 64, bias float 10") {
+  return 1
+}
+```
+
+Separate declarations with commas. Each begins with an identifier of up to 63 ASCII characters, then a kind and one to four positive dimensions. Each layout can declare up to 128 tensors, each with up to 2³⁰ elements, subject to the file limits below. Names must be unique within a layout. Undeclared tensors may be present but cannot be used in a proof.
+
+| Kind | Runtime check |
+| --- | --- |
+| `int` | Signed 64-bit integer tensor |
+| `float` | Finite binary64 values from −1,000,000 through 1,000,000 |
+| `nonnegative` | Binary64 values from 0 through 1,000,000 |
+| `weight` | Binary64 values from −16 through 16 |
+| `scale` | Binary64 values from 0.000001 through 1 |
+| `counts` | A vector of 1 to 256 exact nonnegative integers up to 2³¹−1. The values replace the dimensions. |
+
+For example, `config counts 65 128 2 4 128 512` requires those six integers in that order. Separate up to four complete layouts with a vertical bar. A program must prove every alternative. At runtime one complete alternative must match. The MNIST classifier uses this to accept both a two-row fixture and the trained export. Missing files, malformed data and layout mismatches return false. This check cannot establish the origin of a file or the accuracy of a model.
+
+## Binary layout
 
 The file is little-endian and has no padding and no text.
 
@@ -69,7 +94,7 @@ The checked-in `sample.txm` has `n_sv = 2` so the fixture stays small. The full 
 
 ## Writing a file
 
-`python/txm.py` writes this layout and enforces the name, shape, dtype, and size rules before a file reaches `gpu.mount`. The example exporters use it instead of packing `struct` by hand:
+`python/txm.py` writes this layout and enforces the name, shape, dtype, and size rules before a file reaches `gpu.tryMount`. The example exporters use it instead of packing `struct` by hand:
 
 ```python
 import txm

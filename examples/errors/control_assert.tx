@@ -1,6 +1,8 @@
 package main
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let count int = 0
   assert(count > 0, "count must be positive")
   print(count)

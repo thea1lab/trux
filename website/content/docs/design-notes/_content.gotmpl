@@ -6,11 +6,12 @@
   and links between notes ("ARENAS.md") are rewritten to site pages.
 */ -}}
 {{- $notes := slice
+  (dict "file" "VERIFICATION_STATUS" "slug" "verification-status" "weight" 105 "title" "Mandatory proof coverage" "description" "Verified examples, benchmarks and proof limits.")
   (dict "file" "SPECS"       "slug" "specs"       "weight" 100  "title" "Language specification" "description" "The compact, complete reference for the current language.")
   (dict "file" "ARENAS"      "slug" "arenas"      "weight" 200  "title" "Arenas"                 "description" "The arena memory model, borrowed and owned returns, mut, and clone.")
   (dict "file" "MODULES"     "slug" "modules"     "weight" 300  "title" "Modules design"         "description" "How imports and packages are loaded and merged, and the plan toward separate compilation.")
   (dict "file" "GPU"         "slug" "gpu"         "weight" 400  "title" "GPU design"             "description" "The CUDA model: device buffers, kernels, and launches.")
-  (dict "file" "TXM"         "slug" "txm"         "weight" 450  "title" "TXM1 files"             "description" "The on-disk layout gpu.mount reads: named int and float tensors.")
+  (dict "file" "TXM"         "slug" "txm"         "weight" 450  "title" "TXM1 files"             "description" "Named integer and float tensors and checked model layouts.")
   (dict "file" "IO"          "slug" "io"          "weight" 500  "title" "IO packages"            "description" "Why IO lives in the io and csv packages and how they are lowered.")
   (dict "file" "HTTP"        "slug" "http"        "weight" 600  "title" "HTTP package"           "description" "The HTTP server's runtime model and limits.")
   (dict "file" "IMAGE"       "slug" "image"       "weight" 700  "title" "Image package"          "description" "The PPM-based image package.")

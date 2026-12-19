@@ -80,3 +80,17 @@ func TestFormatCommandRequiresFileWithoutRecursive(t *testing.T) {
 		t.Fatalf("error = %q, want missing file error", err.Error())
 	}
 }
+
+func TestFormatCheckIsReadOnly(t *testing.T) {
+	old := fmtCheck
+	t.Cleanup(func() { fmtCheck = old })
+	fmtCheck = true
+	src := "package main\n\nfunc main() int ensures result == 0 { return 0 }\n"
+	path := writeTempSource(t, src)
+	if err := formatPath(path); err == nil || !strings.Contains(err.Error(), ":3:") || !strings.Contains(err.Error(), "trux fmt") {
+		t.Fatalf("expected line and repair command, got %v", err)
+	}
+	if readFile(t, path) != src {
+		t.Fatal("check changed source")
+	}
+}

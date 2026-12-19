@@ -5,6 +5,8 @@ icon: "view_list"
 weight: 700
 ---
 
+To prove a sum safe, bound the number of elements and their values. The [scorebook](/docs/guide/contracts/#prove-a-loop) uses `requires len(values) <= 10` and `requires allBetween(values, 0, 200)`. The latter applies to every element. Bounds are inclusive. Callers must establish both clauses.
+
 Trux has four collection shapes: fixed-size arrays, slice views, growable lists, and key-value maps. Arrays, slices, and
 lists are indexed by `int` and support slicing; maps use `int`, `string`, `bool`, or pointer keys.
 

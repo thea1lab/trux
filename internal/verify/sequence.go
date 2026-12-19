@@ -1,0 +1,322 @@
+package verify
+
+import (
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/claudioscheer/trux/internal/ast"
+	"github.com/claudioscheer/trux/internal/ir"
+)
+
+func collectionType(t ast.Type) bool {
+	_, sequence := ast.ElementType(t)
+	_, dict := t.(*ast.MapType)
+	return sequence || dict
+}
+
+// Enumerate lengths, keeping each element symbolic. Only an unconditional
+// upper bound from a top-level requires clause may restrict the search.
+func (c *checker) sequenceInputs() bool {
+	index := -1
+	for i, p := range c.fn.Params {
+		if _, ok := ast.ElementType(p.Type); ok {
+			if index != -1 {
+				c.stop("multiple sequence inputs")
+			}
+			index = i
+		}
+	}
+	if index < 0 {
+		return false
+	}
+	param := c.fn.Params[index]
+	elem, _ := ast.ElementType(param.Type)
+	if elem != ast.StringType && elem != ast.FloatType && elem != ast.IntType && elem != ast.BoolType {
+		c.stop("unsupported input elements")
+	}
+	low, high := 0, -1
+	if array, ok := param.Type.(*ast.ArrayType); ok {
+		low, high = array.Length, array.Length
+	} else {
+		for _, cl := range c.fn.Contracts {
+			b, ok := cl.Condition.(*ir.BinaryExpr)
+			if cl.Kind != "requires" || !ok || b.Operator != "<=" && b.Operator != "==" {
+				continue
+			}
+			length, ok := b.Left.(*ir.LenExpr)
+			if !ok {
+				continue
+			}
+			id, ok := length.Value.(*ir.IdentExpr)
+			lit, constant := b.Right.(*ir.IntLiteral)
+			if ok && id.Name == param.Name && constant {
+				n, err := strconv.Atoi(lit.Value)
+				if err == nil && n >= 0 && (high < 0 || n < high) {
+					high = n
+				}
+			}
+		}
+	}
+	if high < 0 || high > c.limit {
+		c.stop("expected bounded collection length (requires len(input) <= N)")
+	}
+	witnessed := false
+	for n := low; n <= high; n++ {
+		c.charge(n + 1)
+		env := scope{}
+		for i, p := range c.fn.Params {
+			if p.Mutable && i != 0 {
+				c.stop("mutable parameter")
+			}
+			if i != index {
+				env = append(env, binding{p.Name, c.domain(p.Type, i+1)})
+				continue
+			}
+			cells := make(map[int]value, n)
+			for j := 0; j < n; j++ {
+				c.fieldID++
+				cells[j] = c.domain(elem, len(c.fn.Params)+c.fieldID)
+			}
+			_, handle := p.Type.(*ast.ListType)
+			env = append(env, binding{p.Name, value{mem: &view{&storage{cells: cells, borrowed: !p.Mutable}, 0, n}, listHandle: handle}})
+		}
+		live := true
+		for _, cl := range c.fn.Contracts {
+			c.Pos = cl.Pos
+			if cl.Kind == "requires" && !c.assume(env, cl.Condition, true) {
+				live = false
+				break
+			}
+		}
+		if !live {
+			continue
+		}
+		if !witnessed {
+			witnessed = true
+			for _, cl := range c.fn.Contracts {
+				if cl.Kind == "requires" && c.eval(env, cl.Condition).lo != 1 {
+					witnessed = false
+					break
+				}
+			}
+		}
+		if c.execute(env) {
+			c.stop("missing return")
+		}
+	}
+	if !witnessed {
+		c.stop("no satisfiable collection domain established")
+	}
+	return true
+}
+
+func (c *checker) allBetween(s scope, x *ir.CallExpr) value {
+	if g := c.readGrid(s, x.Args[0], false); g != nil {
+		lo, hi := c.eval(s, x.Args[1]), c.eval(s, x.Args[2])
+		if g.elem.lo >= lo.hi && g.elem.hi <= hi.lo {
+			return truth(true)
+		}
+		return value{hi: 1}
+	}
+	m := c.collection(s, x.Args[0])
+	lo, hi := c.eval(s, x.Args[1]), c.eval(s, x.Args[2])
+	c.charge(m.end - m.start)
+	result := truth(true)
+	for i := m.start; i < m.end; i++ {
+		a, b := compare("<=", lo, m.cells[i]), compare("<=", m.cells[i], hi)
+		if a.hi == 0 || b.hi == 0 {
+			return truth(false)
+		}
+		if a.lo == 0 || b.lo == 0 {
+			result = value{hi: 1}
+		}
+	}
+	return result
+}
+
+func (c *checker) constrainElements(s scope, x *ir.CallExpr) bool {
+	if row, ok := x.Args[0].(*ir.IndexExpr); ok {
+		return c.constrainRow(s, row, c.eval(s, x.Args[1]), c.eval(s, x.Args[2]))
+	}
+	id, ok := x.Args[0].(*ir.IdentExpr)
+	if !ok {
+		return true
+	}
+	if g := c.readGrid(s, id, false); g != nil {
+		if g.op != "table" {
+			return true
+		}
+		next := *g
+		next.elem.lo = max(next.elem.lo, c.eval(s, x.Args[1]).lo)
+		next.elem.hi = min(next.elem.hi, c.eval(s, x.Args[2]).hi)
+		s[s.find(id.Name)].v.grid = &next
+		return next.elem.lo <= next.elem.hi
+	}
+	m := c.collection(s, id)
+	lo, hi := c.eval(s, x.Args[1]), c.eval(s, x.Args[2])
+	c.charge(len(m.cells) + len(s) + m.end - m.start)
+	next := &storage{cells: maps.Clone(m.cells), borrowed: m.borrowed}
+	for i := m.start; i < m.end; i++ {
+		v := m.cells[i]
+		v.lo = max(v.lo, lo.lo)
+		v.hi = min(v.hi, hi.hi)
+		if v.lo > v.hi {
+			return false
+		}
+		next.cells[i] = v
+	}
+	for i, b := range s {
+		if old := b.v.mem; old != nil && old.storage == m.storage {
+			s[i].v.mem = &view{next, old.start, old.end}
+		}
+	}
+	return true
+}
+
+func (c *checker) grow(s scope, t *ir.AppendStmt) {
+	if x, ok := t.List.(*ir.UnaryExpr); ok && x.Operator == "*" {
+		i := c.dereference(s, x.Operand)
+		if i != s.find(s[i].name) || !s[i].v.listHandle {
+			c.stop("unavailable list pointer")
+		}
+		step := *t
+		step.List = &ir.IdentExpr{Name: s[i].name, Typ: t.List.Type()}
+		c.grow(s, &step)
+		return
+	}
+	if i := dynamicSlot(s, t.List); i >= 0 {
+		c.eval(s, t.Value)
+		if s[i].v.hi >= 1<<30 {
+			c.stop("unproved list growth")
+		}
+		s[i].v.lo++
+		s[i].v.hi++
+		return
+	}
+	if x, ok := t.List.(*ir.FieldExpr); ok {
+		c.growField(s, x, t.Value)
+		return
+	}
+	if x, ok := t.List.(*ir.IndexExpr); ok {
+		c.growRow(s, x, t.Value)
+		return
+	}
+	m := c.collection(s, t.List)
+	if m.borrowed || m.start != 0 || m.end >= 1<<30 {
+		c.stop("cannot grow this list")
+	}
+	c.charge(len(s) + len(m.cells))
+	if _, ok := t.List.(*ir.IdentExpr); !ok {
+		c.stop("expected local list")
+	}
+	next := &storage{cells: maps.Clone(m.cells)}
+	next.cells[m.end] = c.eval(s, t.Value)
+	for i, b := range s {
+		if v := b.v.mem; v != nil && v.storage == m.storage {
+			if !b.v.listHandle {
+				c.stop("append with a live view")
+			}
+			s[i].v.mem = &view{next, 0, m.end + 1}
+		}
+	}
+}
+
+func needsBody(f *ir.Func) bool {
+	if _, tuple := f.ReturnType.(*ast.TupleType); tuple {
+		return true
+	}
+	if _, ok := f.ReturnType.(*ast.PointerType); ok {
+		return true
+	}
+	if _, ok := f.ReturnType.(*ast.StructType); ok {
+		return true
+	}
+	for _, p := range f.Params {
+		if collectionType(p.Type) {
+			return true
+		}
+	}
+	return collectionType(f.ReturnType) || f.ReturnType == ast.StringType
+}
+
+// After the general proof, re-evaluate pure callees with the caller's
+// narrower input ranges to preserve individual cells and string literals.
+// Share expression identities and charge all work to the calling proof.
+func (c *checker) specialize(f *ir.Func, args scope) value {
+	if c.depth >= 64 {
+		c.stop("call specialization limit")
+	}
+	if c.identities == nil {
+		c.identities = map[operation]int{}
+	}
+	inner := checker{program: c.program, fn: f, Result: c.Result, depth: c.depth + 1, inlined: true, identities: c.identities}
+	inner.fieldID = c.fieldID + len(c.fn.Params)
+	if inner.execute(args) || len(inner.returns) == 0 {
+		c.stop("missing callee result")
+	}
+	c.fieldID = inner.fieldID + len(f.Params)
+	result := inner.returns[0]
+	for _, v := range inner.returns[1:] {
+		if result.pair != nil || result.ref != nil || result.heap || result.mem != nil || result.dict != nil {
+			c.stop("multiple collection returns")
+		}
+		result = join(result, v)
+	}
+	return result
+}
+
+// Each nested list literal owns distinct inner list handles. Expose
+// read-only rows and allow append through a single, unaliased row index.
+func (c *checker) rows(s scope, t *ir.LetStmt) binding {
+	literal, ok := t.Value.(*ir.ListLiteral)
+	if !ok {
+		c.stop("expected a nested list literal")
+	}
+	rows := make([]view, len(literal.Elements))
+	c.charge(len(rows))
+	for i, elem := range literal.Elements {
+		if _, ok := elem.(*ir.ListLiteral); !ok {
+			c.stop("expected a fresh row")
+		}
+		rows[i] = c.collection(s, elem)
+		rows[i].borrowed = true
+	}
+	return binding{t.Name, value{rows: &rows}}
+}
+
+func (c *checker) row(s scope, x *ir.IndexExpr) (int, int) {
+	id, ok := x.Collection.(*ir.IdentExpr)
+	if !ok {
+		c.stop("expected a local list of rows")
+	}
+	slot := s.find(id.Name)
+	if slot < 0 || s[slot].v.rows == nil {
+		c.stop("unknown nested collection")
+	}
+	i := c.eval(s, x.Index)
+	if i.lo != i.hi || i.lo < 0 || i.hi >= int64(len(*s[slot].v.rows)) {
+		c.stop("unproved row bounds")
+	}
+	return slot, int(i.lo)
+}
+
+func (c *checker) growRow(s scope, x *ir.IndexExpr, elem ir.Expr) {
+	slot, index := c.row(s, x)
+	if _, ok := x.Collection.Type().(*ast.ListType); !ok {
+		c.stop("append to shared list row")
+	}
+	rows := *s[slot].v.rows
+	m := rows[index]
+	c.charge(len(s) + len(rows) + len(m.cells))
+	for _, b := range s {
+		if b.v.mem != nil && b.v.mem.storage == m.storage {
+			c.stop("append with a live row alias")
+		}
+	}
+	next := &storage{cells: maps.Clone(m.cells), borrowed: true}
+	next.cells[m.end] = c.eval(s, elem)
+	updated := slices.Clone(rows)
+	updated[index] = view{next, 0, m.end + 1}
+	s[slot].v.rows = &updated
+}

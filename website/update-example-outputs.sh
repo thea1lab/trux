@@ -24,6 +24,29 @@ out_dir="website/outputs"
 tmp_dir="$work/outputs"
 mkdir -p "$out_dir" "$tmp_dir"
 
+# Capture proof reports with checkout-relative paths. Also verify that the
+# one-line regression in the guide still yields a concrete counterexample.
+scores=examples/projects/verified_scores/main.tx
+"$bin" verify --all "$scores" | sed "s#$root/##g" >"$tmp_dir/verified_scores.txt"
+"$bin" build --verified -o "$work/scores" "$scores" >/dev/null
+"$work/scores"
+sed 's/score > 100/score > 98/' "$scores" >"$work/main.tx"
+if "$bin" verify --all "$work/main.tx" >"$work/regression" 2>&1; then
+  echo "the incorrect score guard passed verification" >&2
+  exit 1
+fi
+grep 'capScore contract disproven:.*score = 99, result = 100, expected = 99' "$work/regression" |
+  sed "s#$work/##g" >"$tmp_dir/score_counterexample.txt"
+
+# A focused check while the full historical example inventory is migrating.
+if [[ "${1:-}" == "--check-proofs" ]]; then
+  for report in verified_scores score_counterexample; do
+    diff -u "$out_dir/$report.txt" "$tmp_dir/$report.txt"
+  done
+  echo "Both proof reports match the current compiler."
+  exit 0
+fi
+
 # name|stdin|command arguments
 examples=(
   "hello||run examples/hello.tx"

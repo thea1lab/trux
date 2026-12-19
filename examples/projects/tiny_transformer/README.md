@@ -11,8 +11,14 @@ committed `model.txm` also carries the prompt tokens and every expected logit,
 so `make transformer` does not need Python or PyTorch.
 
 Running either the CPU or GPU path needs an NVIDIA GPU and `nvcc`, because
-`gpu.mount` is the only TXM reader in Trux. The CPU section launches no
+`gpu.tryMount` uploads the checked tensors. The CPU section launches no
 kernels. Python is only needed to retrain or re-export.
+
+## Proof and input limits
+
+Trux checks seven layer algorithms on the host and GPU. It verifies the forward pass for each context length from 1 to 128, including the triangular region used by causal attention. Each model file must pass the shape and range checks in `gpu.tryMount`. A failed check returns status 1 before any layer runs.
+
+Use 1 to 128 vocabulary characters in the decoded prompt, up to 256 bytes before newline decoding. `TOKENS` accepts up to four digits and a value from 1 through 1,024. For the fixture prompt and up to 108 tokens, both traces are compared with the exported reference. Other runs compare the GPU trace with the CPU trace. Those numerical checks run after timing. The proof does not predict the text the model will generate.
 
 ## Run
 
@@ -67,18 +73,23 @@ I will stand the state of the dead of the death.
 
 CAPULET:
 And there is the state of the death of the death.
-
 cpu values checked 7540
 cpu values outside 1e-9 0
 cpu max logit difference 7.41628980449605e-14
 cpu token mismatches 0
-cpu prompt token mismatches 0
 gpu values checked 7540
 gpu values outside 1e-9 0
-gpu max logit difference 6.3504757008559e-14
+gpu max logit difference 8.79296635503124e-14
 gpu token mismatches 0
-gpu prompt token mismatches 0
 text mismatches 0
+cpu generation nanos 2775113445
+gpu generation nanos 398657073
+cpu nanoseconds per token 25695494
+gpu nanoseconds per token 3691269
+cpu prefill nanos 47133130
+gpu prefill nanos 10128874
+cpu/gpu generation 6.96x
+cpu/gpu prefill 4.65x
 ```
 
 The check is not just the argmax. The prompt is 8 characters, so its forward
@@ -88,40 +99,17 @@ tokens has a distribution of 65 values, for `108 * 65 = 7,020` more. That is
 reference at an absolute tolerance of `1e-9`. The generated token IDs and the
 whole prompt-to-text path are compared exactly.
 
-The largest differences are `7.4e-14` on the CPU and `6.4e-14` on the GPU,
-which is float64 rounding from a different summation order. The smallest
-top-2 margin at any greedy step is `0.00579486`, about eleven orders of
-magnitude above those differences, so no token can flip on rounding.
+For this run, the largest differences from the exporter were 7.42e-14 on the CPU and 8.80e-14 on the GPU. All 7,540 values per backend passed the 1e-9 tolerance. Token IDs and generated text matched exactly.
 
 ## CPU vs GPU
 
-The program warms both paths, then times one generation of 108 tokens and one
-full-context prefill of 116 tokens. The CPU path uses scalar host loops; the GPU
-path uses 25 double-precision kernel launches per forward pass, a `gpu.sync`
-after each step, and a copy of the logits back to the host for argmax. There is
-no KV cache: every step recomputes the full context, which keeps the CPU and
-GPU arithmetic easy to compare.
-
-One representative run:
+Both paths warm up before timing. Generation includes trace capture. Each step recomputes the full context, with 25 launches, synchronization and a copy of the GPU logits back to the host. The prefill measurement runs a single 116-token context. These numbers describe the run above and will vary with the hardware and load.
 
 | Pass | CPU | GPU | CPU / GPU |
 | --- | ---: | ---: | ---: |
-| 108-token generation | 3.478 s | 0.3553 s | 9.78x |
-| per generated token | 32.2 ms | 3.29 ms | 9.78x |
-| 116-token prefill | 59.7 ms | 4.10 ms | 14.54x |
-
-Three runs on the same machine gave CPU generation `3.32` to `3.48` s and GPU
-generation `0.349` to `0.359` s, or `9.5x` to `9.8x`. Prefill is a single pass
-and is noisier: CPU `59.7` to `69.2` ms, GPU `3.88` to `5.59` ms, or `10.7x` to
-`17.8x`. Run-to-run variation is largest for the prefill. The last column is
-CPU time divided by GPU time, so values above 1 mean the GPU is faster.
-
-The speedup is modest for a GPU because the model is small and the weights are
-float64. A consumer GTX 1660 runs double precision at a fraction of its float32
-rate. Per-step launch overhead, the sync, and the copy also matter when each
-forward pass is only a few milliseconds. A KV cache and an on-device argmax
-would reduce the 25 launches and the copy, but they would make the CPU/GPU
-comparison less direct; this example favors the exact check.
+| 108-token generation | 2.775 s | 0.399 s | 6.96x |
+| Per generated token | 25.7 ms | 3.69 ms | 6.96x |
+| 116-token prefill | 47.1 ms | 10.1 ms | 4.65x |
 
 ## Tensor layout
 
@@ -179,7 +167,7 @@ forward pass is 116 tokens, inside the 128-token context. The vocabulary is the
 
 The host math calls live in `hostmath.tx`. A `math` import is visible to the
 whole file, including kernels, where bare `sqrt` and `exp` are the GPU
-builtins. Keeping the two host wrappers in a separate module avoids shadowing
+builtins. Keeping the host layer functions in a separate module avoids shadowing
 those kernel names.
 
 ## Training
@@ -200,7 +188,7 @@ value by value on both CPU and GPU.
 | --- | --- |
 | `train.py` | train in PyTorch, build the float64 reference, write TXM1 |
 | `main.tx` | CPU and GPU forward passes, value checks, greedy generation, timings |
-| `hostmath.tx` | host `hexp` and `hsqrt` wrappers around `math` |
+| `hostmath.tx` | seven checked host layer operations |
 | `model.txm` | committed inference artifact, weights plus fixtures |
 | `README.md` | these notes |
 

@@ -6,18 +6,18 @@ import "http"
 import "json"
 import "time"
 
-// ---------------------------------------------------------------------------
-// GPU kernels
-// ---------------------------------------------------------------------------
-
-kernel func embedK(i int, tokens gpu.Buffer [int], tokEmb gpu.Buffer [float], posEmb gpu.Buffer [float], out gpu.Buffer [float], width int) {
+kernel func embedK(i int, tokens gpu.Buffer[int], tokEmb gpu.Buffer[float], posEmb gpu.Buffer[float], out gpu.Buffer[float], width int)
+  ensures embedding(tokens, tokEmb, posEmb, out, width)
+{
   let t int = i / width
   let d int = i - t * width
   let token int = tokens[t]
   out[i] = tokEmb[token * width + d] + posEmb[t * width + d]
 }
 
-kernel func layerNormK(i int, input gpu.Buffer [float], gamma gpu.Buffer [float], beta gpu.Buffer [float], out gpu.Buffer [float], width int, offset int, invWidth float, eps float) {
+kernel func layerNormK(i int, input gpu.Buffer[float], gamma gpu.Buffer[float], beta gpu.Buffer[float], out gpu.Buffer[float], width int, offset int, invWidth float, eps float)
+  ensures normalizeRows(input, gamma, beta, out, width, offset, invWidth, eps)
+{
   let base int = i * width
   let sum float = 0.0
   for let d int = 0; d < width; d = d + 1 {
@@ -35,14 +35,16 @@ kernel func layerNormK(i int, input gpu.Buffer [float], gamma gpu.Buffer [float]
   }
 }
 
-kernel func linearK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, weightBase int, biasBase int, relu int) {
+kernel func linearK(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, weightBase int, biasBase int, relu int)
+  ensures projection(input, weight, bias, out, inDim, outDim, weightBase, biasBase, relu)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[biasBase + oc]
   let inputBase int = row * inDim
   let weightRow int = weightBase + oc * inDim
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightRow + k] *input[inputBase + k]
+    sum = sum + weight[weightRow + k] * input[inputBase + k]
   }
   if relu == 1 && sum < 0.0 {
     sum = 0.0
@@ -50,19 +52,23 @@ kernel func linearK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], 
   out[i] = sum
 }
 
-kernel func linearAddK(i int, input gpu.Buffer [float], weight gpu.Buffer [float], bias gpu.Buffer [float], out gpu.Buffer [float], inDim int, outDim int, weightBase int, biasBase int) {
+kernel func linearAddK(i int, input gpu.Buffer[float], weight gpu.Buffer[float], bias gpu.Buffer[float], out gpu.Buffer[float], inDim int, outDim int, weightBase int, biasBase int)
+  ensures residual(input, weight, bias, out, inDim, outDim, weightBase, biasBase)
+{
   let row int = i / outDim
   let oc int = i - row * outDim
   let sum float = bias[biasBase + oc]
   let inputBase int = row * inDim
   let weightRow int = weightBase + oc * inDim
   for let k int = 0; k < inDim; k = k + 1 {
-    sum = sum + weight[weightRow + k] *input[inputBase + k]
+    sum = sum + weight[weightRow + k] * input[inputBase + k]
   }
   out[i] = out[i] + sum
 }
 
-kernel func scoresK(i int, q gpu.Buffer [float], k gpu.Buffer [float], out gpu.Buffer [float], length int, heads int, width int, scale float) {
+kernel func scoresK(i int, q gpu.Buffer[float], k gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int, scale float)
+  ensures causalScores(q, k, out, length, heads, width, scale)
+{
   let perHead int = length * length
   let h int = i / perHead
   let rem int = i - h * perHead
@@ -75,13 +81,15 @@ kernel func scoresK(i int, q gpu.Buffer [float], k gpu.Buffer [float], out gpu.B
     let kBase int = keyIdx * width + headOffset
     let sum float = 0.0
     for let d int = 0; d < headDim; d = d + 1 {
-      sum = sum + q[qBase + d] *k[kBase + d]
+      sum = sum + q[qBase + d] * k[kBase + d]
     }
     out[i] = sum * scale
   }
 }
 
-kernel func softmaxK(i int, scores gpu.Buffer [float], length int) {
+kernel func softmaxK(i int, scores gpu.Buffer[float], length int)
+  ensures causalSoftmax(scores, length)
+{
   let h int = i / length
   let t int = i - h * length
   let base int = (h *length + t) * length
@@ -99,11 +107,13 @@ kernel func softmaxK(i int, scores gpu.Buffer [float], length int) {
   }
   let inv float = 1.0 / sum
   for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-    scores[base + keyIdx] = scores[base + keyIdx] *inv
+    scores[base + keyIdx] = scores[base + keyIdx] * inv
   }
 }
 
-kernel func weightedK(i int, scores gpu.Buffer [float], v gpu.Buffer [float], out gpu.Buffer [float], length int, heads int, width int) {
+kernel func weightedK(i int, scores gpu.Buffer[float], v gpu.Buffer[float], out gpu.Buffer[float], length int, heads int, width int)
+  ensures weightedRows(scores, v, out, length, heads, width)
+{
   let t int = i / width
   let d int = i - t * width
   let headDim int = width / heads
@@ -111,159 +121,70 @@ kernel func weightedK(i int, scores gpu.Buffer [float], v gpu.Buffer [float], ou
   let base int = (h *length + t) * length
   let sum float = 0.0
   for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-    sum = sum + scores[base + keyIdx] *v[keyIdx * width + d]
+    sum = sum + scores[base + keyIdx] * v[keyIdx * width + d]
   }
   out[i] = sum
 }
 
-// ---------------------------------------------------------------------------
-// Host helpers & forward passes
-// ---------------------------------------------------------------------------
+func forwardCpu(n int, tokens []int, mut logits []float, mut x []float, mut xn []float, mut q []float, mut k []float, mut v []float, mut attn []float, mut scores []float, mut h []float) int
+  requires n >= 1 && n <= 128
+  requires len(tokens) == 128
+  requires len(logits) == 8320
+  requires len(x) == 16384
+  requires len(xn) == 16384
+  requires len(q) == 16384
+  requires len(k) == 16384
+  requires len(v) == 16384
+  requires len(attn) == 16384
+  requires len(scores) == 65536
+  requires len(h) == 65536
+  requires allBetween(tokens, 0, 64)
+  ensures result == 0
+{
+  let width int = 128
+  let hidden int = 512
+  let layers int = 2
+  let heads int = 4
+  let vocabSize int = 65
+  let invWidth float = gpu.scalar("inv_width")
+  let attnScale float = gpu.scalar("attn_scale")
+  let lnEps float = gpu.scalar("ln_eps")
+  hostmath.embedHost(n *width, tokens, gpu.hostFloats("tok_emb"), gpu.hostFloats("pos_emb"), x, width)
 
-func findToken(vocab string, ch string) int {
-  for let i int = 0; i < len(vocab); i = i + 1 {
-    if vocab[i] == ch {
-      return i
-    }
+  for let layer int = 0; layer < layers; layer = layer + 1 {
+    hostmath.layerNormHost(n, x, gpu.hostFloats("ln1_g"), gpu.hostFloats("ln1_b"), xn, width, layer *width, invWidth, lnEps)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wq"), gpu.hostFloats("bq"), q, width, width, layer *width *width, layer *width, 0)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wk"), gpu.hostFloats("bk"), k, width, width, layer *width *width, layer *width, 0)
+    hostmath.linearHost(n *width, xn, gpu.hostFloats("wv"), gpu.hostFloats("bv"), v, width, width, layer *width *width, layer *width, 0)
+    hostmath.scoresHost(heads *n *n, q, k, scores, n, heads, width, attnScale)
+    hostmath.softmaxHost(heads *n, scores, n)
+    hostmath.weightedHost(n *width, scores, v, attn, n, heads, width)
+    hostmath.linearAddHost(n *width, attn, gpu.hostFloats("wo"), gpu.hostFloats("bo"), x, width, width, layer *width *width, layer *width)
+    hostmath.layerNormHost(n, x, gpu.hostFloats("ln2_g"), gpu.hostFloats("ln2_b"), xn, width, layer *width, invWidth, lnEps)
+    hostmath.linearHost(n *hidden, xn, gpu.hostFloats("w1"), gpu.hostFloats("b1"), h, width, hidden, layer *hidden *width, layer *hidden, 1)
+    hostmath.linearAddHost(n *width, h, gpu.hostFloats("w2"), gpu.hostFloats("b2"), x, hidden, width, layer *width *hidden, layer *width)
   }
-  return -1
-}
 
-func tokenizePromptWindow(vocab string, prompt string, blockSize int, mut out []int) int {
-  let promptLen int = len(prompt)
-  for let i int = 0; i < promptLen; i = i + 1 {
-    if findToken(vocab, prompt[i]) < 0 {
-      return -1
-    }
-  }
-  let start int = 0
-  let count int = promptLen
-  if promptLen > blockSize {
-    start = promptLen - blockSize
-    count = blockSize
-  }
-  for let i int = 0; i < count; i = i + 1 {
-    out[i] = findToken(vocab, prompt[start + i])
-  }
-  return count
-}
-
-func appendContextToken(mut tokens []int, n int, blockSize int, id int) int {
-  if n < blockSize {
-    tokens[n] = id
-    return n + 1
-  }
-  for let k int = 0; k < blockSize - 1; k = k + 1 {
-    tokens[k] = tokens[k + 1]
-  }
-  tokens[blockSize - 1] = id
-  return blockSize
-}
-
-func decodeTokens(vocab string, tokens []int, start int, count int) string {
-  let result string = ""
-  for let i int = 0; i < count; i = i + 1 {
-    result = result + vocab[tokens[start + i]]
-  }
-  return result
-}
-
-func argmax(values []float, base int, count int) int {
-  let bestIndex int = 0
-  let best float = values[base]
-  for let i int = 1; i < count; i = i + 1 {
-    let value float = values[base + i]
-    if value > best {
-      best = value
-      bestIndex = i
-    }
-  }
-  return bestIndex
-}
-
-func layerNormHost(input []float, gamma []float, beta []float, mut out []float, rows int, width int, offset int, invWidth float, eps float) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let base int = row * width
-    let sum float = 0.0
-    for let d int = 0; d < width; d = d + 1 {
-      sum = sum + input[base + d]
-    }
-    let mean float = sum * invWidth
-    let variance float = 0.0
-    for let d int = 0; d < width; d = d + 1 {
-      let delta float = input[base + d] - mean
-      variance = variance + delta * delta
-    }
-    let inv float = 1.0 / hostmath.hsqrt(variance *invWidth + eps)
-    for let d int = 0; d < width; d = d + 1 {
-      out[base + d] = (input[base + d] - mean) * inv * gamma[offset + d] + beta[offset + d]
-    }
-  }
+  hostmath.layerNormHost(n, x, gpu.hostFloats("lnf_g"), gpu.hostFloats("lnf_b"), xn, width, 0, invWidth, lnEps)
+  hostmath.linearHost(n *vocabSize, xn, gpu.hostFloats("wout"), gpu.hostFloats("bout"), logits, width, vocabSize, 0, 0, 0)
   return 0
 }
 
-func linearHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, weightBase int, biasBase int, relu int) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let inputBase int = row * inDim
-    let outputBase int = row * outDim
-    for let oc int = 0; oc < outDim; oc = oc + 1 {
-      let sum float = bias[biasBase + oc]
-      let weightRow int = weightBase + oc * inDim
-      for let k int = 0; k < inDim; k = k + 1 {
-        sum = sum + weight[weightRow + k] *input[inputBase + k]
-      }
-      if relu == 1 && sum < 0.0 {
-        sum = 0.0
-      }
-      out[outputBase + oc] = sum
-    }
-  }
-  return 0
-}
-
-func linearAddHost(input []float, weight []float, bias []float, mut out []float, rows int, inDim int, outDim int, weightBase int, biasBase int) int {
-  for let row int = 0; row < rows; row = row + 1 {
-    let inputBase int = row * inDim
-    let outputBase int = row * outDim
-    for let oc int = 0; oc < outDim; oc = oc + 1 {
-      let sum float = bias[biasBase + oc]
-      let weightRow int = weightBase + oc * inDim
-      for let k int = 0; k < inDim; k = k + 1 {
-        sum = sum + weight[weightRow + k] *input[inputBase + k]
-      }
-      out[outputBase + oc] = out[outputBase + oc] + sum
-    }
-  }
-  return 0
-}
-
-func softmaxHost(mut scores []float, length int, heads int) int {
-  for let h int = 0; h < heads; h = h + 1 {
-    for let t int = 0; t < length; t = t + 1 {
-      let base int = (h *length + t) * length
-      let best float = scores[base]
-      for let a int = 1; a <= t; a = a + 1 {
-        if scores[base + a] > best {
-          best = scores[base + a]
-        }
-      }
-      let sum float = 0.0
-      for let b int = 0; b <= t; b = b + 1 {
-        let e float = hostmath.hexp(scores[base + b] - best)
-        scores[base + b] = e
-        sum = sum + e
-      }
-      let inv float = 1.0 / sum
-      for let c int = 0; c <= t; c = c + 1 {
-        scores[base + c] = scores[base + c] *inv
-      }
-    }
-  }
-  return 0
-}
-
-func forwardGpuStep(hostTokens []int, n int, vocabSize int, layers int, heads int, width int, hidden int, invWidth float, attnScale float, lnEps float) int {
-  let tokenSlice []int = hostTokens[0:n]
+func forwardGpu(n int, tokens []int, mut logits []float) int
+  requires n >= 1 && n <= 128
+  requires len(tokens) == 128
+  requires len(logits) == 8320
+  requires allBetween(tokens, 0, 64)
+  ensures result == 0
+{
+  let width int = 128
+  let hidden int = 512
+  let layers int = 2
+  let heads int = 4
+  let vocabSize int = 65
+  let invWidth float = gpu.scalar("inv_width")
+  let attnScale float = gpu.scalar("attn_scale")
+  let lnEps float = gpu.scalar("ln_eps")
   let dTokens gpu.Buffer[int] = gpu.borrowInt("tokens")
   let dX gpu.Buffer[float] = gpu.borrowFloat("x")
   let dXn gpu.Buffer[float] = gpu.borrowFloat("xn")
@@ -275,7 +196,7 @@ func forwardGpuStep(hostTokens []int, n int, vocabSize int, layers int, heads in
   let dH gpu.Buffer[float] = gpu.borrowFloat("h")
   let dLogits gpu.Buffer[float] = gpu.borrowFloat("logits")
 
-  gpu.copyToDevice(tokenSlice, dTokens)
+  gpu.copyToDevice(tokens[0:n], dTokens)
   gpu.launch1d(embedK, n *width, dTokens, gpu.floats("tok_emb"), gpu.floats("pos_emb"), dX, width)
 
   for let layer int = 0; layer < layers; layer = layer + 1 {
@@ -294,99 +215,37 @@ func forwardGpuStep(hostTokens []int, n int, vocabSize int, layers int, heads in
 
   gpu.launch1d(layerNormK, n, dX, gpu.floats("lnf_g"), gpu.floats("lnf_b"), dXn, width, 0, invWidth, lnEps)
   gpu.launch1d(linearK, n *vocabSize, dXn, gpu.floats("wout"), gpu.floats("bout"), dLogits, width, vocabSize, 0, 0, 0)
+  gpu.sync()
+  gpu.to(dLogits, logits[0:n *vocabSize])
   return 0
 }
 
-func forwardCpuStep(tokens []int, mut x []float, mut xn []float, mut q []float, mut k []float, mut v []float, mut attn []float, mut scores []float, mut h []float, mut logits []float, n int, vocabSize int, layers int, heads int, width int, hidden int, invWidth float, attnScale float, lnEps float) int {
-  let headDim int = width / heads
-  let tokEmb []float = gpu.hostFloats("tok_emb")
-  let posEmb []float = gpu.hostFloats("pos_emb")
-  let ln1G []float = gpu.hostFloats("ln1_g")
-  let ln1B []float = gpu.hostFloats("ln1_b")
-  let wq []float = gpu.hostFloats("wq")
-  let bq []float = gpu.hostFloats("bq")
-  let wk []float = gpu.hostFloats("wk")
-  let bk []float = gpu.hostFloats("bk")
-  let wv []float = gpu.hostFloats("wv")
-  let bv []float = gpu.hostFloats("bv")
-  let wo []float = gpu.hostFloats("wo")
-  let bo []float = gpu.hostFloats("bo")
-  let ln2G []float = gpu.hostFloats("ln2_g")
-  let ln2B []float = gpu.hostFloats("ln2_b")
-  let w1 []float = gpu.hostFloats("w1")
-  let b1 []float = gpu.hostFloats("b1")
-  let w2 []float = gpu.hostFloats("w2")
-  let b2 []float = gpu.hostFloats("b2")
-  let lnfG []float = gpu.hostFloats("lnf_g")
-  let lnfB []float = gpu.hostFloats("lnf_b")
-  let wout []float = gpu.hostFloats("wout")
-  let bout []float = gpu.hostFloats("bout")
-
-  for let t int = 0; t < n; t = t + 1 {
-    let token int = tokens[t]
-    let tokenBase int = token * width
-    let posBase int = t * width
-    for let d int = 0; d < width; d = d + 1 {
-      x[t * width + d] = tokEmb[tokenBase + d] + posEmb[posBase + d]
+func findToken(vocab string, ch string) int
+  requires len(vocab) == 65
+  ensures result >= -1 && result < 65
+{
+  for let pos int = 0; pos < 65; pos = pos + 1
+    invariant pos >= 0
+    decreases 65 - pos
+  {
+    if vocab[pos] == ch {
+      return pos
     }
   }
-
-  for let layer int = 0; layer < layers; layer = layer + 1 {
-    layerNormHost(x, ln1G, ln1B, xn, n, width, layer *width, invWidth, lnEps)
-    linearHost(xn, wq, bq, q, n, width, width, layer *width *width, layer *width, 0)
-    linearHost(xn, wk, bk, k, n, width, width, layer *width *width, layer *width, 0)
-    linearHost(xn, wv, bv, v, n, width, width, layer *width *width, layer *width, 0)
-
-    for let head int = 0; head < heads; head = head + 1 {
-      let headOffset int = head * headDim
-      for let t int = 0; t < n; t = t + 1 {
-        let qBase int = t * width + headOffset
-        for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-          let kBase int = keyIdx * width + headOffset
-          let sum float = 0.0
-          for let d int = 0; d < headDim; d = d + 1 {
-            sum = sum + q[qBase + d] *k[kBase + d]
-          }
-          scores[(head *n + t) * n + keyIdx] = sum * attnScale
-        }
-      }
-    }
-
-    softmaxHost(scores, n, heads)
-
-    for let t int = 0; t < n; t = t + 1 {
-      for let d int = 0; d < width; d = d + 1 {
-        let head int = d / headDim
-        let base int = (head *n + t) * n
-        let sum float = 0.0
-        for let keyIdx int = 0; keyIdx <= t; keyIdx = keyIdx + 1 {
-          sum = sum + scores[base + keyIdx] *v[keyIdx * width + d]
-        }
-        attn[t * width + d] = sum
-      }
-    }
-
-    linearAddHost(attn, wo, bo, x, n, width, width, layer *width *width, layer *width)
-    layerNormHost(x, ln2G, ln2B, xn, n, width, layer *width, invWidth, lnEps)
-    linearHost(xn, w1, b1, h, n, width, hidden, layer *hidden *width, layer *hidden, 1)
-    linearAddHost(h, w2, b2, x, n, hidden, width, layer *width *hidden, layer *width)
-  }
-
-  layerNormHost(x, lnfG, lnfB, xn, n, width, 0, invWidth, lnEps)
-  linearHost(xn, wout, bout, logits, n, width, vocabSize, 0, 0, 0)
-  return 0
+  return -1
 }
 
-// ---------------------------------------------------------------------------
-// HTTP handlers
-// ---------------------------------------------------------------------------
-
-func healthHandler(request int) int {
+func healthHandler(request int) int
+  ensures result == 0
+{
   http.json(request, 200, "{\"status\":\"ok\",\"model\":\"tiny_transformer\"}\n")
   return 0
 }
 
-func errorJson(message string) string {
+func errorJson(message string) string
+  requires len(message) <= 1024
+  ensures len(result) <= 8192
+{
   let doc *json.MutDoc = json.newDoc()
   let obj *json.MutVal = json.newObject(doc)
   json.setRoot(doc, obj)
@@ -394,19 +253,9 @@ func errorJson(message string) string {
   return json.write(doc) + "\n"
 }
 
-func generateHandler(request int) int {
-  let config []int = gpu.hostInts("config")
-  let vocabSize int = config[0]
-  let blockSize int = config[1]
-  let layers int = config[2]
-  let heads int = config[3]
-  let width int = config[4]
-  let hidden int = config[5]
-
-  let invWidth float = gpu.hostFloats("inv_width")[0]
-  let attnScale float = gpu.hostFloats("attn_scale")[0]
-  let lnEps float = gpu.hostFloats("ln_eps")[0]
-
+func generateHandler(request int) int
+  ensures result == 0
+{
   let vocab string = "\n !$&',-.3:;?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
   let prompt string = "JULIET:\n"
   let genLen int = 60
@@ -443,78 +292,136 @@ func generateHandler(request int) int {
     return 0
   }
 
-  let promptLen int = len(prompt)
-  if promptLen < 1 {
-    http.json(request, 400, errorJson("prompt must not be empty"))
-    return 0
-  }
-  if genLen < 1 {
-    http.json(request, 400, errorJson("tokens must be positive"))
+  if len(prompt) > 1048576 || len(device) > 3 || genLen > 1024 {
+    http.json(request, 400, errorJson("prompt must fit 1 MiB and tokens must be at most 1024"))
     return 0
   }
 
-  let tokens []int = make([]int, blockSize)
-  let contextLen int = tokenizePromptWindow(vocab, prompt, blockSize, tokens)
-  if contextLen < 1 {
-    http.json(request, 400, errorJson("prompt contains a character outside the 65-character Tiny Shakespeare vocabulary"))
+  let tokens []int = make([]int, 128)
+  let n int = 0
+  for let i int = 0; i < len(prompt); i = i + 1
+    invariant i >= 0
+    invariant n >= 0 && n <= 128
+    decreases 1048576 - i
+  {
+    let token int = findToken(vocab, prompt[i])
+    if token < 0 {
+      http.json(request, 400, errorJson("prompt contains a character outside the 65-character Tiny Shakespeare vocabulary"))
+      return 0
+    }
+    if n < 128 {
+      tokens[n] = token
+      n = n + 1
+    } else {
+      for let shift int = 0; shift < 127; shift = shift + 1
+        invariant shift >= 0
+        decreases 127 - shift
+      {
+        tokens[shift] = tokens[shift + 1]
+      }
+      tokens[127] = token
+    }
+  }
+
+  if n < 1 || genLen < 1 {
+    http.json(request, 400, errorJson("expected a nonempty prompt and a positive token count"))
     return 0
   }
 
-  let generatedTokens []int = make([]int, genLen)
+  let logits []float = make([]float, 8320)
+  let generatedTokens []int = make([]int, 1024)
   let started int = time.monotonicNanos()
-
   if device == "gpu" {
-    let hostLogits []float = make([]float, blockSize *vocabSize)
-    let dLogits gpu.Buffer[float] = gpu.borrowFloat("logits")
-    let n int = contextLen
-
-    forwardGpuStep(tokens, n, vocabSize, layers, heads, width, hidden, invWidth, attnScale, lnEps)
-    gpu.sync()
-    let promptSlice []float = hostLogits[0:n * vocabSize]
-    gpu.to(dLogits, promptSlice)
-
-    for let step int = 0; step < genLen; step = step + 1 {
-      let logitBase int = (n - 1) * vocabSize
-      let id int = argmax(hostLogits, logitBase, vocabSize)
+    for let step int = 0; step < genLen; step = step + 1
+      invariant step >= 0
+      invariant n >= 1 && n <= 128
+      decreases 1024 - step
+    {
+      forwardGpu(n, tokens, logits)
+      let logitBase int = (n - 1) * 65
+      let best float = logits[logitBase]
+      let id int = 0
+      for let col int = 1; col < 65; col = col + 1
+        invariant col >= 1
+        invariant id >= 0 && id < 65
+        decreases 65 - col
+      {
+        let score float = logits[logitBase + col]
+        if score > best {
+          best = score
+          id = col
+        }
+      }
       generatedTokens[step] = id
-      n = appendContextToken(tokens, n, blockSize, id)
-
-      if step + 1 < genLen {
-        forwardGpuStep(tokens, n, vocabSize, layers, heads, width, hidden, invWidth, attnScale, lnEps)
-        gpu.sync()
-        let stepSlice []float = hostLogits[0:n * vocabSize]
-        gpu.to(dLogits, stepSlice)
+      if n < 128 {
+        tokens[n] = id
+        n = n + 1
+      } else {
+        for let shift int = 0; shift < 127; shift = shift + 1
+          invariant shift >= 0
+          decreases 127 - shift
+        {
+          tokens[shift] = tokens[shift + 1]
+        }
+        tokens[127] = id
       }
     }
   } else {
-    let x []float = make([]float, blockSize *width)
-    let xn []float = make([]float, blockSize *width)
-    let q []float = make([]float, blockSize *width)
-    let k []float = make([]float, blockSize *width)
-    let v []float = make([]float, blockSize *width)
-    let attn []float = make([]float, blockSize *width)
-    let scores []float = make([]float, heads *blockSize * blockSize)
-    let h []float = make([]float, blockSize *hidden)
-    let logits []float = make([]float, blockSize *vocabSize)
-    let n int = contextLen
-
-    forwardCpuStep(tokens, x, xn, q, k, v, attn, scores, h, logits, n, vocabSize, layers, heads, width, hidden, invWidth, attnScale, lnEps)
-
-    for let step int = 0; step < genLen; step = step + 1 {
-      let logitBase int = (n - 1) * vocabSize
-      let id int = argmax(logits, logitBase, vocabSize)
+    let x []float = make([]float, 16384)
+    let xn []float = make([]float, 16384)
+    let q []float = make([]float, 16384)
+    let k []float = make([]float, 16384)
+    let v []float = make([]float, 16384)
+    let attn []float = make([]float, 16384)
+    let scores []float = make([]float, 65536)
+    let h []float = make([]float, 65536)
+    for let step int = 0; step < genLen; step = step + 1
+      invariant step >= 0
+      invariant n >= 1 && n <= 128
+      decreases 1024 - step
+    {
+      forwardCpu(n, tokens, logits, x, xn, q, k, v, attn, scores, h)
+      let logitBase int = (n - 1) * 65
+      let best float = logits[logitBase]
+      let id int = 0
+      for let col int = 1; col < 65; col = col + 1
+        invariant col >= 1
+        invariant id >= 0 && id < 65
+        decreases 65 - col
+      {
+        let score float = logits[logitBase + col]
+        if score > best {
+          best = score
+          id = col
+        }
+      }
       generatedTokens[step] = id
-      n = appendContextToken(tokens, n, blockSize, id)
-
-      if step + 1 < genLen {
-        forwardCpuStep(tokens, x, xn, q, k, v, attn, scores, h, logits, n, vocabSize, layers, heads, width, hidden, invWidth, attnScale, lnEps)
+      if n < 128 {
+        tokens[n] = id
+        n = n + 1
+      } else {
+        for let shift int = 0; shift < 127; shift = shift + 1
+          invariant shift >= 0
+          decreases 127 - shift
+        {
+          tokens[shift] = tokens[shift + 1]
+        }
+        tokens[127] = id
       }
     }
   }
-
   let finished int = time.monotonicNanos()
   let elapsedMs int = (finished - started) / 1000000
-  let generated string = decodeTokens(vocab, generatedTokens, 0, genLen)
+  let generated string = ""
+  for let i int = 0; i < genLen; i = i + 1
+    invariant i >= 0
+    invariant len(generated) <= 1024
+    decreases 1024 - i
+  {
+    if len(generated) < 1024 {
+      generated = generated + vocab[generatedTokens[i]]
+    }
+  }
   let fullText string = prompt + generated
 
   let outDoc *json.MutDoc = json.newDoc()
@@ -531,31 +438,26 @@ func generateHandler(request int) int {
   return 0
 }
 
-func main() int {
-  gpu.mount("model.txm")
+func main() int
+  ensures serving(8080)
+{
+  if !gpu.tryMount("model.txm", "config counts 65 128 2 4 128 512, inv_width scale 1, attn_scale scale 1, ln_eps scale 1, tok_emb weight 65 128, pos_emb weight 128 128, ln1_g weight 2 128, ln1_b weight 2 128, wq weight 2 128 128, bq weight 2 128, wk weight 2 128 128, bk weight 2 128, wv weight 2 128 128, bv weight 2 128, wo weight 2 128 128, bo weight 2 128, ln2_g weight 2 128, ln2_b weight 2 128, w1 weight 2 512 128, b1 weight 2 512, w2 weight 2 128 512, b2 weight 2 128, lnf_g weight 128, lnf_b weight 128, wout weight 65 128, bout weight 65, prompt_tokens int 8, expected_prompt_logits weight 8 65, expected_step_logits weight 108 65, expected_tokens int 108") {
+    return 1
+  }
 
-  let config []int = gpu.hostInts("config")
-  let vocabSize int = config[0]
-  let blockSize int = config[1]
-  let heads int = config[3]
-  let width int = config[4]
-  let hidden int = config[5]
-
-  gpu.workspaceInt("tokens", blockSize)
-  gpu.workspaceFloat("x", blockSize *width)
-  gpu.workspaceFloat("xn", blockSize *width)
-  gpu.workspaceFloat("q", blockSize *width)
-  gpu.workspaceFloat("k", blockSize *width)
-  gpu.workspaceFloat("v", blockSize *width)
-  gpu.workspaceFloat("attn", blockSize *width)
-  gpu.workspaceFloat("scores", heads *blockSize *blockSize)
-  gpu.workspaceFloat("h", blockSize *hidden)
-  gpu.workspaceFloat("logits", blockSize *vocabSize)
+  gpu.workspaceInt("tokens", 128)
+  gpu.workspaceFloat("x", 16384)
+  gpu.workspaceFloat("xn", 16384)
+  gpu.workspaceFloat("q", 16384)
+  gpu.workspaceFloat("k", 16384)
+  gpu.workspaceFloat("v", 16384)
+  gpu.workspaceFloat("attn", 16384)
+  gpu.workspaceFloat("scores", 65536)
+  gpu.workspaceFloat("h", 65536)
+  gpu.workspaceFloat("logits", 8320)
 
   http.get("/health", healthHandler)
   http.post("/generate", generateHandler)
-
-  print("shakespeare_server listening on http://0.0.0.0:8080 (2 workers)")
   http.serve("0.0.0.0", 8080, 2)
   return 0
 }

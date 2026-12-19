@@ -1,14 +1,20 @@
 ---
 title: "Overview"
 linkTitle: "Overview"
-description: "Trux is a small, explicitly typed language that compiles to C, and to CUDA for GPU kernels."
+description: "Trux is a Go-inspired language with mandatory mathematical proofs for function contracts. All builds check every loaded function before generating C."
 icon: "home"
 cards: false
 ---
 
-Trux is a small, experimental programming language with explicit types. You can write command-line tools,
-process data, run a Linux HTTP server or share a calculation between a CPU and an NVIDIA GPU.
-The compiler translates your `.tx` files into C or CUDA and builds a native executable.
+Trux can **prove a function correct for every input that meets its contract**. For example, the scorebook specifies the exact result for all 2⁶⁴ possible integer scores.
+
+```trux
+ensures result == min(100, max(0, score))
+```
+
+[Run the proof and break it with a one-line change](/docs/guide/contracts/). Every build checks all loaded functions on typed Trux IR before generating C. The native toolchain remains trusted.
+
+Try file processing, an HTTP service or a CUDA matrix multiply. The [build inventory](/docs/design-notes/verification-status/) lists the programs that pass verification and the ones that still need work.
 
 **New to Trux?** Start with the example below. **Working with a coding agent?**
 [Open the agent guide](/docs/agents/) for setup, syntax and verification commands.
@@ -35,6 +41,7 @@ The program starts in `main`. The call to `add(1, 2)` returns `3`, which `let x 
 
 | I want to | Start here |
 | --- | --- |
+| Prove a function correct | [Contracts and proofs](/docs/guide/contracts/) |
 | Write a program from scratch | [Create a file, run it, and build an executable](/docs/getting-started/first-program/) |
 | Learn the language | [Types, functions, loops, and collections](/docs/guide/) |
 | Read a file or process CSV data | [Projects with IO](/docs/examples/projects-io/) |
@@ -49,18 +56,14 @@ Trux is an experimental language. Review the [current limitations](/docs/faq/#wh
 
 ## How it works
 
-The compiler checks names and types before generating native code. A CPU program uses the C compiler.
-A program with a `kernel func` uses the CUDA compiler. Run `./bin/trux emit-c examples/hello.tx`
-to inspect the generated C, or [try a GPU kernel](/docs/guide/gpu/) to see the CUDA path.
+Run `./bin/trux emit-c examples/hello.tx` to inspect the generated C after verification.
 
 ```mermaid
 flowchart LR
-    A[".tx source"] --> B["Lexer"] --> C["Parser / AST"] --> D["Type checker"] --> E["Typed IR"] --> F["C / CUDA codegen"]
-    F --> G{"Any kernel func?"}
-    G -- no --> H["cc / $CC"]
-    G -- yes --> I["nvcc / $NVCC"]
-    H --> J["Native executable"]
-    I --> J
+    A[".tx source"] --> B["Lexer"] --> C["Parser / AST"] --> D["Type checker"] --> E["Typed IR"]
+    E --> V["Prove all contracts"]
+    V -- proven --> C11["Generate C"] --> H["cc / $CC"] --> J["Native executable"]
+    V -- otherwise --> S["Stop"]
 ```
 
 Follow [the compiler walkthrough](/docs/internals/) or look up a [CLI command](/docs/cli/).

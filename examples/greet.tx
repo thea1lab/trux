@@ -1,6 +1,8 @@
 package main
 
-func main() int {
+func main() int
+  ensures result == 0
+{
   let who string = "trux"
   let times int = 3
   for let i int = 0; i < times; i = i + 1 {

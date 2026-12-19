@@ -26,7 +26,7 @@ You should see three lines.
 
 Execution starts at `func main() int`. The two `let` statements declare a name and a count.
 The loop starts at `0` and stops before `i` reaches `times`. Each `print` writes one line.
-The final `return 0` tells the operating system the program succeeded.
+The final `return 0` tells the operating system the program succeeded. The required `ensures result == 0` states the exit status that the compiler proves. Compare the text with the expected output separately.
 
 **Try a change.** Set `who` to `"Ada"` and `times` to `1`. Run the same command again.
 You should see just `0: hello, Ada`. Restore the original values for the next step.
@@ -97,6 +97,7 @@ Use a float literal such as `1.0` when assigning to a float.
 
 ## Where next
 
+- [Verify a complete program](/docs/guide/contracts/) and see how one changed comparison breaks the proof.
 - [Read input and process files](/docs/examples/projects-io/) to replace the hard-coded name with user input.
 - [Learn the syntax](/docs/guide/) or [explore complete projects](/docs/examples/).
 - [Give a coding agent the Trux guide](/docs/agents/) to help it write and verify a change.

@@ -10,7 +10,8 @@ This section takes you from a fresh clone to a running Trux program.
 
 1. **[Install and build](/docs/getting-started/install/)**: what you need on your machine and how to build the `trux` binary.
 2. **[Your first program](/docs/getting-started/first-program/)**: write, run, build, and inspect a small program.
-3. **[Editor support](/docs/getting-started/editor/)**: syntax highlighting, diagnostics, and formatting in VS Code through the Trux language server.
+3. [Prove a function correct](/docs/guide/contracts/) for every allowed input.
+4. **[Editor support](/docs/getting-started/editor/)**: syntax highlighting, diagnostics, and formatting in VS Code through the Trux language server.
 
 {{% alert context="success" %}}
 
