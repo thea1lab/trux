@@ -253,7 +253,9 @@ We added the `bytes` standard library package operating on `list[uint8]` across 
 - [x] LIB-05. Add sorting, searching and reproducible random generation.
 
 We added the `sort` and `rand` standard library packages across `internal/stdlib`, `internal/modules`, `internal/types/sort_rand.go`, `internal/ir`, `internal/runtime/c/rt_sort_rand.go`, `internal/codegen/c`, and `internal/verify/sort_rand.go`. `sort` provides deterministic stable mergesort (`ints`, `floats` with total NaN ordering, `strings`), in-place `reverse*`, `isSorted*`, lower-bound `search*`, and exact `(index, found)` `binarySearch*` over `list[T]`, `[]T`, and `[N]T`, preserving element interval bounds across permutations in the proof checker. `rand` provides an arena-owned deterministic SplitMix64-seeded Xoshiro256** generator (`rand.new`, `nextInt`, unbiased `intn`, unbiased `intRange`, `nextFloat`, and Fisher-Yates `shuffle*`), with proof-checked positive/non-empty range bounds. Documented in [SPECS.md](SPECS.md#sorting-searching-and-reproducible-randomness-sort-and-rand) and verified end-to-end in [sort_rand_lib_test.go](../cmd/trux/sort_rand_lib_test.go).
-- [ ] LIB-06. Extend the test runner with benchmarks and richer assertions.
+- [x] LIB-06. Extend the test runner with benchmarks and richer assertions.
+
+We added the `testing` standard library package (`assertEq`, `assertNe`, `assertApprox`, `assertTrue`, `assertFalse`, `assertNil`, `assertErr`, `assertContains`) reporting structured `got`/`want`/`diff`/`at file:line:col` failure diagnostics while verifying argument safety, and extended `trux test` in [cmd/trux/test.go](../cmd/trux/test.go) and [internal/codegen/c/c.go](../internal/codegen/c/c.go) with `func bench*()` benchmarks (`--bench`, `--bench-only`, `--bench-time`, `--bench-iters`) that verify benchmark bodies, rewind a frame arena per iteration, and report iterations, `ns/op`, and `ops/s`. Documented in [SPECS.md](SPECS.md#test-runner-benchmarks-and-assertions-testing) and verified end-to-end in [testing_bench_test.go](../cmd/trux/testing_bench_test.go).
 - [ ] LIB-07. Add TCP, UDP and HTTP client support.
 
 ## GPU programming and inference

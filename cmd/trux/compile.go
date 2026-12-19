@@ -32,16 +32,22 @@ type compileOptions struct {
 	DebugOut      io.Writer
 	ExplainMemory bool
 	ExplainGPU    bool
-	MemoryStats   bool
-	ExplainOut    io.Writer
+	MemoryStats    bool
+	ExplainOut     io.Writer
+	BenchTarget    string
+	BenchMinMillis int64
+	BenchIters     int64
 }
 
 type buildOptions struct {
 	fixture       backendFixture
 	ExplainMemory bool
 	ExplainGPU    bool
-	MemoryStats   bool
-	ExplainOut    io.Writer
+	MemoryStats    bool
+	ExplainOut     io.Writer
+	BenchTarget    string
+	BenchMinMillis int64
+	BenchIters     int64
 }
 
 type compileResult struct {
@@ -125,7 +131,10 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 	}
 
 	cSource, err := codegenc.GenerateWithOptions(typedIR, codegenc.Options{
-		SourceRoot: sourceRoot,
+		SourceRoot:     sourceRoot,
+		BenchTarget:    opts.BenchTarget,
+		BenchMinMillis: opts.BenchMinMillis,
+		BenchIters:     opts.BenchIters,
 	})
 	if err != nil {
 		return nil, err

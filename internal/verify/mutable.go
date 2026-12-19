@@ -41,6 +41,10 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 	if rc, ok := e.(*ir.RandCallExpr); ok && c.randMutate(s, rc) {
 		return value{}
 	}
+	if tc, ok := e.(*ir.TestingCallExpr); ok {
+		c.testingAssert(s, tc)
+		return value{}
+	}
 	if msg, ok := e.(*ir.JSONCallExpr); ok {
 		c.editJSON(s, msg)
 		return value{}

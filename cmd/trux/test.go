@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -16,7 +17,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var testFailFast bool
+var (
+	testFailFast   bool
+	testBench      bool
+	testBenchOnly  bool
+	testBenchTime  int64
+	testBenchIters int64
+)
 
 const (
 	testColorGreen = "\033[32m"
@@ -26,7 +33,7 @@ const (
 
 var testCmd = &cobra.Command{
 	Use:          "test [file.test.tx]",
-	Short:        "Run trux unit tests",
+	Short:        "Run trux unit tests and benchmarks",
 	Args:         cobra.MaximumNArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -34,18 +41,41 @@ var testCmd = &cobra.Command{
 		if len(args) == 1 {
 			root = args[0]
 		}
-		return runTests(cmd.OutOrStdout(), root, testOptions{FailFast: testFailFast})
+		return runTests(cmd.OutOrStdout(), root, testOptions{
+			FailFast:    testFailFast,
+			Bench:       testBench || testBenchOnly,
+			BenchOnly:   testBenchOnly,
+			BenchTimeMs: testBenchTime,
+			BenchIters:  testBenchIters,
+		})
 	},
 }
 
 func init() {
 	testCmd.Flags().BoolVar(&testFailFast, "fail-fast", false, "stop after the first failing test")
+	testCmd.Flags().BoolVar(&testBench, "bench", false, "also run bench* benchmark functions")
+	testCmd.Flags().BoolVar(&testBenchOnly, "bench-only", false, "run only bench* benchmark functions")
+	testCmd.Flags().Int64Var(&testBenchTime, "bench-time", 100, "minimum duration in milliseconds per benchmark")
+	testCmd.Flags().Int64Var(&testBenchIters, "bench-iters", 0, "fixed iteration count per benchmark (0 = adaptive)")
 	rootCmd.AddCommand(testCmd)
 }
 
 type testOptions struct {
-	fixture  backendFixture
-	FailFast bool
+	fixture     backendFixture
+	FailFast    bool
+	Bench       bool
+	BenchOnly   bool
+	BenchTimeMs int64
+	BenchIters  int64
+}
+
+type benchResult struct {
+	Test      testCase
+	Passed    bool
+	Iters     int64
+	ElapsedNs int64
+	Output    string
+	Err       error
 }
 
 type testCase struct {
@@ -80,9 +110,10 @@ func runTests(out io.Writer, root string, opts testOptions) error {
 
 	passed := 0
 	failed := 0
+	benchesRun := 0
 	var failures []failedTestDetails
 	for _, path := range files {
-		tests, err := loadTestCases(path)
+		tests, benches, err := loadTestAndBenchCases(path, opts.Bench || opts.BenchOnly)
 		if err != nil {
 			failed++
 			printFileFailureLine(out, path)
@@ -95,30 +126,70 @@ func runTests(out io.Writer, root string, opts testOptions) error {
 			continue
 		}
 
-		for _, tc := range tests {
-			result := runSingleTest(tc, opts.fixture)
-			if result.Passed {
-				passed++
-				fmt.Fprintln(out, colorGreen(fmt.Sprintf("PASS %s %s", result.Test.Path, result.Test.Name)))
-				continue
-			}
+		if !opts.BenchOnly {
+			for _, tc := range tests {
+				result := runSingleTest(tc, opts.fixture)
+				if result.Passed {
+					passed++
+					fmt.Fprintln(out, colorGreen(fmt.Sprintf("PASS %s %s", result.Test.Path, result.Test.Name)))
+					continue
+				}
 
-			failed++
-			printTestFailureLine(out, result)
-			failures = append(failures, failedTestDetails{
-				Path:   result.Test.Path,
-				Name:   result.Test.Name,
-				Output: result.Output,
-				Err:    result.Err,
-			})
-			if opts.FailFast {
-				printTestSummary(out, passed, failed)
-				printFailureDetails(out, failures)
-				return errors.New(colorRed(fmt.Sprintf("%d test(s) failed", failed)))
+				failed++
+				printTestFailureLine(out, result)
+				failures = append(failures, failedTestDetails{
+					Path:   result.Test.Path,
+					Name:   result.Test.Name,
+					Output: result.Output,
+					Err:    result.Err,
+				})
+				if opts.FailFast {
+					printTestSummary(out, passed, failed)
+					printFailureDetails(out, failures)
+					return errors.New(colorRed(fmt.Sprintf("%d test(s) failed", failed)))
+				}
+			}
+		}
+
+		if opts.Bench || opts.BenchOnly {
+			for _, bc := range benches {
+				res := runSingleBench(bc, opts)
+				if res.Passed {
+					benchesRun++
+					nsPerOp := float64(res.ElapsedNs) / float64(max(res.Iters, 1))
+					opsPerSec := 0.0
+					if res.ElapsedNs > 0 {
+						opsPerSec = float64(res.Iters) * 1e9 / float64(res.ElapsedNs)
+					}
+					fmt.Fprintf(out, "BENCH %s %s  %d iters  %.1f ns/op  %.0f ops/s\n", res.Test.Path, res.Test.Name, res.Iters, nsPerOp, opsPerSec)
+					continue
+				}
+
+				failed++
+				fmt.Fprintln(out, colorRed(fmt.Sprintf("FAIL %s %s", res.Test.Path, res.Test.Name)))
+				failures = append(failures, failedTestDetails{
+					Path:   res.Test.Path,
+					Name:   res.Test.Name,
+					Output: res.Output,
+					Err:    res.Err,
+				})
+				if opts.FailFast {
+					printTestSummary(out, passed, failed)
+					printFailureDetails(out, failures)
+					return errors.New(colorRed(fmt.Sprintf("%d test(s) failed", failed)))
+				}
 			}
 		}
 	}
 
+	if opts.BenchOnly {
+		if failed > 0 {
+			printFailureDetails(out, failures)
+			return errors.New(colorRed(fmt.Sprintf("%d benchmark(s) failed", failed)))
+		}
+		fmt.Fprintln(out, colorGreen(fmt.Sprintf("%d benchmark(s) completed", benchesRun)))
+		return nil
+	}
 	printTestSummary(out, passed, failed)
 	if failed > 0 {
 		printFailureDetails(out, failures)
@@ -165,40 +236,144 @@ func testFiles(root string) ([]string, error) {
 }
 
 func loadTestCases(path string) ([]testCase, error) {
+	tests, _, err := loadTestAndBenchCases(path, false)
+	return tests, err
+}
+
+func loadTestAndBenchCases(path string, allowBenchOnly bool) ([]testCase, []testCase, error) {
 	loaded, err := modules.LoadTest(path)
 	if err != nil {
-		return nil, formatSourceError(path, "", nil, err)
+		return nil, nil, formatSourceError(path, "", nil, err)
 	}
 
 	if err := rejectEntryMain(loaded); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var tests []testCase
+	var benches []testCase
 	for _, fn := range loaded.Program.Functions {
 		if !isEntryFunction(loaded, fn) {
 			continue
 		}
 		name := displayTestName(fn.Name)
-		if !strings.HasPrefix(name, "test") {
+		if strings.HasPrefix(name, "test") {
+			if err := validateTestFunction(path, fn, name); err != nil {
+				return nil, nil, err
+			}
+			tests = append(tests, testCase{
+				Path:         path,
+				Name:         name,
+				InternalName: fn.Name,
+			})
 			continue
 		}
-		if err := validateTestFunction(path, fn, name); err != nil {
-			return nil, err
+		if strings.HasPrefix(name, "bench") {
+			if err := validateBenchFunction(path, fn, name); err != nil {
+				return nil, nil, err
+			}
+			benches = append(benches, testCase{
+				Path:         path,
+				Name:         name,
+				InternalName: fn.Name,
+			})
 		}
-		tests = append(tests, testCase{
-			Path:         path,
-			Name:         name,
-			InternalName: fn.Name,
-		})
 	}
 	sort.Slice(tests, func(i, j int) bool {
 		return tests[i].Name < tests[j].Name
 	})
-	if len(tests) == 0 {
-		return nil, fmt.Errorf("%s: no test functions found", path)
+	sort.Slice(benches, func(i, j int) bool {
+		return benches[i].Name < benches[j].Name
+	})
+	if len(tests) == 0 && (!allowBenchOnly || len(benches) == 0) {
+		return nil, nil, fmt.Errorf("%s: no test functions found", path)
 	}
-	return tests, nil
+	return tests, benches, nil
+}
+
+func runSingleBench(bc testCase, opts testOptions) benchResult {
+	res := benchResult{Test: bc}
+	compiled, err := compileBenchHarness(bc, opts)
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	var output bytes.Buffer
+	err = runCompiledResult(&output, nil, compiled)
+	res.Output = output.String()
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	for _, line := range strings.Split(strings.TrimSpace(res.Output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[0] == "TRUX_BENCH" {
+			iters, err1 := strconv.ParseInt(fields[1], 10, 64)
+			elapsed, err2 := strconv.ParseInt(fields[2], 10, 64)
+			if err1 == nil && err2 == nil {
+				res.Iters = iters
+				res.ElapsedNs = elapsed
+				res.Passed = true
+				return res
+			}
+		}
+	}
+	res.Err = fmt.Errorf("benchmark %s did not emit timing result", bc.Name)
+	return res
+}
+
+func compileBenchHarness(bc testCase, opts testOptions) (*compileResult, error) {
+	loaded, err := modules.LoadTest(bc.Path)
+	if err != nil {
+		return nil, formatSourceError(bc.Path, "", nil, err)
+	}
+	if err := rejectEntryMain(loaded); err != nil {
+		return nil, err
+	}
+	found := false
+	for _, fn := range loaded.Program.Functions {
+		if !isEntryFunction(loaded, fn) {
+			continue
+		}
+		name := displayTestName(fn.Name)
+		if !strings.HasPrefix(name, "test") && !strings.HasPrefix(name, "bench") {
+			continue
+		}
+		if strings.HasPrefix(name, "test") {
+			if err := validateTestFunction(bc.Path, fn, name); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := validateBenchFunction(bc.Path, fn, name); err != nil {
+				return nil, err
+			}
+		}
+		if fn.Name == bc.InternalName {
+			found = true
+		}
+		fn.ReturnType = ast.IntType
+		fn.Contracts = ast.TestPostcondition(fn.Pos)
+		retVal := &ast.IntLiteral{Start: fn.Body.End, Value: "0"}
+		fn.Body.Statements = append(fn.Body.Statements, &ast.ReturnStmt{
+			Start:  fn.Body.End,
+			Value:  retVal,
+			Values: []ast.Expression{retVal},
+		})
+	}
+	if !found {
+		return nil, fmt.Errorf("%s: benchmark %s not found", bc.Path, bc.Name)
+	}
+	loaded.Program.Functions = append(loaded.Program.Functions, syntheticMain(bc.InternalName, token.Position{
+		File:   loaded.EntryPath,
+		Line:   1,
+		Column: 1,
+	}))
+	return compileLoaded(bc.Path, loaded, compileOptions{
+		fixture:        opts.fixture,
+		BenchTarget:    bc.InternalName,
+		BenchMinMillis: opts.BenchTimeMs,
+		BenchIters:     opts.BenchIters,
+	})
 }
 
 func runSingleTest(tc testCase, fixture backendFixture) testResult {
@@ -236,11 +411,17 @@ func compileTestHarness(tc testCase, fixture backendFixture) (*compileResult, er
 			continue
 		}
 		name := displayTestName(fn.Name)
-		if !strings.HasPrefix(name, "test") {
+		if !strings.HasPrefix(name, "test") && !strings.HasPrefix(name, "bench") {
 			continue
 		}
-		if err := validateTestFunction(tc.Path, fn, name); err != nil {
-			return nil, err
+		if strings.HasPrefix(name, "test") {
+			if err := validateTestFunction(tc.Path, fn, name); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := validateBenchFunction(tc.Path, fn, name); err != nil {
+				return nil, err
+			}
 		}
 		if fn.Name == tc.InternalName {
 			found = true
@@ -284,17 +465,25 @@ func syntheticMain(testName string, pos token.Position) *ast.FuncDecl {
 }
 
 func validateTestFunction(path string, fn *ast.FuncDecl, name string) error {
+	return validateHarnessFunction(path, fn, name, "test")
+}
+
+func validateBenchFunction(path string, fn *ast.FuncDecl, name string) error {
+	return validateHarnessFunction(path, fn, name, "benchmark")
+}
+
+func validateHarnessFunction(path string, fn *ast.FuncDecl, name string, kind string) error {
 	if fn.Kernel {
-		return fmt.Errorf("%s:%d:%d: test function %s must not be a kernel", path, fn.NamePos.Line, fn.NamePos.Column, name)
+		return fmt.Errorf("%s:%d:%d: %s function %s must not be a kernel", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
 	}
 	if len(fn.Params) != 0 {
-		return fmt.Errorf("%s:%d:%d: test function %s must not have parameters", path, fn.NamePos.Line, fn.NamePos.Column, name)
+		return fmt.Errorf("%s:%d:%d: %s function %s must not have parameters", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
 	}
 	if fn.ReturnType != nil {
-		return fmt.Errorf("%s:%d:%d: test function %s must not declare a return type", path, fn.NamePos.Line, fn.NamePos.Column, name)
+		return fmt.Errorf("%s:%d:%d: %s function %s must not declare a return type", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
 	}
 	if hasReturn(fn.Body.Statements) {
-		return fmt.Errorf("%s:%d:%d: test function %s must not return explicitly", path, fn.NamePos.Line, fn.NamePos.Column, name)
+		return fmt.Errorf("%s:%d:%d: %s function %s must not return explicitly", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
 	}
 	return nil
 }

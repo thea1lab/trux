@@ -742,6 +742,14 @@ Reproducible pseudo-random generation requires `import "rand"`:
 - `rand.nextFloat(rng *rand.Rng) float` returns a uniform float in `[0.0, 1.0)`.
 - `rand.shuffleInts(rng *rand.Rng, xs)`, `rand.shuffleFloats(rng *rand.Rng, xs)`, and `rand.shuffleStrings(rng *rand.Rng, xs)` (statement-only, requires mutable storage) shuffle a sequence in place using Fisher-Yates.
 
+## Test runner, benchmarks, and assertions (`testing`)
+
+Unit test files end in `.test.tx` and are executed with `trux test [path]`.
+
+- Test functions are named `func testName()` (no parameters, no return type, no explicit `return`).
+- Benchmark functions are named `func benchName()` (same signature rules) and run when `--bench` or `--bench-only` is passed (`--bench-time <ms>` sets the adaptive calibration window, default `100` ms; `--bench-iters <N>` fixes the iteration count). Each iteration rewinds its frame arena and reports iterations, `ns/op`, and `ops/s`.
+- Rich runtime assertions require `import "testing"` (all statement-only, reporting `got`, `want`, and source `file:line:col` on failure while still proving argument memory/bounds safety): `testing.assertEq(got, want, msg)`, `testing.assertNe(got, unexpected, msg)`, `testing.assertApprox(got, want, tol, msg)` (requires `tol >= 0`), `testing.assertTrue(cond, msg)`, `testing.assertFalse(cond, msg)`, `testing.assertNil(err, msg)`, `testing.assertErr(err, msg)`, and `testing.assertContains(haystack, needle, msg)`.
+
 ## Time
 
 Time operations require `import "time"`:

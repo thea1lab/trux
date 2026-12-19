@@ -774,6 +774,126 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			}
 			return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", randRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
 		}
+	case *ir.TestingCallExpr:
+		fileLit := cStringLiteral(sourcePath(expr.Pos.File, e.opts.SourceRoot))
+		line := expr.Pos.Line
+		col := expr.Pos.Column
+		var prelude []string
+		switch expr.Kind {
+		case semtypes.TestingCallAssertEq, semtypes.TestingCallAssertNe:
+			gotArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			wantArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			msgArg, err := e.emitOrderedOperand(expr.Args[2], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			cType, err := emitType(expr.ValueType)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			gotTmp := fmt.Sprintf("trux_tgot_%d", e.temp)
+			e.temp++
+			wantTmp := fmt.Sprintf("trux_twant_%d", e.temp)
+			e.temp++
+			prelude = append(prelude, gotArg.prelude...)
+			prelude = append(prelude, fmt.Sprintf("%s %s;", cType, gotTmp))
+			prelude = append(prelude, fmt.Sprintf("%s = %s;", gotTmp, gotArg.value))
+			prelude = append(prelude, wantArg.prelude...)
+			prelude = append(prelude, fmt.Sprintf("%s %s;", cType, wantTmp))
+			prelude = append(prelude, fmt.Sprintf("%s = %s;", wantTmp, wantArg.value))
+			prelude = append(prelude, msgArg.prelude...)
+			var eqExpr string
+			if ast.TypeEqual(expr.ValueType, ast.StringType) {
+				eqExpr = fmt.Sprintf("rt_string_equal(%s, %s)", gotTmp, wantTmp)
+			} else {
+				eqExpr = fmt.Sprintf("(%s == %s)", gotTmp, wantTmp)
+			}
+			gotWrap := emitFmtArgWrap(expr.ValueType, gotTmp)
+			if expr.Kind == semtypes.TestingCallAssertEq {
+				wantWrap := emitFmtArgWrap(expr.ValueType, wantTmp)
+				return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_testing_assert_eq_at(%s, %s, %s, %s, %s, %d, %d)", eqExpr, gotWrap, wantWrap, msgArg.value, fileLit, line, col)}, nil
+			}
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_testing_assert_ne_at(%s, %s, %s, %s, %d, %d)", eqExpr, gotWrap, msgArg.value, fileLit, line, col)}, nil
+		case semtypes.TestingCallAssertApprox:
+			gotArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			wantArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			tolArg, err := e.emitOrderedOperand(expr.Args[2], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			msgArg, err := e.emitOrderedOperand(expr.Args[3], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, gotArg.prelude...)
+			prelude = append(prelude, wantArg.prelude...)
+			prelude = append(prelude, tolArg.prelude...)
+			prelude = append(prelude, msgArg.prelude...)
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_testing_assert_approx_at(%s, %s, %s, %s, %s, %d, %d)", gotArg.value, wantArg.value, tolArg.value, msgArg.value, fileLit, line, col)}, nil
+		case semtypes.TestingCallAssertTrue, semtypes.TestingCallAssertFalse:
+			condArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			msgArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, condArg.prelude...)
+			prelude = append(prelude, msgArg.prelude...)
+			wantStr := "true"
+			if expr.Kind == semtypes.TestingCallAssertFalse {
+				wantStr = "false"
+			}
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_testing_assert_bool_at(%s, %s, %s, %s, %d, %d)", condArg.value, wantStr, msgArg.value, fileLit, line, col)}, nil
+		case semtypes.TestingCallAssertNil, semtypes.TestingCallAssertErr:
+			errArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			msgArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, errArg.prelude...)
+			prelude = append(prelude, msgArg.prelude...)
+			fnName := "rt_testing_assert_nil_at"
+			if expr.Kind == semtypes.TestingCallAssertErr {
+				fnName = "rt_testing_assert_err_at"
+			}
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s, %s, %s, %d, %d)", fnName, errArg.value, msgArg.value, fileLit, line, col)}, nil
+		case semtypes.TestingCallAssertContains:
+			hayArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			needleArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			msgArg, err := e.emitOrderedOperand(expr.Args[2], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, hayArg.prelude...)
+			prelude = append(prelude, needleArg.prelude...)
+			prelude = append(prelude, msgArg.prelude...)
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_testing_assert_contains_at(%s, %s, %s, %s, %d, %d)", hayArg.value, needleArg.value, msgArg.value, fileLit, line, col)}, nil
+		default:
+			return emittedExpr{}, fmt.Errorf("unknown testing call kind %q", expr.Kind)
+		}
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -1119,7 +1239,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr, *ir.TestingCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:

@@ -74,6 +74,7 @@ type Info struct {
 	BytesCalls    map[*ast.CallExpr]BytesCallSig
 	SortCalls     map[*ast.CallExpr]SortCallSig
 	RandCalls     map[*ast.CallExpr]RandCallSig
+	TestingCalls  map[*ast.CallExpr]TestingCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
@@ -576,6 +577,7 @@ func Check(program *ast.Program) (*Info, error) {
 			BytesCalls:    map[*ast.CallExpr]BytesCallSig{},
 			SortCalls:     map[*ast.CallExpr]SortCallSig{},
 			RandCalls:     map[*ast.CallExpr]RandCallSig{},
+			TestingCalls:  map[*ast.CallExpr]TestingCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -3641,6 +3643,9 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 	}
 	if member.Package == "rand" {
 		return c.checkRandCall(expr, member, argTypes, allowStatementOnly)
+	}
+	if member.Package == "testing" {
+		return c.checkTestingCall(expr, member, argTypes, allowStatementOnly)
 	}
 	displayName := member.SourceName()
 	if member.StatementOnly && !allowStatementOnly {

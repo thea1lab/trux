@@ -539,4 +539,119 @@ static RT_UNUSED void rt_fmt_println(rt_arena* arena, const rt_fmt_arg* args, si
     free(data);
 }
 
+static RT_UNUSED void rt_testing_print_fmt_arg(FILE* stream, rt_fmt_arg arg) {
+    uint8_t* data = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    rt_fmt_format_one(&data, &len, &cap, arg, 'v', 0, -1, false, false, false, false);
+    if (len > 0) {
+        fwrite(data, 1, len, stream);
+    }
+    free(data);
+}
+
+static RT_UNUSED void rt_testing_assert_eq_at(bool equal, rt_fmt_arg got, rt_fmt_arg want, rt_string msg, const char* file, int line, int col) {
+    if (equal) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got:  ");
+    rt_testing_print_fmt_arg(stderr, got);
+    fprintf(stderr, "\n  want: ");
+    rt_testing_print_fmt_arg(stderr, want);
+    fprintf(stderr, "\n  at %s:%d:%d\n", file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_ne_at(bool equal, rt_fmt_arg got, rt_string msg, const char* file, int line, int col) {
+    if (!equal) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got unexpected equal value: ");
+    rt_testing_print_fmt_arg(stderr, got);
+    fprintf(stderr, "\n  at %s:%d:%d\n", file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_approx_at(double got, double want, double tol, rt_string msg, const char* file, int line, int col) {
+    double diff = fabs(got - want);
+    if (!isnan(got) && !isnan(want) && !isnan(tol) && tol >= 0.0 && diff <= tol) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got:  %.15g\n  want: %.15g (+/- %.15g, diff=%.15g)\n  at %s:%d:%d\n", got, want, tol, diff, file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_bool_at(bool cond, bool want, rt_string msg, const char* file, int line, int col) {
+    if (cond == want) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got:  %s\n  want: %s\n  at %s:%d:%d\n", cond ? "true" : "false", want ? "true" : "false", file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_nil_at(rt_error err, rt_string msg, const char* file, int line, int col) {
+    if (err == NULL) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got error: ");
+    rt_string em = rt_error_message(err);
+    if (em.len > 0) {
+        fwrite(em.data, 1, em.len, stderr);
+    }
+    fprintf(stderr, "\n  want: nil\n  at %s:%d:%d\n", file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_err_at(rt_error err, rt_string msg, const char* file, int line, int col) {
+    if (err != NULL) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  got:  nil\n  want: non-nil error\n  at %s:%d:%d\n", file, line, col);
+    exit(1);
+}
+
+static RT_UNUSED void rt_testing_assert_contains_at(rt_string haystack, rt_string needle, rt_string msg, const char* file, int line, int col) {
+    if (rt_string_contains(needle, haystack)) {
+        return;
+    }
+    fprintf(stderr, "assertion failed: ");
+    if (msg.len > 0) {
+        fwrite(msg.data, 1, msg.len, stderr);
+    }
+    fprintf(stderr, "\n  text: ");
+    if (haystack.len > 0) {
+        fwrite(haystack.data, 1, haystack.len, stderr);
+    }
+    fprintf(stderr, "\n  missing substring: ");
+    if (needle.len > 0) {
+        fwrite(needle.data, 1, needle.len, stderr);
+    }
+    fprintf(stderr, "\n  at %s:%d:%d\n", file, line, col);
+    exit(1);
+}
+
 `

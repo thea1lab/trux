@@ -250,6 +250,14 @@ const (
 	CallRandShuffleInts       CallKind = "randShuffleInts"
 	CallRandShuffleFloats     CallKind = "randShuffleFloats"
 	CallRandShuffleStrings    CallKind = "randShuffleStrings"
+	CallTestingAssertEq       CallKind = "testingAssertEq"
+	CallTestingAssertNe       CallKind = "testingAssertNe"
+	CallTestingAssertApprox   CallKind = "testingAssertApprox"
+	CallTestingAssertTrue     CallKind = "testingAssertTrue"
+	CallTestingAssertFalse    CallKind = "testingAssertFalse"
+	CallTestingAssertNil      CallKind = "testingAssertNil"
+	CallTestingAssertErr      CallKind = "testingAssertErr"
+	CallTestingAssertContains CallKind = "testingAssertContains"
 )
 
 type ResultOrigin string
@@ -1217,6 +1225,19 @@ var packages = []Package{
 			{Package: "rand", Name: "shuffleInts", Kind: CallRandShuffleInts, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle an int sequence in place using Fisher-Yates", SignatureText: "rand.shuffleInts(rng *rand.Rng, xs list[int] | []int | [N]int)"},
 			{Package: "rand", Name: "shuffleFloats", Kind: CallRandShuffleFloats, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle a float sequence in place using Fisher-Yates", SignatureText: "rand.shuffleFloats(rng *rand.Rng, xs list[float] | []float | [N]float)"},
 			{Package: "rand", Name: "shuffleStrings", Kind: CallRandShuffleStrings, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle a string sequence in place using Fisher-Yates", SignatureText: "rand.shuffleStrings(rng *rand.Rng, xs list[string] | []string | [N]string)"},
+		},
+	},
+	{
+		Name: "testing",
+		Members: []Member{
+			{Package: "testing", Name: "assertEq", Kind: CallTestingAssertEq, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that got == want, printing both values on failure", SignatureText: "testing.assertEq(got T, want T, msg string)"},
+			{Package: "testing", Name: "assertNe", Kind: CallTestingAssertNe, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that got != unexpected, printing the value on failure", SignatureText: "testing.assertNe(got T, unexpected T, msg string)"},
+			{Package: "testing", Name: "assertApprox", Kind: CallTestingAssertApprox, Params: []Param{{Name: "got", Type: ast.FloatType}, {Name: "want", Type: ast.FloatType}, {Name: "tol", Type: ast.FloatType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that |got - want| <= tol for finite floats"},
+			{Package: "testing", Name: "assertTrue", Kind: CallTestingAssertTrue, Params: []Param{{Name: "cond", Type: ast.BoolType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that cond is true"},
+			{Package: "testing", Name: "assertFalse", Kind: CallTestingAssertFalse, Params: []Param{{Name: "cond", Type: ast.BoolType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that cond is false"},
+			{Package: "testing", Name: "assertNil", Kind: CallTestingAssertNil, Params: []Param{{Name: "err", Type: ast.ErrorType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that an error value is nil"},
+			{Package: "testing", Name: "assertErr", Kind: CallTestingAssertErr, Params: []Param{{Name: "err", Type: ast.ErrorType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that an error value is non-nil"},
+			{Package: "testing", Name: "assertContains", Kind: CallTestingAssertContains, Params: []Param{{Name: "haystack", Type: ast.StringType}, {Name: "needle", Type: ast.StringType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that haystack contains needle"},
 		},
 	},
 }

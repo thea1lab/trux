@@ -1048,6 +1048,21 @@ func (e *RandCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*RandCallExpr) exprNode() {}
 
+type TestingCallExpr struct {
+	Kind      types.TestingCallKind
+	ValueType ast.Type
+	Args      []Expr
+	Pos       token.Position
+	Typ       ast.Type
+	Origin    types.Origin
+}
+
+func (e *TestingCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *TestingCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*TestingCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -2248,6 +2263,13 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &RandCallExpr{Kind: randSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if testSig, ok := b.info.TestingCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &TestingCallExpr{Kind: testSig.Kind, ValueType: testSig.ValueType, Args: args, Pos: expr.Start, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

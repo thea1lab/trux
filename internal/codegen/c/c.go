@@ -123,7 +123,10 @@ type collectionFamily struct {
 }
 
 type Options struct {
-	SourceRoot string
+	SourceRoot     string
+	BenchTarget    string
+	BenchMinMillis int64
+	BenchIters     int64
 }
 
 func Generate(program *ir.Program) (string, error) {
@@ -254,7 +257,65 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 		fmt.Fprintf(&out, "        rt_map_%s_set(trux_env_snapshot, rt_env_key(trux_env_i), rt_env_value(trux_env_i));\n", envMap)
 		fmt.Fprintln(&out, "    }")
 	}
-	fmt.Fprintf(&out, "    int64_t trux_exit_code = %s(&trux_ctx, &trux_arena);\n", mangleFunc("main"))
+	if opts.BenchTarget != "" {
+		minMillis := opts.BenchMinMillis
+		if minMillis <= 0 {
+			minMillis = 100
+		}
+		benchFn := mangleFunc(opts.BenchTarget)
+		fmt.Fprintln(&out, "    int64_t trux_exit_code = 0;")
+		fmt.Fprintln(&out, "    {")
+		fmt.Fprintln(&out, "        rt_arena trux_bench_frame;")
+		fmt.Fprintln(&out, "        rt_arena_init_frame(&trux_bench_frame, &trux_ctx);")
+		fmt.Fprintln(&out, "        rt_arena_mark trux_bench_mark = rt_arena_mark_current(&trux_bench_frame);")
+		fmt.Fprintf(&out, "        (void)%s(&trux_ctx, &trux_bench_frame);\n", benchFn)
+		fmt.Fprintln(&out, "        rt_arena_rewind(&trux_bench_frame, trux_bench_mark);")
+		fmt.Fprintf(&out, "        int64_t trux_bench_iters = %d;\n", opts.BenchIters)
+		fmt.Fprintf(&out, "        int64_t trux_bench_min_ns = %dLL * 1000000LL;\n", minMillis)
+		fmt.Fprintln(&out, "        int64_t trux_bench_elapsed = 0;")
+		fmt.Fprintln(&out, "        if (trux_bench_iters > 0) {")
+		fmt.Fprintln(&out, "            int64_t trux_bench_start = rt_time_monotonic_nanos();")
+		fmt.Fprintln(&out, "            for (int64_t trux_bi = 0; trux_bi < trux_bench_iters; trux_bi++) {")
+		fmt.Fprintf(&out, "                (void)%s(&trux_ctx, &trux_bench_frame);\n", benchFn)
+		fmt.Fprintln(&out, "                rt_arena_rewind(&trux_bench_frame, trux_bench_mark);")
+		fmt.Fprintln(&out, "            }")
+		fmt.Fprintln(&out, "            trux_bench_elapsed = rt_time_monotonic_nanos() - trux_bench_start;")
+		fmt.Fprintln(&out, "        } else {")
+		fmt.Fprintln(&out, "            trux_bench_iters = 1;")
+		fmt.Fprintln(&out, "            for (;;) {")
+		fmt.Fprintln(&out, "                int64_t trux_bench_start = rt_time_monotonic_nanos();")
+		fmt.Fprintln(&out, "                for (int64_t trux_bi = 0; trux_bi < trux_bench_iters; trux_bi++) {")
+		fmt.Fprintf(&out, "                    (void)%s(&trux_ctx, &trux_bench_frame);\n", benchFn)
+		fmt.Fprintln(&out, "                    rt_arena_rewind(&trux_bench_frame, trux_bench_mark);")
+		fmt.Fprintln(&out, "                }")
+		fmt.Fprintln(&out, "                trux_bench_elapsed = rt_time_monotonic_nanos() - trux_bench_start;")
+		fmt.Fprintln(&out, "                if (trux_bench_elapsed >= trux_bench_min_ns || trux_bench_iters >= 100000000LL) {")
+		fmt.Fprintln(&out, "                    break;")
+		fmt.Fprintln(&out, "                }")
+		fmt.Fprintln(&out, "                if (trux_bench_elapsed > 0) {")
+		fmt.Fprintln(&out, "                    int64_t trux_next = trux_bench_iters * 2;")
+		fmt.Fprintln(&out, "                    int64_t trux_est = (trux_bench_iters * trux_bench_min_ns) / trux_bench_elapsed;")
+		fmt.Fprintln(&out, "                    if (trux_est > trux_next) {")
+		fmt.Fprintln(&out, "                        trux_next = trux_est;")
+		fmt.Fprintln(&out, "                    }")
+		fmt.Fprintln(&out, "                    if (trux_next > trux_bench_iters * 10) {")
+		fmt.Fprintln(&out, "                        trux_next = trux_bench_iters * 10;")
+		fmt.Fprintln(&out, "                    }")
+		fmt.Fprintln(&out, "                    if (trux_next > 100000000LL) {")
+		fmt.Fprintln(&out, "                        trux_next = 100000000LL;")
+		fmt.Fprintln(&out, "                    }")
+		fmt.Fprintln(&out, "                    trux_bench_iters = trux_next;")
+		fmt.Fprintln(&out, "                } else {")
+		fmt.Fprintln(&out, "                    trux_bench_iters *= 10;")
+		fmt.Fprintln(&out, "                }")
+		fmt.Fprintln(&out, "            }")
+		fmt.Fprintln(&out, "        }")
+		fmt.Fprintln(&out, "        rt_arena_deinit(&trux_bench_frame);")
+		fmt.Fprintln(&out, `        fprintf(stdout, "TRUX_BENCH %lld %lld\n", (long long)trux_bench_iters, (long long)trux_bench_elapsed);`)
+		fmt.Fprintln(&out, "    }")
+	} else {
+		fmt.Fprintf(&out, "    int64_t trux_exit_code = %s(&trux_ctx, &trux_arena);\n", mangleFunc("main"))
+	}
 	if program.UsesSQLite {
 		fmt.Fprintln(&out, "    rt_sqlite_cleanup_all();")
 	}
