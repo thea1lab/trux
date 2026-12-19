@@ -533,6 +533,10 @@ func isFunctionParamsOpenParen(tokens []token.Token, lparen int) bool {
 	if lparen >= 1 && tokens[lparen-1].Type == token.RBracket {
 		lparen = matchingOpenBracket(tokens, lparen-1)
 	}
+	if lparen>=2 && tokens[lparen-1].Type==token.Ident && tokens[lparen-2].Type==token.RParen {
+		receiver:=matchingOpenParen(tokens,lparen-2)
+		return receiver>0 && tokens[receiver-1].Type==token.Func
+	}
 	return lparen >= 2 && tokens[lparen-1].Type == token.Ident && tokens[lparen-2].Type == token.Func
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/formatter"
@@ -109,9 +110,17 @@ func prove(program *ir.Program, jsonOutput bool, out io.Writer) error {
 
 // Keep unique internal names in JSON. Text diagnostics include the source path.
 func sourceName(name string) string {
-	if rest, ok := strings.CutPrefix(name, "__trux_mod_"); ok {
-		if _, original, ok := strings.Cut(rest, "_"); ok {
-			return original
+	for _, prefix := range []string{"__trux_inst_", "__trux_mod_"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok {
+			if _, original, ok := strings.Cut(rest, "_"); ok {
+				name = original
+			}
+		}
+	}
+	if rest, ok := strings.CutPrefix(name, "__trux_method_"); ok {
+		size, body, _ := strings.Cut(rest, "_")
+		if n, err := strconv.Atoi(size); err == nil && n > 0 && n < len(body) {
+			return body[:n] + "." + body[n+1:]
 		}
 	}
 	return name

@@ -84,6 +84,7 @@ type packageKey struct {
 }
 
 type resolutionContext struct {
+	methods        map[string][]*functionInfo
 	funcs          map[*fileUnit]map[string]*functionInfo
 	packageFuncs   map[packageKey]map[string]*functionInfo
 	structs        map[*fileUnit]map[string]*structInfo
@@ -393,6 +394,7 @@ func (l *loader) resolveImport(unit *fileUnit, importDecl *ast.ImportDecl) (stri
 func (l *loader) validateAndMerge(entry *fileUnit) error {
 	needsHygiene := len(l.order) > 1
 	ctx := resolutionContext{
+		methods:        map[string][]*functionInfo{},
 		funcs:          map[*fileUnit]map[string]*functionInfo{},
 		packageFuncs:   map[packageKey]map[string]*functionInfo{},
 		structs:        map[*fileUnit]map[string]*structInfo{},
@@ -535,7 +537,7 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 		}
 
 		for _, fn := range unit.program.Functions {
-			if strings.HasPrefix(fn.Name, internalPrefix) {
+			if fn.Method == "" && strings.HasPrefix(fn.Name, internalPrefix) {
 				return l.errorInUnit(unit, fn.Pos, "function name %q uses reserved compiler prefix %q", fn.Name, internalPrefix)
 			}
 			if previous := seenInFile[fn.Name]; previous != nil {
@@ -561,6 +563,9 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 				decl:         fn,
 				internalName: internalName,
 				public:       fn.Public,
+			}
+			if fn.Method != "" {
+				ctx.methods[fn.Method] = append(ctx.methods[fn.Method], info)
 			}
 			ctx.funcs[unit][fn.Name] = info
 			if previous := ctx.packageFuncs[key][fn.Name]; previous != nil {
@@ -634,6 +639,16 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 			}
 		}
 		for _, fn := range unit.program.Functions {
+			if fn.Method != "" {
+				typ := fn.Params[0].Type
+				if ptr, ok := typ.(*ast.PointerType); ok {
+					typ = ptr.Elem
+				}
+				st := typ.(*ast.StructType)
+				if ctx.packageStructs[unit.packageKey()][st.Name] == nil {
+					return l.errorInUnit(unit, fn.Pos, "method %q requires a struct in this package", fn.Method)
+				}
+			}
 			for i := range fn.Contracts {
 				if err := l.rewriteContractExpr(unit, fn.Contracts[i].Condition, ctx); err != nil {
 					return err
@@ -1255,6 +1270,30 @@ func (l *loader) rewriteExprList(unit *fileUnit, exprs []ast.Expression, ctx res
 
 func (l *loader) resolveQualifiedCall(unit *fileUnit, expr *ast.CallExpr, ctx resolutionContext) error {
 	set, ok := ctx.directImports[unit][expr.Package]
+	if !ok && (expr.Package == "$method" || len(ctx.methods[expr.Callee]) > 0) {
+		for _, method := range ctx.methods[expr.Callee] {
+			visible := method.unit.packageKey() == unit.packageKey()
+			if !visible && method.public {
+				for _, ref := range ctx.directImports[unit][method.unit.program.PackageName].refs {
+					if ref.unit != nil && ref.unit.packageKey() == method.unit.packageKey() {
+						visible = true
+						break
+					}
+				}
+			}
+			if visible {
+				expr.MethodTargets = append(expr.MethodTargets, method.internalName)
+			}
+		}
+		if len(expr.MethodTargets) == 0 {
+			return l.errorInUnit(unit, expr.Start, "no visible method %q", expr.Callee)
+		}
+		if expr.Package != "$method" {
+			expr.Args = append([]ast.Expression{&ast.IdentExpr{Start: expr.Start, Name: expr.Package}}, expr.Args...)
+			expr.Package = "$method"
+		}
+		return nil
+	}
 	if !ok {
 		return l.errorInUnit(unit, expr.Start, "package %q is not imported by %s", expr.Package, unit.path)
 	}

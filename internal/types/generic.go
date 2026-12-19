@@ -41,7 +41,7 @@ func specialize(program *ast.Program) error {
 	resolve = func(call *ast.CallExpr) error {
 		target := call.TargetName()
 		fn := templates[target]
-		if fn == nil || call.Stdlib {
+		if fn == nil || call.Stdlib || len(call.MethodTargets)>0 {
 			return nil
 		}
 		if len(fn.TypeParams) != len(call.TypeArgs) {

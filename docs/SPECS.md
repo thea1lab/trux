@@ -244,6 +244,21 @@ x = x + 1
 
 Block-local variables are scoped to the block where they are declared.
 
+### Struct methods
+
+A declaration such as `func (p Price) cost(units int) int` defines an
+ordinary host function with a receiver. The receiver must be a struct
+declared in the same package or a pointer to one. A value receiver takes
+the same copy as an ordinary argument. A pointer receiver requires a
+pointer at the call site. No implicit address or dereference occurs.
+Methods use their own names on each receiver type. A value receiver and
+a pointer receiver on the same struct cannot share a method name.
+
+In `price.cost(3)`, the receiver is evaluated once before the remaining
+arguments. Resolution uses its static type. Methods use function contracts,
+including conditions on receiver fields. Only `pub func` methods are
+available to direct imports. Method declarations cannot add type parameters.
+
 ### Generic functions
 
 An ordinary host function may declare one or more distinct type parameters

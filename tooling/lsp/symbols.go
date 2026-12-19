@@ -53,6 +53,7 @@ type symbolDefinition struct {
 }
 
 type localDefinition struct {
+	Type ast.Type
 	Name string
 	URI  string
 	Pos  token.Position
@@ -196,6 +197,9 @@ func (s *Server) handleCompletion(raw json.RawMessage) (any, error) {
 			items = append(items, packageMemberCompletionItems(pkg)...)
 		}
 		if !importedPackageName(imports, context.packageName) {
+			for _, method := range s.receiverMethods(path, text, params.Position, context.packageName) {
+				items = append(items, CompletionItem{Label: method.Method, Kind: completionKindFunction, Detail: functionSignature(method)})
+			}
 			if pkg, ok := stdlib.LookupPackage(context.packageName); ok {
 				items = append(items, standardPackageMemberCompletionItems(pkg, importEdit(text, pkg.Name))...)
 			}
@@ -270,6 +274,13 @@ func (s *Server) hoverFunction(uri string, pos Position) (Hover, bool, error) {
 		return Hover{}, false, nil
 	}
 
+	if ctx := completionContextAt(text, pos); ctx.member {
+		for _, fn := range s.receiverMethods(normalizePath(pathFromURI(uri)), text, pos, ctx.packageName) {
+			if fn.Method == word {
+				return Hover{Contents: MarkupContent{Kind: "markdown", Value: "`" + functionSignature(fn) + "`"}, Range: rangeForWord(text, pos)}, true, nil
+			}
+		}
+	}
 	if value, ok := builtinFunctionHoverText[word]; ok {
 		return Hover{
 			Contents: MarkupContent{
@@ -354,7 +365,7 @@ func addBindings(locals map[string]localDefinition, bindings []ast.LetBinding, u
 		if binding.Name == "_" {
 			continue
 		}
-		locals[binding.Name] = localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos}
+		locals[binding.Name] = localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos, Type: binding.Type}
 	}
 }
 
@@ -840,7 +851,7 @@ func visibleLocalCompletionItems(file *sourceFile, cursor token.Position) []Comp
 
 		scope := map[string]localDefinition{}
 		for _, param := range fn.Params {
-			scope[param.Name] = localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos}
+			scope[param.Name] = localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos, Type: param.Type}
 		}
 		locals := visibleLocalsInBlock(fn.Body, scope, cursor)
 		items := make([]CompletionItem, 0, len(locals))
@@ -1277,6 +1288,9 @@ func packageNameFromText(path string, text string) string {
 func sameFileFunctionCompletionItems(file *sourceFile) []CompletionItem {
 	items := []CompletionItem{}
 	for _, fn := range file.program.Functions {
+		if fn.Method != "" {
+			continue
+		}
 		items = append(items, CompletionItem{Label: fn.Name, Kind: completionKindFunction, Detail: "function"})
 	}
 	return items
@@ -1310,6 +1324,9 @@ func samePackageFunctionCompletionItems(graph *sourceGraph, file *sourceFile) []
 			continue
 		}
 		for _, fn := range packageFile.program.Functions {
+			if fn.Method != "" {
+				continue
+			}
 			items = append(items, CompletionItem{Label: fn.Name, Kind: completionKindFunction, Detail: "function from package " + file.program.PackageName})
 		}
 	}
@@ -1478,7 +1495,7 @@ func qualifiedImportedFunctionCompletionItems(imports []importedPackage) []Compl
 		}
 		for _, file := range pkg.files {
 			for _, fn := range file.program.Functions {
-				if !fn.Public {
+				if !fn.Public || fn.Method != "" {
 					continue
 				}
 				label := pkg.name + "." + fn.Name
@@ -1558,7 +1575,7 @@ func packageMemberCompletionItems(pkg importedPackage) []CompletionItem {
 	}
 	for _, file := range pkg.files {
 		for _, fn := range file.program.Functions {
-			if !fn.Public {
+			if !fn.Public || fn.Method != "" {
 				continue
 			}
 			items = append(items, CompletionItem{
@@ -1675,7 +1692,7 @@ func sourceAutoImportCandidates(activePath string, activeText string, documents 
 			return
 		}
 		for _, fn := range program.Functions {
-			if !fn.Public {
+			if !fn.Public || fn.Method != "" {
 				continue
 			}
 			if names := importedFunctions[program.PackageName]; names != nil {
@@ -1906,7 +1923,7 @@ func findLocalDefinition(file *sourceFile, word string, cursor token.Position) (
 		}
 		for _, param := range fn.Params {
 			if containsName(cursor, param.Pos, param.Name) && word == param.Name {
-				return localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos}, true
+				return localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos, Type: param.Type}, true
 			}
 		}
 		if !containsPosition(fn.Body.Start, fn.Body.End, cursor) {
@@ -1915,7 +1932,7 @@ func findLocalDefinition(file *sourceFile, word string, cursor token.Position) (
 
 		scope := map[string]localDefinition{}
 		for _, param := range fn.Params {
-			scope[param.Name] = localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos}
+			scope[param.Name] = localDefinition{Name: param.Name, URI: file.uri, Pos: param.Pos, Type: param.Type}
 		}
 		if def, ok := findLocalDefinitionInBlock(file.uri, fn.Body, scope, word, cursor); ok {
 			return def, true
@@ -1933,7 +1950,7 @@ func findLocalDefinitionInBlock(uri string, block ast.Block, scope map[string]lo
 		case *ast.LetStmt:
 			for _, binding := range letBindings(stmt) {
 				if containsName(cursor, binding.Pos, binding.Name) && word == binding.Name {
-					return localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos}, true
+					return localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos, Type: binding.Type}, true
 				}
 			}
 			if positionBefore(cursor, stmt.NamePos) {
@@ -1963,7 +1980,7 @@ func findLocalDefinitionInBlock(uri string, block ast.Block, scope map[string]lo
 			if letStmt, ok := stmt.Init.(*ast.LetStmt); ok {
 				for _, binding := range letBindings(letStmt) {
 					if containsName(cursor, binding.Pos, binding.Name) && word == binding.Name {
-						return localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos}, true
+						return localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos, Type: binding.Type}, true
 					}
 				}
 				if positionBefore(cursor, letStmt.NamePos) {
@@ -2068,6 +2085,11 @@ func functionSignature(fn *ast.FuncDecl) string {
 		params = append(params, functionParamSignature(param))
 	}
 	name := fn.Name
+	if fn.Method != "" {
+		prefix += " (" + params[0] + ")"
+		params = params[1:]
+		name = fn.Method
+	}
 	if len(fn.TypeParams) != 0 {
 		name += "[" + strings.Join(fn.TypeParams, ", ") + "]"
 	}

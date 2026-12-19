@@ -89,6 +89,7 @@ type Contract struct {
 }
 
 type FuncDecl struct {
+	Method string `json:",omitempty"`
 	TypeParams []string `json:",omitempty"`
 	Contracts []Contract `json:",omitempty"`
 
@@ -681,6 +682,7 @@ func (e *FieldExpr) Pos() token.Position { return e.Start }
 func (*FieldExpr) expressionNode() {}
 
 type CallExpr struct {
+	MethodTargets []string `json:",omitempty"`
 	TypeArgs []Type `json:",omitempty"`
 	Start          token.Position
 	Package        string

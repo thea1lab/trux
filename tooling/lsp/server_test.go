@@ -2658,3 +2658,41 @@ func main() int {
 		}
 	}
 }
+
+func TestMethodHoverAndCompletion(t *testing.T) {
+	server := NewServer(bufio.NewReader(strings.NewReader("")), &bytes.Buffer{})
+	uri := "file:///tmp/trux-method-editor/main.tx"
+	src := `package main
+
+type Pair struct {
+  left int
+  right int
+}
+
+func (p Pair) first() int {
+  return p.left
+}
+
+func main() int {
+  let pair Pair = Pair{left: 1, right: 2}
+  return pair.first()
+}
+`
+	server.documents[uri] = src
+	req := mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}, "position": positionOfAfter(t, src, "pair.", "first")})
+	result, err := server.handleHover(req)
+	hover, ok := result.(Hover)
+	if err != nil || !ok || !strings.Contains(hover.Contents.Value, "func (p Pair) first() int") {
+		t.Fatalf("hover=%v err=%v", result, err)
+	}
+	result, err = server.handleCompletion(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.(CompletionList).Items {
+		if item.Label == "first" {
+			return
+		}
+	}
+	t.Fatalf("method completion missing: %v", result)
+}

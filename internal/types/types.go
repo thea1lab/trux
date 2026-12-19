@@ -2732,6 +2732,18 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 		argTypes = append(argTypes, argType)
 	}
 
+	if len(expr.MethodTargets)>0 {
+		for _,target:=range expr.MethodTargets {
+			fn:=c.functions[target]
+			if fn!=nil && ast.TypeEqual(fn.Params[0].Type,argTypes[0]) {
+				expr.ResolvedCallee=target
+				break
+			}
+		}
+		if expr.ResolvedCallee=="" {
+			return nil,typeError(expr.Start,"%s has no visible method %q",argTypes[0],expr.Callee)
+		}
+	}
 	if expr.Package != "" && expr.ResolvedCallee == "" {
 		if expr.Stdlib {
 			member, ok := stdlib.LookupMember(expr.Package, expr.Callee)

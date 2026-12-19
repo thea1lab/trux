@@ -1,0 +1,21 @@
+package main
+
+type Price struct {
+  cents int
+}
+
+func (p Price) cost(units int) int
+  requires p.cents >= 0 && p.cents <= 1000000
+  requires units >= 0 && units <= 1000
+  ensures result == p.cents *units
+{
+  return p.cents * units
+}
+
+func main() int
+  ensures result == 0
+{
+  let price Price = Price{cents: 125}
+  print(price.cost(3), " cents")
+  return 0
+}

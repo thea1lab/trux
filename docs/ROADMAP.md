@@ -330,7 +330,12 @@ The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value an
 
 [Generic host functions](SPECS.md#generic-functions) specialize explicit type arguments before type checking and verification. [Examples](../examples/generic.tx) cover nested calls, slices and numeric comparisons. [Tests](../cmd/trux/generic_test.go) also use a public function with two type parameters.
 
-- [ ] APP-03. Add struct methods and evaluate interfaces against concrete library examples.
+- [x] APP-03. Add struct methods and evaluate interfaces against concrete library examples.
+
+[Struct methods](SPECS.md#struct-methods) use static receiver resolution, including across package boundaries. The [price example](../examples/methods.tx) checks a contract on the receiver and quantity. [Tests](../cmd/trux/method_test.go) cover visibility and same-name methods on different types.
+
+**Interface decision.** The [scorebook](../examples/projects/scorebook/scores.tx) needs one concrete summary type. Its grading policy can vary through a function argument. A string builder and a SQLite statement both accumulate state, but only the statement requires explicit resource cleanup. Treating them as interchangeable would hide a lifetime requirement. Defer runtime interfaces until two concrete implementations need the same operations and ownership rules at a common call site.
+
 - [ ] APP-04. Add function values for callbacks and reusable algorithms.
 - [ ] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.
 - [ ] APP-06. Define package manifests, dependency resolution and recursive directory packages.

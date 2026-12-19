@@ -53,6 +53,18 @@ return type. See [GPU programming](/docs/guide/gpu/#kernels) and [Testing](/docs
 
 **Related:** [Returning on every path](#returning-on-every-path), [Modules: `pub func`](/docs/guide/modules/#pub-func).
 
+## Struct methods
+
+A receiver goes between `func` and the method name. Here `price.cost(3)`
+passes `price` as `p`. The contract limits the price and quantity so their
+product fits in an integer.
+
+{{< include "examples/methods.tx" "trux" >}}
+
+Declare methods in the same package as their struct. Use `pub func` to
+make a method available to importers. A pointer receiver needs a pointer
+at the call site. See the [method rules](/docs/design-notes/specs/#struct-methods).
+
 ## Generic functions
 
 Put type parameters in brackets after the function name. `first[int]`

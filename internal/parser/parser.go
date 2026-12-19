@@ -329,14 +329,43 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		}
 	}
 
+	var receiver []ast.Param
+	var receiverName string
+	if p.match(token.LParen) {
+		var err error
+		receiver, err = p.parseParams()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(token.RParen); err != nil {
+			return nil, err
+		}
+		if len(receiver) != 1 || receiver[0].Mutable || device || kernel {
+			return nil, p.errorf(start, "a host method requires one receiver")
+		}
+		t := receiver[0].Type
+		if ptr, ok := t.(*ast.PointerType); ok {
+			t = ptr.Elem
+		}
+		st, ok := t.(*ast.StructType)
+		if !ok || st.Package != "" {
+			return nil, p.errorf(start, "method receiver must be a local struct or pointer to one")
+		}
+		receiverName = st.Name
+	}
 	name, err := p.expect(token.Ident)
 	if err != nil {
 		return nil, err
 	}
 
+	method := ""
+	if receiverName != "" {
+		method = name.Lexeme
+		name.Lexeme = fmt.Sprintf("__trux_method_%d_%s_%s", len(receiverName), receiverName, method)
+	}
 	var typeParams []string
 	if p.match(token.LBracket) {
-		if kernel || device || name.Lexeme == "main" {
+		if kernel || device || method != "" || name.Lexeme == "main" {
 			return nil, p.errorf(name, "only ordinary host functions can have type parameters")
 		}
 		p.typeParams = make(map[string]bool)
@@ -396,7 +425,9 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		return nil, err
 	}
 
+	params = append(receiver, params...)
 	return &ast.FuncDecl{
+		Method:     method,
 		TypeParams: typeParams,
 		Contracts:  contracts,
 		Pos:        start.Pos,
@@ -1250,6 +1281,17 @@ func (p *Parser) parsePostfix() (ast.Expression, error) {
 			member, err := p.expect(token.Ident)
 			if err != nil {
 				return nil, err
+			}
+			if p.match(token.LParen) {
+				args, err := p.parseArguments()
+				if err != nil {
+					return nil, err
+				}
+				if _, err := p.expect(token.RParen); err != nil {
+					return nil, err
+				}
+				expr = &ast.CallExpr{Start: expr.Pos(), Package: "$method", Callee: member.Lexeme, Args: append([]ast.Expression{expr}, args...)}
+				continue
 			}
 			expr = &ast.FieldExpr{
 				Start:  expr.Pos(),
