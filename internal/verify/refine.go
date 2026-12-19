@@ -34,6 +34,14 @@ func (c *checker) refine(s scope, e ir.Expr, want bool) bool {
 		if op == "&&" && want || op == "||" && !want {
 			return c.refine(s, x.Left, want) && c.refine(s, x.Right, want)
 		}
+		if op == "||" && want {
+			if c.eval(s, x.Left).hi == 0 {
+				return c.refine(s, x.Right, true)
+			}
+			if c.eval(s, x.Right).hi == 0 {
+				return c.refine(s, x.Left, true)
+			}
+		}
 		if x.Left.Type() == ast.StringType {
 			return true
 		}

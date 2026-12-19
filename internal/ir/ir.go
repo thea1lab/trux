@@ -19,6 +19,7 @@ type Program struct {
 	Functions    []*Func
 	Kernels      []*Func
 	Structs      map[string]types.StructSig
+	Enums        map[string]types.EnumSig
 	UsesHTTP     bool
 	UsesSQLite   bool
 	UsesJSON     bool
@@ -158,6 +159,21 @@ type IfStmt struct {
 }
 
 func (*IfStmt) stmtNode() {}
+
+type SwitchCase struct {
+	Pos       token.Position
+	IsDefault bool
+	Values    []Expr
+	Body      []Stmt
+}
+
+type SwitchStmt struct {
+	Pos   token.Position
+	Value Expr
+	Cases []SwitchCase
+}
+
+func (*SwitchStmt) stmtNode() {}
 
 type ForStmt struct {
 	Contracts []Contract `json:",omitempty"`
@@ -483,6 +499,20 @@ func (e *BoolLiteral) Type() ast.Type { return e.Typ }
 func (e *BoolLiteral) Ownership() types.Origin { return e.Origin }
 
 func (*BoolLiteral) exprNode() {}
+
+type EnumLiteral struct {
+	EnumName string
+	Variant  string
+	Ordinal  int64
+	Typ      *ast.EnumType
+	Origin   types.Origin
+}
+
+func (e *EnumLiteral) Type() ast.Type { return e.Typ }
+
+func (e *EnumLiteral) Ownership() types.Origin { return e.Origin }
+
+func (*EnumLiteral) exprNode() {}
 
 type NilLiteral struct {
 	Typ    ast.Type
@@ -1212,6 +1242,8 @@ func canonicalTypeKey(typ ast.Type) string {
 		return string(t)
 	case *ast.StructType:
 		return "struct:" + t.TargetName()
+	case *ast.EnumType:
+		return "enum:" + t.TargetName()
 	case *ast.PointerType:
 		return "*" + canonicalTypeKey(t.Elem)
 	case *ast.ArrayType:
@@ -1290,7 +1322,11 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	for k, v := range b.info.Structs {
 		structs[k] = v
 	}
-	out := &Program{PackageName: program.PackageName, Structs: structs, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv}
+	enums := make(map[string]types.EnumSig, len(b.info.Enums))
+	for k, v := range b.info.Enums {
+		enums[k] = v
+	}
+	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
 	if out.UsesHTTP && len(b.info.Kernels) > 0 {
@@ -1558,6 +1594,32 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			}
 		}
 		return &IfStmt{Pos: stmt.Pos(), Condition: condition, Then: thenStmts, Else: elseStmts}, nil
+	case *ast.SwitchStmt:
+		value, err := b.buildExpr(stmt.Value)
+		if err != nil {
+			return nil, err
+		}
+		cases := make([]SwitchCase, 0, len(stmt.Cases))
+		for _, sc := range stmt.Cases {
+			var vals []Expr
+			if !sc.IsDefault {
+				vals, err = b.buildExprs(sc.Values)
+				if err != nil {
+					return nil, err
+				}
+			}
+			body, err := b.buildStmts(sc.Body.Statements)
+			if err != nil {
+				return nil, err
+			}
+			cases = append(cases, SwitchCase{
+				Pos:       sc.Start,
+				IsDefault: sc.IsDefault,
+				Values:    vals,
+				Body:      body,
+			})
+		}
+		return &SwitchStmt{Pos: stmt.Pos(), Value: value, Cases: cases}, nil
 	case *ast.ForStmt:
 		b.locals = b.nestedLocals()
 		var init Stmt
@@ -2113,6 +2175,15 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		}
 		return &UnaryExpr{Operator: expr.Operator, Operand: operand, Pos: expr.Start, Typ: typ, Origin: origin}, nil
 	case *ast.FieldExpr:
+		if ref, ok := b.info.EnumVariants[expr]; ok {
+			return &EnumLiteral{
+				EnumName: ref.EnumName,
+				Variant:  ref.VariantName,
+				Ordinal:  ref.Ordinal,
+				Typ:      ref.Type,
+				Origin:   origin,
+			}, nil
+		}
 		object, err := b.buildExpr(expr.Object)
 		if err != nil {
 			return nil, err
@@ -2320,6 +2391,9 @@ func (b builder) buildStmts(stmts []ast.Statement) ([]Stmt, error) {
 }
 
 func buildConstLiteral(cv types.ConstValue) Expr {
+	if et, ok := cv.Type.(*ast.EnumType); ok {
+		return &EnumLiteral{EnumName: et.TargetName(), Ordinal: cv.Int, Typ: et, Origin: types.OriginOwned}
+	}
 	switch {
 	case ast.TypeEqual(cv.Type, ast.IntType):
 		return &IntLiteral{Value: strconv.FormatInt(cv.Int, 10), Typ: ast.IntType, Origin: types.OriginOwned}

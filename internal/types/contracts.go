@@ -83,6 +83,14 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 			return nil, typeError(e.Pos(), "unknown contract input %q (result is only available in ensures)", e.Name)
 		}
 	case *ast.FieldExpr:
+		if ref, isEnum, err := c.resolveEnumVariant(nil, e); isEnum || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			c.info.EnumVariants[e] = ref
+			typ = ref.Type
+			break
+		}
 		id, ok := e.Object.(*ast.IdentExpr)
 		if !ok {
 			return nil, typeError(e.Pos(), "contract field requires a struct binding")
@@ -379,8 +387,9 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 	_, ptr := typ.(*ast.PointerType)
 	_, seq := ast.ElementType(typ)
 	_, dict := typ.(*ast.MapType)
-	if typ != ast.FloatType && typ != ast.IntType && typ != ast.BoolType && typ != ast.StringType && !(depth > 0 && (ptr || seq || dict)) {
-		return nil, typeError(expr.Pos(), "contracts support int, float, bool and string, got %s", typ)
+	_, enumTyp := typ.(*ast.EnumType)
+	if typ != ast.FloatType && typ != ast.IntType && typ != ast.BoolType && typ != ast.StringType && !enumTyp && !(depth > 0 && (ptr || seq || dict)) {
+		return nil, typeError(expr.Pos(), "contracts support int, float, bool, string, and enum, got %s", typ)
 	}
 	c.setExpr(expr, typ, OriginOwned)
 	return typ, nil

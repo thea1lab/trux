@@ -2,10 +2,21 @@ package verify
 
 import (
 	"maps"
+	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
 )
+
+func dictKey(keyType ast.Type, k value) (string, bool) {
+	if keyType == ast.StringType {
+		return k.text, k.knownText
+	}
+	if _, isEnum := keyType.(*ast.EnumType); isEnum && k.lo == k.hi {
+		return "#" + strconv.FormatInt(k.lo, 10), true
+	}
+	return "", false
+}
 
 // Keep exact keys while known. After a symbolic insertion or branch
 // join, bound the number of entries and every possible stored integer.
@@ -34,7 +45,9 @@ func (c *checker) dictionary(s scope, e ir.Expr) value {
 			c.stop("expected fresh slice map")
 		}
 	}
-	if (typ.Key != ast.StringType && typ.Key != ast.IntType) || (!intSlice(typ.Value) && !recordValue && typ.Value != ast.IntType && typ.Value != ast.StringType) {
+	_, enumKey := typ.Key.(*ast.EnumType)
+	_, enumVal := typ.Value.(*ast.EnumType)
+	if (typ.Key != ast.StringType && typ.Key != ast.IntType && !enumKey) || (!intSlice(typ.Value) && !recordValue && typ.Value != ast.IntType && typ.Value != ast.StringType && !enumVal) {
 		c.stop("expected map[string]int or map[int]int")
 	}
 	switch x := e.(type) {
@@ -48,16 +61,17 @@ func (c *checker) dictionary(s scope, e ir.Expr) value {
 		}
 		return v
 	case *ir.MapLiteral:
-		if typ.Key != ast.StringType {
+		if typ.Key != ast.StringType && !enumKey {
 			c.stop("expected string keys")
 		}
 		d := &dictionary{keys: map[string]value{}}
 		for _, entry := range x.Entries {
 			key, v := c.eval(s, entry.Key), c.eval(s, entry.Value)
-			if !key.knownText {
+			ks, ok := dictKey(typ.Key, key)
+			if !ok {
 				c.stop("unknown map key")
 			}
-			d.keys[key.text] = v
+			d.keys[ks] = v
 			d.element = join(d.element, v)
 		}
 		d.size = point(int64(len(d.keys)))
@@ -90,8 +104,8 @@ func (c *checker) lookup(s scope, m, key ir.Expr) (value, value) {
 	if key.Type() == ast.IntType && d.singleKey != nil && k.same(*d.singleKey) {
 		return d.element, truth(true)
 	}
-	if k.knownText && d.keys != nil {
-		v, found := d.keys[k.text]
+	if ks, ok := dictKey(key.Type(), k); ok && d.keys != nil {
+		v, found := d.keys[ks]
 		return v, truth(found)
 	}
 	return join(point(0), d.element), value{hi: 1}
@@ -121,9 +135,9 @@ func (c *checker) insert(s scope, t *ir.IndexAssignStmt) {
 		next.singleKey = &key
 		next.size = point(1)
 		next.element = v
-	} else if d.keys != nil && key.knownText {
+	} else if ks, ok := dictKey(t.Target.Index.Type(), key); ok && d.keys != nil {
 		next.keys = maps.Clone(d.keys)
-		next.keys[key.text] = v
+		next.keys[ks] = v
 		next.size = point(int64(len(next.keys)))
 	} else {
 		if d.size.hi >= 1<<30 {
@@ -159,10 +173,10 @@ func (c *checker) remove(s scope, t *ir.DeleteStmt) {
 		s[s.find(id.Name)].v.dict = &dictionary{keys: map[string]value{}}
 		return
 	}
-	if key.knownText && d.keys != nil {
+	if ks, ok := dictKey(t.Key.Type(), key); ok && d.keys != nil {
 		c.charge(len(d.keys))
 		next := &dictionary{keys: maps.Clone(d.keys), element: d.element}
-		delete(next.keys, key.text)
+		delete(next.keys, ks)
 		next.size = point(int64(len(next.keys)))
 		s[s.find(id.Name)].v.dict = next
 		return

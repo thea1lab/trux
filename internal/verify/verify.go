@@ -274,11 +274,24 @@ func (c *checker) domain(t ast.Type, id int) value {
 	if record, ok := t.(*ast.StructType); ok {
 		return c.recordDomain(record, id)
 	}
+	if en, ok := t.(*ast.EnumType); ok {
+		sig, exists := c.program.input.Enums[en.TargetName()]
+		if !exists || len(sig.Variants) == 0 {
+			c.stop("unknown enum " + en.String())
+		}
+		return value{lo: 0, hi: int64(len(sig.Variants) - 1), source: id}
+	}
 	switch t {
 	case ast.FloatType:
 		return value{lo: rank(-math.MaxFloat64), hi: rank(math.MaxFloat64), source: id}
 	case ast.IntType:
 		return value{lo: math.MinInt64, hi: math.MaxInt64, source: id}
+	case ast.Int32Type:
+		return value{lo: math.MinInt32, hi: math.MaxInt32, source: id}
+	case ast.Uint8Type:
+		return value{lo: 0, hi: math.MaxUint8, source: id}
+	case ast.Uint32Type:
+		return value{lo: 0, hi: math.MaxUint32, source: id}
 	case ast.StringType:
 		return value{hi: math.MaxInt64, source: id}
 	case ast.ErrorType, ast.BoolType:
@@ -388,6 +401,12 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 				copy(s, yes)
 			default:
 				c.merge(s, yes, no)
+			}
+		case *ir.SwitchStmt:
+			c.Pos = t.Pos
+			c.charge(len(s))
+			if !c.execSwitch(s, t) {
+				return false
 			}
 		case *ir.ForStmt:
 			c.Pos = t.Pos
@@ -771,6 +790,8 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return point(n)
 	case *ir.BoolLiteral:
 		return truth(x.Value)
+	case *ir.EnumLiteral:
+		return point(x.Ordinal)
 	case *ir.IdentExpr:
 		i := s.find(x.Name)
 		c.charge(len(s) - i)

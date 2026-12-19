@@ -91,6 +91,12 @@ func loopHasContinue(stmts []ir.Stmt) bool {
 			if loopHasContinue(stmt.Then) || loopHasContinue(stmt.Else) {
 				return true
 			}
+		case *ir.SwitchStmt:
+			for _, sc := range stmt.Cases {
+				if loopHasContinue(sc.Body) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -912,6 +918,64 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			return err
 		}
 		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.SwitchStmt:
+		valType, err := emitType(stmt.Value.Type())
+		if err != nil {
+			return err
+		}
+		scrutinee, err := e.emitOrderedExpr(stmt.Value, e.scratch)
+		if err != nil {
+			return err
+		}
+		e.writePrelude(out, indent, scrutinee.prelude)
+		swID := e.temp
+		e.temp++
+		swVar := fmt.Sprintf("trux_switch_%d", swID)
+		matchedVar := fmt.Sprintf("trux_switch_matched_%d", swID)
+		isString := ast.TypeEqual(stmt.Value.Type(), ast.StringType)
+		fmt.Fprintf(out, "%s{\n", indent)
+		fmt.Fprintf(out, "%s    %s %s = %s;\n", indent, valType, swVar, scrutinee.value)
+		fmt.Fprintf(out, "%s    bool %s = false;\n", indent, matchedVar)
+		var defaultCase *ir.SwitchCase
+		for idx := range stmt.Cases {
+			sc := &stmt.Cases[idx]
+			if sc.IsDefault {
+				defaultCase = sc
+				continue
+			}
+			caseVar := fmt.Sprintf("trux_switch_case_%d_%d", swID, idx)
+			fmt.Fprintf(out, "%s    if (!%s) {\n", indent, matchedVar)
+			fmt.Fprintf(out, "%s        bool %s = false;\n", indent, caseVar)
+			for _, v := range sc.Values {
+				emitted, err := e.emitOrderedExpr(v, e.scratch)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "%s        if (!%s) {\n", indent, caseVar)
+				e.writePrelude(out, indent+"            ", emitted.prelude)
+				if isString {
+					fmt.Fprintf(out, "%s            if (rt_string_equal(%s, %s)) { %s = true; }\n", indent, swVar, emitted.value, caseVar)
+				} else {
+					fmt.Fprintf(out, "%s            if (%s == %s) { %s = true; }\n", indent, swVar, emitted.value, caseVar)
+				}
+				fmt.Fprintf(out, "%s        }\n", indent)
+			}
+			fmt.Fprintf(out, "%s        if (%s) {\n", indent, caseVar)
+			fmt.Fprintf(out, "%s            %s = true;\n", indent, matchedVar)
+			if err := e.emitStmts(out, sc.Body, level+3, opts); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s        }\n", indent)
+			fmt.Fprintf(out, "%s    }\n", indent)
+		}
+		if defaultCase != nil {
+			fmt.Fprintf(out, "%s    if (!%s) {\n", indent, matchedVar)
+			if err := e.emitStmts(out, defaultCase.Body, level+2, opts); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s    }\n", indent)
+		}
+		fmt.Fprintf(out, "%s}\n", indent)
 	case *ir.ForStmt:
 		fmt.Fprintf(out, "%s{\n", indent)
 		if stmt.Init != nil {
@@ -1055,7 +1119,11 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			case ast.TypeEqual(stmt.Types[i], ast.ErrorType):
 				fmt.Fprintf(out, "%srt_print_error(%s);\n", indent, arg.value)
 			default:
-				return fmt.Errorf("unsupported print type %s", stmt.Types[i])
+				if et, isEnum := stmt.Types[i].(*ast.EnumType); isEnum {
+					fmt.Fprintf(out, "%srt_print_string(%s(%s));\n", indent, mangleEnumNameHelper(et.TargetName()), arg.value)
+				} else {
+					return fmt.Errorf("unsupported print type %s", stmt.Types[i])
+				}
 			}
 		}
 		fmt.Fprintf(out, "%srt_print_newline();\n", indent)
@@ -1470,6 +1538,8 @@ func stmtPos(stmt ir.Stmt) token.Position {
 	case *ir.DeleteStmt:
 		return stmt.Pos
 	case *ir.IfStmt:
+		return stmt.Pos
+	case *ir.SwitchStmt:
 		return stmt.Pos
 	case *ir.ForStmt:
 		return stmt.Pos

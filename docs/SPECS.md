@@ -387,6 +387,7 @@ assignment
 indexed assignment
 return
 if / else if / else
+switch / case / default
 for
 print(...)
 assert(condition, message)
@@ -444,6 +445,29 @@ for let i int = 0; i < 10; i = i + 1 {
 Nonpositive integer bounds produce no iterations. GPU kernels support integer ranges. Sequences capture the initial length and read each element when visited, so appends do not extend the loop and removals stop the loop as soon as the index reaches the current length. Maps capture the initial keys in insertion order. Each iteration looks up its key again, skips absent keys and reads the current value. A key deleted and reinserted before its turn keeps its original place in this traversal.
 
 The operators `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` accept one writable target and use the corresponding binary operator's types and runtime checks. String `+=` concatenates. Trux evaluates the target once, reads the old value, evaluates the right operand and writes the result back to the saved target. For an indexed target it saves the collection and index, so list growth during the right operand preserves the destination. A missing map entry supplies the value type's zero value.
+
+### Enums and `switch` statements
+
+Declare an enum type with `type Name enum { ... }` (or `pub type Name enum { ... }` to export it from a package). An enum must declare at least one unique variant. Reference variants as `Name.Variant` (or `pkg.Name.Variant` across packages).
+
+```trux
+type Color enum {
+  Red
+  Green
+  Blue
+}
+```
+
+Enums are nominal, comparable scalar values backed by dense zero-based ordinals in declaration order. Zero initialization produces the first variant. Enums support `==`, `!=`, `print` (prints the variant name), constants, collections, map keys, struct fields, contracts, and GPU kernel parameters and locals. There is no implicit conversion between enums and integers.
+
+`switch value { case v1, v2: ... default: ... }` evaluates `value` once, compares case expressions top-to-bottom and left-to-right, and runs the first matching branch with no implicit fallthrough. Supported scrutinee types are enums, integers (`int`, `int32`, `uint8`, `uint32`), `bool`, and `string` (on host; GPU kernels support enums, integers, and `bool`). `break` and `continue` inside a `switch` target the enclosing `for` loop.
+
+Missing-case rules:
+
+- **Enum switches must be exhaustive.** Every variant of the enum must appear in a `case` clause unless a `default:` clause is present. Missing variants are a compile-time error listing the uncovered variants.
+- **Non-enum switches (`int`, `int32`, `uint8`, `uint32`, `bool`, `string`)** do not require `default:`. If no case matches and there is no `default:`, control continues after the `switch`.
+- Duplicate constant case values and duplicate `default:` clauses are compile-time errors.
+- Exhaustive switches (any `switch` with `default:`, an enum `switch` covering all variants, or a `bool` `switch` covering both `true` and `false`) satisfy return-path analysis when every branch returns.
 
 `print` supports one or more scalar arguments:
 

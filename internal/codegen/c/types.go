@@ -48,6 +48,8 @@ func emitDefaultValueForProgram(program *ir.Program, typ ast.Type, targetArena s
 		default:
 			return "", fmt.Errorf("unsupported default value type %s", typ)
 		}
+	case *ast.EnumType:
+		return "0", nil
 	case *ast.PointerType:
 		return "NULL", nil
 	case *ast.SliceType:
@@ -129,6 +131,8 @@ func emitType(typ ast.Type) (string, error) {
 		default:
 			return "", fmt.Errorf("unsupported type %s", typ)
 		}
+	case *ast.EnumType:
+		return "int64_t", nil
 	case *ast.TupleType:
 		return tupleTypeName(typ)
 	case *ast.StructType:
@@ -332,6 +336,8 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 		default:
 			return "", fmt.Errorf("unsupported element type %s", typ)
 		}
+	case *ast.EnumType:
+		return "int", nil
 	case *ast.StructType:
 		name := typ.TargetName()
 		return fmt.Sprintf("struct_%d_%s", len(name), name), nil
@@ -377,6 +383,9 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 }
 
 func isBuiltinCollectionElem(typ ast.Type) bool {
+	if _, isEnum := typ.(*ast.EnumType); isEnum {
+		return true
+	}
 	return ast.TypeEqual(typ, ast.IntType) ||
 		ast.TypeEqual(typ, ast.Int32Type) ||
 		ast.TypeEqual(typ, ast.Uint8Type) ||
@@ -400,6 +409,9 @@ type mapFamily struct {
 }
 
 func mapKeyHelpers(keyType ast.Type) (string, string, error) {
+	if _, isEnum := keyType.(*ast.EnumType); isEnum {
+		return "rt_eq_int", "rt_hash_int", nil
+	}
 	switch {
 	case ast.TypeEqual(keyType, ast.IntType):
 		return "rt_eq_int", "rt_hash_int", nil
@@ -450,6 +462,8 @@ func emitStaticZeroValue(program *ir.Program, typ ast.Type) (string, error) {
 		default:
 			return "", fmt.Errorf("unsupported zero value type %s", typ)
 		}
+	case *ast.EnumType:
+		return "0", nil
 	case *ast.PointerType, *ast.ListType, *ast.MapType:
 		return "NULL", nil
 	case *ast.ArrayType, *ast.SliceType:
@@ -490,6 +504,8 @@ func emitCloneValueExpr(typ ast.Type, arenaExpr string, valueExpr string) (strin
 		if ast.IsNumericType(typ) || ast.TypeEqual(typ, ast.BoolType) {
 			return valueExpr, nil
 		}
+	case *ast.EnumType:
+		return valueExpr, nil
 	case *ast.GPUBufferType:
 		return valueExpr, nil
 	case *ast.PointerType:
@@ -686,6 +702,27 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 				return err
 			}
 		}
+	}
+
+	if len(program.Enums) > 0 {
+		enumNames := make([]string, 0, len(program.Enums))
+		for name := range program.Enums {
+			enumNames = append(enumNames, name)
+		}
+		sort.Strings(enumNames)
+		for _, name := range enumNames {
+			sig := program.Enums[name]
+			fnName := mangleEnumNameHelper(sig.Name)
+			fmt.Fprintf(out, "static RT_UNUSED rt_string %s(int64_t value) {\n", fnName)
+			fmt.Fprintln(out, "    switch (value) {")
+			for i, variant := range sig.Variants {
+				fmt.Fprintf(out, "    case %d: return RT_LIT(rt_string, (const uint8_t*)%s, %d);\n", i, cStringLiteral(variant), len(variant))
+			}
+			fmt.Fprintln(out, "    default: return RT_LIT(rt_string, (const uint8_t*)\"\", 0);")
+			fmt.Fprintln(out, "    }")
+			fmt.Fprintln(out, "}")
+		}
+		fmt.Fprintln(out)
 	}
 
 	if len(structOrder) == 0 && len(pointers) == 0 && len(collections) == 0 && len(maps) == 0 {
@@ -971,6 +1008,10 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 
 func mangleStruct(name string) string {
 	return fmt.Sprintf("trux_s_%d_%s", len(name), name)
+}
+
+func mangleEnumNameHelper(name string) string {
+	return fmt.Sprintf("trux_enum_name_%d_%s", len(name), name)
 }
 
 func mangleFunc(name string) string {

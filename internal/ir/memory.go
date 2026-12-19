@@ -162,6 +162,10 @@ func analyzeFuncMemory(program *Program, fn *Func) *FuncMemoryPlan {
 			case *IfStmt:
 				walk(s.Then)
 				walk(s.Else)
+			case *SwitchStmt:
+				for _, sc := range s.Cases {
+					walk(sc.Body)
+				}
 			case *ReturnStmt:
 				exprs := ReturnExprs(s)
 				decs := make([]ReturnMemoryDecision, 0, len(exprs))
@@ -718,6 +722,10 @@ func findDirectResultLocals(program *Program, fn *Func) map[string]bool {
 			case *IfStmt:
 				countDecls(s.Then)
 				countDecls(s.Else)
+			case *SwitchStmt:
+				for _, sc := range s.Cases {
+					countDecls(sc.Body)
+				}
 			case *ForStmt:
 				if s.Init != nil {
 					countDecls([]Stmt{s.Init})
@@ -803,6 +811,10 @@ func localEligibleForResultArena(name string, rest []Stmt) bool {
 			case *IfStmt:
 				walk(s.Then)
 				walk(s.Else)
+			case *SwitchStmt:
+				for _, sc := range s.Cases {
+					walk(sc.Body)
+				}
 			case *ForStmt:
 				if s.Init != nil {
 					walk([]Stmt{s.Init})
@@ -872,6 +884,21 @@ func stmtNeedsFrame(stmt Stmt) bool {
 		return exprNeedsFrame(stmt.List) || exprNeedsFrame(stmt.Capacity)
 	case *IfStmt:
 		return exprNeedsFrame(stmt.Condition) || stmtsNeedFrame(stmt.Then) || stmtsNeedFrame(stmt.Else)
+	case *SwitchStmt:
+		if exprNeedsFrame(stmt.Value) {
+			return true
+		}
+		for _, sc := range stmt.Cases {
+			for _, v := range sc.Values {
+				if exprNeedsFrame(v) {
+					return true
+				}
+			}
+			if stmtsNeedFrame(sc.Body) {
+				return true
+			}
+		}
+		return false
 	case *ForStmt:
 		return stmtNeedsFrame(stmt.Init) || exprNeedsFrame(stmt.Condition) || stmtsNeedFrame(stmt.Body) || stmtNeedsFrame(stmt.Post)
 	case *ForRangeStmt:
@@ -1257,6 +1284,36 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		}
 		for local := range declared {
 			if thenTainted[local] || elseTainted[local] {
+				tainted[local] = true
+			} else {
+				delete(tainted, local)
+			}
+		}
+		return ""
+	case *SwitchStmt:
+		if reason := exprPublishReason(program, stmt.Value, declared, tainted); reason != "" {
+			return reason
+		}
+		merged := map[*BlockLocal]bool{}
+		for _, sc := range stmt.Cases {
+			for _, v := range sc.Values {
+				if reason := exprPublishReason(program, v, declared, tainted); reason != "" {
+					return reason
+				}
+			}
+			branchDeclared := maps.Clone(declared)
+			branchTainted := maps.Clone(tainted)
+			if reason := stmtsPublishReason(program, sc.Body, branchDeclared, branchTainted); reason != "" {
+				return reason
+			}
+			for local := range declared {
+				if branchTainted[local] {
+					merged[local] = true
+				}
+			}
+		}
+		for local := range declared {
+			if merged[local] {
 				tainted[local] = true
 			} else {
 				delete(tainted, local)
@@ -1739,6 +1796,10 @@ func FormatGPUReport(program *Program, sourceRoot string) string {
 			case *IfStmt:
 				walkLaunches(fnName, s.Then)
 				walkLaunches(fnName, s.Else)
+			case *SwitchStmt:
+				for _, sc := range s.Cases {
+					walkLaunches(fnName, sc.Body)
+				}
 			case *ForStmt:
 				walkLaunches(fnName, s.Body)
 			case *ForRangeStmt:

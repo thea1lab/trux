@@ -12,6 +12,7 @@ type Program struct {
 	Imports     []*ImportDecl
 	Consts      []*ConstDecl
 	Structs     []*StructDecl
+	Enums       []*EnumDecl
 	Functions   []*FuncDecl
 }
 
@@ -57,6 +58,27 @@ func (s *StructDecl) TargetName() string {
 		return s.InternalName
 	}
 	return s.Name
+}
+
+type EnumVariant struct {
+	Pos  token.Position
+	Name string
+}
+
+type EnumDecl struct {
+	Pos          token.Position
+	NamePos      token.Position
+	Name         string
+	InternalName string
+	Public       bool
+	Variants     []EnumVariant
+}
+
+func (e *EnumDecl) TargetName() string {
+	if e.InternalName != "" {
+		return e.InternalName
+	}
+	return e.Name
 }
 
 type Contract struct {
@@ -209,6 +231,31 @@ func (t *StructType) TargetName() string {
 
 func (*StructType) typeNode() {}
 
+type EnumType struct {
+	Package      string
+	Name         string
+	ResolvedName string
+}
+
+func (t *EnumType) String() string {
+	if t.Package != "" {
+		return t.Package + "." + t.Name
+	}
+	return t.Name
+}
+
+func (t *EnumType) TargetName() string {
+	if t.ResolvedName != "" {
+		return t.ResolvedName
+	}
+	if t.Package != "" {
+		return t.Package + "." + t.Name
+	}
+	return t.Name
+}
+
+func (*EnumType) typeNode() {}
+
 type PointerType struct {
 	Elem Type
 }
@@ -249,6 +296,9 @@ func TypeEqual(left Type, right Type) bool {
 		return ok && TypeEqual(left.Elem, right.Elem)
 	case *StructType:
 		right, ok := right.(*StructType)
+		return ok && left.TargetName() == right.TargetName()
+	case *EnumType:
+		right, ok := right.(*EnumType)
 		return ok && left.TargetName() == right.TargetName()
 	case *PointerType:
 		right, ok := right.(*PointerType)
@@ -413,6 +463,23 @@ type IfStmt struct {
 func (s *IfStmt) Pos() token.Position { return s.Start }
 
 func (*IfStmt) statementNode() {}
+
+type SwitchCase struct {
+	Start     token.Position
+	IsDefault bool
+	Values    []Expression
+	Body      Block
+}
+
+type SwitchStmt struct {
+	Start token.Position
+	Value Expression
+	Cases []SwitchCase
+}
+
+func (s *SwitchStmt) Pos() token.Position { return s.Start }
+
+func (*SwitchStmt) statementNode() {}
 
 type ForStmt struct {
 	Contracts []Contract `json:",omitempty"`
@@ -590,6 +657,7 @@ type FieldExpr struct {
 	Field         string
 	ResolvedIdent string
 	ResolvedConst string
+	ResolvedEnum  string
 }
 
 func (e *FieldExpr) Pos() token.Position { return e.Start }

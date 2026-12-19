@@ -44,6 +44,10 @@ const (
 	Map         Type = "MAP"
 	TypeKw      Type = "TYPE"
 	Struct      Type = "STRUCT"
+	Enum        Type = "ENUM"
+	Switch      Type = "SWITCH"
+	Case        Type = "CASE"
+	Default     Type = "DEFAULT"
 
 	Assign          Type = "="
 	PlusAssign      Type = "+="
@@ -137,6 +141,10 @@ var keywords = map[string]Type{
 	"map":      Map,
 	"type":     TypeKw,
 	"struct":   Struct,
+	"enum":     Enum,
+	"switch":   Switch,
+	"case":     Case,
+	"default":  Default,
 }
 
 func LookupIdent(ident string) Type {

@@ -219,6 +219,8 @@ func emitKernelType(typ ast.Type) (string, error) {
 	switch typ := typ.(type) {
 	case ast.ScalarType:
 		return emitType(typ)
+	case *ast.EnumType:
+		return "int64_t", nil
 	case *ast.GPUBufferType:
 		elem, err := emitType(typ.Elem)
 		if err != nil {
@@ -338,6 +340,60 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 			return err
 		}
 		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.SwitchStmt:
+		valType, err := emitType(stmt.Value.Type())
+		if err != nil {
+			return err
+		}
+		scrutinee, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		id := loops.next
+		loops.next++
+		swVar := fmt.Sprintf("trux_kswitch_%d", id)
+		fmt.Fprintf(out, "%s{\n", indent)
+		fmt.Fprintf(out, "%s    %s %s = %s;\n", indent, valType, swVar, scrutinee)
+		var defaultCase *ir.SwitchCase
+		first := true
+		for idx := range stmt.Cases {
+			sc := &stmt.Cases[idx]
+			if sc.IsDefault {
+				defaultCase = sc
+				continue
+			}
+			conds := make([]string, 0, len(sc.Values))
+			for _, v := range sc.Values {
+				ev, err := emitKernelExpr(v)
+				if err != nil {
+					return err
+				}
+				conds = append(conds, fmt.Sprintf("(%s == %s)", swVar, ev))
+			}
+			if first {
+				fmt.Fprintf(out, "%s    if (%s) {\n", indent, strings.Join(conds, " || "))
+				first = false
+			} else {
+				fmt.Fprintf(out, "%s    } else if (%s) {\n", indent, strings.Join(conds, " || "))
+			}
+			if err := emitKernelStmts(out, sc.Body, level+2, opts, loops); err != nil {
+				return err
+			}
+		}
+		if defaultCase != nil {
+			if first {
+				fmt.Fprintf(out, "%s    {\n", indent)
+			} else {
+				fmt.Fprintf(out, "%s    } else {\n", indent)
+			}
+			if err := emitKernelStmts(out, defaultCase.Body, level+2, opts, loops); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s    }\n", indent)
+		} else if !first {
+			fmt.Fprintf(out, "%s    }\n", indent)
+		}
+		fmt.Fprintf(out, "%s}\n", indent)
 	case *ir.ForStmt:
 		fmt.Fprintf(out, "%s{\n", indent)
 		if stmt.Init != nil {
@@ -426,6 +482,8 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 			return "true", nil
 		}
 		return "false", nil
+	case *ir.EnumLiteral:
+		return fmt.Sprintf("((int64_t)%d)", expr.Ordinal), nil
 	case *ir.ConvertExpr:
 		val, err := emitKernelExpr(expr.Value)
 		if err != nil {

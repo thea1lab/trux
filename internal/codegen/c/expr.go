@@ -1024,6 +1024,8 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			return "true", nil
 		}
 		return "false", nil
+	case *ir.EnumLiteral:
+		return fmt.Sprintf("INT64_C(%d)", expr.Ordinal), nil
 	case *ir.NilLiteral:
 		return "NULL", nil
 	case *ir.ArrayLiteral:

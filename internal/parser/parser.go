@@ -83,6 +83,18 @@ func (p *Parser) parseProgram() (*ast.Program, error) {
 			continue
 		}
 		if p.check(token.TypeKw) || (p.check(token.Pub) && p.peek(1).Type == token.TypeKw) {
+			kindOffset := 2
+			if p.check(token.Pub) {
+				kindOffset = 3
+			}
+			if p.peek(kindOffset).Type == token.Enum {
+				en, err := p.parseEnumDecl()
+				if err != nil {
+					return nil, err
+				}
+				program.Enums = append(program.Enums, en)
+				continue
+			}
 			st, err := p.parseStructDecl()
 			if err != nil {
 				return nil, err
@@ -211,6 +223,67 @@ func (p *Parser) parseStructDecl() (*ast.StructDecl, error) {
 		Name:    name.Lexeme,
 		Public:  public,
 		Fields:  fields,
+	}, nil
+}
+
+func (p *Parser) parseEnumDecl() (*ast.EnumDecl, error) {
+	public := false
+	start := p.current()
+	if p.match(token.Pub) {
+		public = true
+		if _, err := p.expect(token.TypeKw); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		start, err = p.expect(token.TypeKw)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	name, err := p.expect(token.Ident)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := p.expect(token.Enum); err != nil {
+		return nil, err
+	}
+
+	if _, err := p.expect(token.LBrace); err != nil {
+		return nil, err
+	}
+
+	var variants []ast.EnumVariant
+	for !p.check(token.RBrace) && !p.check(token.EOF) {
+		variantName, err := p.expect(token.Ident)
+		if err != nil {
+			return nil, err
+		}
+		prevLine := variantName.Pos.Line
+		variants = append(variants, ast.EnumVariant{
+			Pos:  variantName.Pos,
+			Name: variantName.Lexeme,
+		})
+		if p.match(token.Comma) || p.match(token.Semicolon) {
+			continue
+		}
+		if !p.check(token.RBrace) && p.current().Pos.Line == prevLine {
+			return nil, p.errorf(p.current(), "expected %q or newline after enum variant, got %s", ",", describe(p.current()))
+		}
+	}
+
+	if _, err := p.expect(token.RBrace); err != nil {
+		return nil, err
+	}
+
+	return &ast.EnumDecl{
+		Pos:      start.Pos,
+		NamePos:  name.Pos,
+		Name:     name.Lexeme,
+		Public:   public,
+		Variants: variants,
 	}, nil
 }
 
@@ -505,6 +578,8 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		return p.parseReturnStmt()
 	case p.check(token.If):
 		return p.parseIfStmt()
+	case p.check(token.Switch):
+		return p.parseSwitchStmt()
 	case p.check(token.For):
 		return p.parseForStmt()
 	case p.check(token.Break):
@@ -530,6 +605,94 @@ func (p *Parser) parseContinueStmt() (ast.Statement, error) {
 		return nil, err
 	}
 	return &ast.ContinueStmt{Start: start.Pos}, nil
+}
+
+func (p *Parser) parseSwitchStmt() (ast.Statement, error) {
+	start, err := p.expect(token.Switch)
+	if err != nil {
+		return nil, err
+	}
+
+	prevCond := p.inConditionHeader
+	p.inConditionHeader = true
+	value, err := p.parseExpression(0)
+	p.inConditionHeader = prevCond
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := p.expect(token.LBrace); err != nil {
+		return nil, err
+	}
+
+	var cases []ast.SwitchCase
+	for !p.check(token.RBrace) && !p.check(token.EOF) {
+		switch {
+		case p.check(token.Case):
+			caseTok := p.advance()
+			var values []ast.Expression
+			for {
+				v, err := p.parseExpression(0)
+				if err != nil {
+					return nil, err
+				}
+				values = append(values, v)
+				if !p.match(token.Comma) {
+					break
+				}
+			}
+			colon, err := p.expect(token.Colon)
+			if err != nil {
+				return nil, err
+			}
+			body := ast.Block{Start: colon.Pos}
+			for !p.check(token.Case) && !p.check(token.Default) && !p.check(token.RBrace) && !p.check(token.EOF) {
+				stmt, err := p.parseStatement()
+				if err != nil {
+					return nil, err
+				}
+				body.Statements = append(body.Statements, stmt)
+			}
+			body.End = p.current().Pos
+			cases = append(cases, ast.SwitchCase{
+				Start:  caseTok.Pos,
+				Values: values,
+				Body:   body,
+			})
+		case p.check(token.Default):
+			defTok := p.advance()
+			colon, err := p.expect(token.Colon)
+			if err != nil {
+				return nil, err
+			}
+			body := ast.Block{Start: colon.Pos}
+			for !p.check(token.Case) && !p.check(token.Default) && !p.check(token.RBrace) && !p.check(token.EOF) {
+				stmt, err := p.parseStatement()
+				if err != nil {
+					return nil, err
+				}
+				body.Statements = append(body.Statements, stmt)
+			}
+			body.End = p.current().Pos
+			cases = append(cases, ast.SwitchCase{
+				Start:     defTok.Pos,
+				IsDefault: true,
+				Body:      body,
+			})
+		default:
+			return nil, p.errorf(p.current(), "expected case or default in switch, got %s", describe(p.current()))
+		}
+	}
+
+	if _, err := p.expect(token.RBrace); err != nil {
+		return nil, err
+	}
+
+	return &ast.SwitchStmt{
+		Start: start.Pos,
+		Value: value,
+		Cases: cases,
+	}, nil
 }
 
 func (p *Parser) parseLetStmt() (ast.Statement, error) {

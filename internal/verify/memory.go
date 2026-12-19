@@ -80,7 +80,8 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 	if values, ok := e.(*ir.ValuesExpr); ok {
 		return c.entries(s, values.Map, false)
 	}
-	if !ok || (!ast.IsNumericType(elem) && elem != ast.BoolType && elem != ast.StringType) {
+	_, isEnum := elem.(*ast.EnumType)
+	if !ok || (!ast.IsNumericType(elem) && elem != ast.BoolType && elem != ast.StringType && !isEnum) {
 		c.stop("collection needs scalar elements")
 	}
 	var elements []ir.Expr

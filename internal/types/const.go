@@ -22,6 +22,9 @@ type ConstValue struct {
 }
 
 func isConstType(typ ast.Type) bool {
+	if _, isEnum := typ.(*ast.EnumType); isEnum {
+		return true
+	}
 	return ast.IsNumericType(typ) ||
 		ast.TypeEqual(typ, ast.BoolType) ||
 		ast.TypeEqual(typ, ast.StringType)
@@ -183,6 +186,12 @@ func (c *checker) evalConstExpr(locals *scope, expr ast.Expression, expected ast
 		return ConstValue{}, typeError(expr.Start, "undefined constant %q", expr.Name)
 
 	case *ast.FieldExpr:
+		if ref, isEnum, err := c.resolveEnumVariant(locals, expr); isEnum || err != nil {
+			if err != nil {
+				return ConstValue{}, err
+			}
+			return ConstValue{Type: ref.Type, Int: ref.Ordinal}, nil
+		}
 		if expr.ResolvedConst != "" {
 			if ident, ok := expr.Object.(*ast.IdentExpr); ok && locals != nil {
 				if _, shadowed := locals.lookup(ident.Name); shadowed {
@@ -454,6 +463,13 @@ func evalConstBinary(pos token.Position, op string, left ConstValue, right Const
 		return ConstValue{}, err
 	}
 	switch {
+	case isEnumType(left.Type):
+		switch op {
+		case "==":
+			return ConstValue{Type: ast.BoolType, Bool: left.Int == right.Int}, nil
+		case "!=":
+			return ConstValue{Type: ast.BoolType, Bool: left.Int != right.Int}, nil
+		}
 	case ast.TypeEqual(left.Type, ast.StringType):
 		switch op {
 		case "+":

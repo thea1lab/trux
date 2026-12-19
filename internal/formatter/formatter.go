@@ -75,8 +75,13 @@ func FormatParsed(path string, src string, program *ast.Program) (string, error)
 			}
 		}
 
+		lineIndent := indentLevel
+		if isSwitchClauseLine(formattedCode) && lineIndent > 0 {
+			lineIndent--
+		}
+
 		var builder strings.Builder
-		builder.WriteString(strings.Repeat(indent, indentLevel))
+		builder.WriteString(strings.Repeat(indent, lineIndent))
 		builder.WriteString(formattedCode)
 		if formattedCode != "" && comment != "" {
 			builder.WriteByte(' ')
@@ -141,6 +146,10 @@ func isPackageLine(line string) bool {
 
 func isImportLine(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), "import ")
+}
+
+func isSwitchClauseLine(code string) bool {
+	return strings.HasPrefix(code, "case ") || code == "default:" || strings.HasPrefix(code, "default: ")
 }
 
 func splitLineComment(line string) (string, string) {
@@ -452,7 +461,7 @@ func isCollectionLiteralOpenBrace(tokens []token.Token, lbrace int) bool {
 	if lbrace < 1 {
 		return false
 	}
-	if isFunctionBodyBrace(tokens, lbrace) || tokens[lbrace-1].Type == token.Struct {
+	if isFunctionBodyBrace(tokens, lbrace) || tokens[lbrace-1].Type == token.Struct || tokens[lbrace-1].Type == token.Enum {
 		return false
 	}
 	if lbrace+2 < len(tokens) && tokens[lbrace+1].Type == token.Ident && tokens[lbrace+2].Type == token.Colon {
@@ -468,7 +477,7 @@ func isCollectionLiteralOpenBrace(tokens []token.Token, lbrace int) bool {
 		if lbrace >= 2 && (tokens[lbrace-2].Type == token.RBracket || tokens[lbrace-2].Type == token.Asterisk || tokens[lbrace-2].Type == token.Dot) {
 			return true
 		}
-		if tokens[0].Type != token.If && tokens[0].Type != token.For && tokens[0].Type != token.Else {
+		if tokens[0].Type != token.If && tokens[0].Type != token.For && tokens[0].Type != token.Else && tokens[0].Type != token.Switch {
 			return true
 		}
 		if lbrace+1 < len(tokens) && tokens[lbrace+1].Type == token.RBrace && lbrace+2 < len(tokens) && tokens[lbrace+2].Type != token.EOF {
@@ -553,7 +562,7 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 	case token.RBracket:
 		return isTypeCloseBracket(tokens, asteriskIdx-1)
 	case "", token.LParen, token.LBrace, token.LBracket, token.Comma, token.Colon, token.Semicolon,
-		token.Return, token.If, token.For, token.Else,
+		token.Return, token.If, token.For, token.Else, token.Switch, token.Case,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
 		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr, token.In:
@@ -592,7 +601,7 @@ func isPrefixOperand(prevprev token.Token, prev token.Token, curr token.Token) b
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
 		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
 		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr,
-		token.In, token.LBracket, token.If, token.For, token.Else:
+		token.In, token.LBracket, token.If, token.For, token.Else, token.Switch, token.Case:
 		return true
 	default:
 		return false
@@ -749,6 +758,10 @@ func splitContracts(path, src string, program *ast.Program) (string, map[int]boo
 				block(t.Then, nil)
 				if t.Else != nil {
 					block(*t.Else, nil)
+				}
+			case *ast.SwitchStmt:
+				for _, sc := range t.Cases {
+					block(sc.Body, nil)
 				}
 			}
 		}

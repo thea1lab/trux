@@ -403,7 +403,10 @@ func needsBody(f *ir.Func) bool {
 		return true
 	}
 	for _, p := range f.Params {
-		if collectionType(p.Type) {
+		if collectionType(p.Type) || p.Type == ast.StringType {
+			return true
+		}
+		if _, isEnum := p.Type.(*ast.EnumType); isEnum {
 			return true
 		}
 	}

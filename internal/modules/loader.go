@@ -64,6 +64,13 @@ type structInfo struct {
 	public       bool
 }
 
+type enumInfo struct {
+	unit         *fileUnit
+	decl         *ast.EnumDecl
+	internalName string
+	public       bool
+}
+
 type constInfo struct {
 	unit         *fileUnit
 	decl         *ast.ConstDecl
@@ -81,6 +88,8 @@ type resolutionContext struct {
 	packageFuncs   map[packageKey]map[string]*functionInfo
 	structs        map[*fileUnit]map[string]*structInfo
 	packageStructs map[packageKey]map[string]*structInfo
+	enums          map[*fileUnit]map[string]*enumInfo
+	packageEnums   map[packageKey]map[string]*enumInfo
 	consts         map[*fileUnit]map[string]*constInfo
 	packageConsts  map[packageKey]map[string]*constInfo
 	directImports  map[*fileUnit]map[string]importSet
@@ -88,6 +97,8 @@ type resolutionContext struct {
 	publicDecls    map[string][]*functionInfo
 	privateStructs map[string][]*structInfo
 	publicStructs  map[string][]*structInfo
+	privateEnums   map[string][]*enumInfo
+	publicEnums    map[string][]*enumInfo
 	privateConsts  map[string][]*constInfo
 	publicConsts   map[string][]*constInfo
 }
@@ -145,6 +156,7 @@ func load(entryPath string, sources map[string]string, includeTestEntries bool) 
 		program.Imports = append(program.Imports, unit.program.Imports...)
 		program.Consts = append(program.Consts, unit.program.Consts...)
 		program.Structs = append(program.Structs, unit.program.Structs...)
+		program.Enums = append(program.Enums, unit.program.Enums...)
 		program.Functions = append(program.Functions, unit.program.Functions...)
 	}
 
@@ -385,6 +397,8 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 		packageFuncs:   map[packageKey]map[string]*functionInfo{},
 		structs:        map[*fileUnit]map[string]*structInfo{},
 		packageStructs: map[packageKey]map[string]*structInfo{},
+		enums:          map[*fileUnit]map[string]*enumInfo{},
+		packageEnums:   map[packageKey]map[string]*enumInfo{},
 		consts:         map[*fileUnit]map[string]*constInfo{},
 		packageConsts:  map[packageKey]map[string]*constInfo{},
 		directImports:  map[*fileUnit]map[string]importSet{},
@@ -392,6 +406,8 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 		publicDecls:    map[string][]*functionInfo{},
 		privateStructs: map[string][]*structInfo{},
 		publicStructs:  map[string][]*structInfo{},
+		privateEnums:   map[string][]*enumInfo{},
+		publicEnums:    map[string][]*enumInfo{},
 		privateConsts:  map[string][]*constInfo{},
 		publicConsts:   map[string][]*constInfo{},
 	}
@@ -399,9 +415,11 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 	for _, unit := range l.order {
 		seenInFile := map[string]*ast.FuncDecl{}
 		seenStructsInFile := map[string]*ast.StructDecl{}
+		seenEnumsInFile := map[string]*ast.EnumDecl{}
 		seenConstsInFile := map[string]*ast.ConstDecl{}
 		ctx.funcs[unit] = map[string]*functionInfo{}
 		ctx.structs[unit] = map[string]*structInfo{}
+		ctx.enums[unit] = map[string]*enumInfo{}
 		ctx.consts[unit] = map[string]*constInfo{}
 		key := unit.packageKey()
 		if ctx.packageFuncs[key] == nil {
@@ -409,6 +427,9 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 		}
 		if ctx.packageStructs[key] == nil {
 			ctx.packageStructs[key] = map[string]*structInfo{}
+		}
+		if ctx.packageEnums[key] == nil {
+			ctx.packageEnums[key] = map[string]*enumInfo{}
 		}
 		if ctx.packageConsts[key] == nil {
 			ctx.packageConsts[key] = map[string]*constInfo{}
@@ -473,6 +494,43 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 				ctx.publicStructs[st.Name] = append(ctx.publicStructs[st.Name], info)
 			} else {
 				ctx.privateStructs[st.Name] = append(ctx.privateStructs[st.Name], info)
+			}
+		}
+
+		for _, en := range unit.program.Enums {
+			if strings.HasPrefix(en.Name, internalPrefix) {
+				return l.errorInUnit(unit, en.Pos, "enum name %q uses reserved compiler prefix %q", en.Name, internalPrefix)
+			}
+			if previous := seenEnumsInFile[en.Name]; previous != nil {
+				return l.errorInUnit(unit, en.Pos, "duplicate enum %q in %s", en.Name, unit.path)
+			}
+			if previous := seenStructsInFile[en.Name]; previous != nil {
+				return l.errorInUnit(unit, en.Pos, "type %q declared as both struct and enum in %s", en.Name, unit.path)
+			}
+			seenEnumsInFile[en.Name] = en
+
+			internalName := en.Name
+			if needsHygiene {
+				internalName = fmt.Sprintf("%smod_%d_%s", internalPrefix, unit.index, en.Name)
+			}
+			info := &enumInfo{
+				unit:         unit,
+				decl:         en,
+				internalName: internalName,
+				public:       en.Public,
+			}
+			ctx.enums[unit][en.Name] = info
+			if previous := ctx.packageEnums[key][en.Name]; previous != nil {
+				return l.errorInUnit(unit, en.Pos, "package %q defines enum %q in both %s and %s", key.name, en.Name, previous.decl.Pos.File, info.decl.Pos.File)
+			}
+			if previous := ctx.packageStructs[key][en.Name]; previous != nil {
+				return l.errorInUnit(unit, en.Pos, "package %q defines type %q as both struct and enum", key.name, en.Name)
+			}
+			ctx.packageEnums[key][en.Name] = info
+			if en.Public {
+				ctx.publicEnums[en.Name] = append(ctx.publicEnums[en.Name], info)
+			} else {
+				ctx.privateEnums[en.Name] = append(ctx.privateEnums[en.Name], info)
 			}
 		}
 
@@ -570,7 +628,17 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 				st.InternalName = info.internalName
 			}
 		}
+		for _, en := range unit.program.Enums {
+			if info := ctx.enums[unit][en.Name]; info != nil && info.internalName != en.Name {
+				en.InternalName = info.internalName
+			}
+		}
 		for _, fn := range unit.program.Functions {
+			for i := range fn.Contracts {
+				if err := l.rewriteContractExpr(unit, fn.Contracts[i].Condition, ctx); err != nil {
+					return err
+				}
+			}
 			for i := range fn.Params {
 				if err := l.rewriteType(unit, fn.Params[i].Pos, fn.Params[i].Type, ctx); err != nil {
 					return err
@@ -600,6 +668,7 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 
 	seen := map[string]*functionInfo{}
 	seenStructs := map[string]*structInfo{}
+	seenEnums := map[string]*enumInfo{}
 	seenConsts := map[string]*constInfo{}
 	seenPackages := map[packageKey]struct{}{}
 	for _, ref := range set.refs {
@@ -625,6 +694,15 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 				return l.errorInUnit(unit, ref.decl.Pos, "package %q exports struct %q from both %s and %s", packageName, name, previous.decl.Pos.File, info.decl.Pos.File)
 			}
 			seenStructs[name] = info
+		}
+		for name, info := range ctx.packageEnums[key] {
+			if !info.public {
+				continue
+			}
+			if previous := seenEnums[name]; previous != nil {
+				return l.errorInUnit(unit, ref.decl.Pos, "package %q exports enum %q from both %s and %s", packageName, name, previous.decl.Pos.File, info.decl.Pos.File)
+			}
+			seenEnums[name] = info
 		}
 		for name, info := range ctx.packageConsts[key] {
 			if !info.public {
@@ -701,6 +779,7 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 				return l.errorInUnit(unit, pos, "package %q has no struct %q", typ.Package, typ.Name)
 			}
 			var private *structInfo
+			var privateEnum *enumInfo
 			seenPackages := map[packageKey]struct{}{}
 			for _, ref := range set.refs {
 				key := ref.unit.packageKey()
@@ -708,23 +787,34 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 					continue
 				}
 				seenPackages[key] = struct{}{}
-				info := ctx.packageStructs[key][typ.Name]
-				if info == nil {
-					continue
-				}
-				if !info.public {
-					if private == nil {
-						private = info
+				if info := ctx.packageStructs[key][typ.Name]; info != nil {
+					if !info.public {
+						if private == nil {
+							private = info
+						}
+						continue
 					}
-					continue
+					typ.ResolvedName = info.internalName
+					return nil
 				}
-				typ.ResolvedName = info.internalName
-				return nil
+				if info := ctx.packageEnums[key][typ.Name]; info != nil {
+					if !info.public {
+						if privateEnum == nil {
+							privateEnum = info
+						}
+						continue
+					}
+					typ.ResolvedName = info.internalName
+					return nil
+				}
 			}
 			if private != nil {
 				return l.errorInUnit(unit, pos, "cannot use private struct %q from %s; it is declared in %s", typ.String(), unit.path, private.decl.Pos.File)
 			}
-			return l.errorInUnit(unit, pos, "package %q has no struct %q", typ.Package, typ.Name)
+			if privateEnum != nil {
+				return l.errorInUnit(unit, pos, "cannot use private enum %q from %s; it is declared in %s", typ.String(), unit.path, privateEnum.decl.Pos.File)
+			}
+			return l.errorInUnit(unit, pos, "package %q has no type %q", typ.Package, typ.Name)
 		}
 
 		if info := ctx.structs[unit][typ.Name]; info != nil {
@@ -735,15 +825,30 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 			typ.ResolvedName = info.internalName
 			return nil
 		}
+		if info := ctx.enums[unit][typ.Name]; info != nil {
+			typ.ResolvedName = info.internalName
+			return nil
+		}
+		if info := ctx.packageEnums[unit.packageKey()][typ.Name]; info != nil {
+			typ.ResolvedName = info.internalName
+			return nil
+		}
 		if packageName, ok := l.directExportingStructPackage(unit, typ.Name, ctx); ok {
-			return l.errorInUnit(unit, pos, "imported struct %q must be referenced as %q", typ.Name, packageName+"."+typ.Name)
+			return l.errorInUnit(unit, pos, "imported type %q must be referenced as %q", typ.Name, packageName+"."+typ.Name)
 		}
 		if private := ctx.privateStructs[typ.Name]; len(private) > 0 {
 			return l.errorInUnit(unit, pos, "cannot use private struct %q from %s; it is declared in %s", typ.Name, unit.path, private[0].decl.Pos.File)
 		}
+		if private := ctx.privateEnums[typ.Name]; len(private) > 0 {
+			return l.errorInUnit(unit, pos, "cannot use private enum %q from %s; it is declared in %s", typ.Name, unit.path, private[0].decl.Pos.File)
+		}
 		if public := ctx.publicStructs[typ.Name]; len(public) > 0 {
 			packageName := public[0].unit.program.PackageName
 			return l.errorInUnit(unit, pos, "cannot use imported struct %q without a direct package import; import package %q and use %s.%s", typ.Name, packageName, packageName, typ.Name)
+		}
+		if public := ctx.publicEnums[typ.Name]; len(public) > 0 {
+			packageName := public[0].unit.program.PackageName
+			return l.errorInUnit(unit, pos, "cannot use imported enum %q without a direct package import; import package %q and use %s.%s", typ.Name, packageName, packageName, typ.Name)
 		}
 	}
 	return nil
@@ -779,6 +884,9 @@ func (l *loader) directExportingStructPackage(unit *fileUnit, name string, ctx r
 			seenPackages[key] = struct{}{}
 			info := ctx.packageStructs[key][name]
 			if info != nil && info.public {
+				return packageName, true
+			}
+			if enumInf := ctx.packageEnums[key][name]; enumInf != nil && enumInf.public {
 				return packageName, true
 			}
 		}
@@ -856,6 +964,21 @@ func (l *loader) rewriteStmtCalls(unit *fileUnit, stmt ast.Statement, ctx resolu
 		if stmt.Else != nil {
 			return l.rewriteCalls(unit, stmt.Else.Statements, ctx)
 		}
+	case *ast.SwitchStmt:
+		if err := l.rewriteExprCalls(unit, stmt.Value, ctx); err != nil {
+			return err
+		}
+		for _, sc := range stmt.Cases {
+			for _, v := range sc.Values {
+				if err := l.rewriteExprCalls(unit, v, ctx); err != nil {
+					return err
+				}
+			}
+			if err := l.rewriteCalls(unit, sc.Body.Statements, ctx); err != nil {
+				return err
+			}
+		}
+		return nil
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			if err := l.rewriteStmtCalls(unit, stmt.Init, ctx); err != nil {
@@ -938,6 +1061,30 @@ func (l *loader) rewriteExprCalls(unit *fileUnit, expr ast.Expression, ctx resol
 	case *ast.NewExpr:
 		return l.rewriteType(unit, expr.Start, expr.ElemType, ctx)
 	case *ast.FieldExpr:
+		if inner, ok := expr.Object.(*ast.FieldExpr); ok {
+			if pkgIdent, ok := inner.Object.(*ast.IdentExpr); ok && pkgIdent.Package == "" {
+				if set, imported := ctx.directImports[unit][pkgIdent.Name]; imported && !set.isStdlib() {
+					var privateEnum *enumInfo
+					for _, ref := range set.refs {
+						info := ctx.packageEnums[ref.unit.packageKey()][inner.Field]
+						if info == nil {
+							continue
+						}
+						if !info.public {
+							if privateEnum == nil {
+								privateEnum = info
+							}
+							continue
+						}
+						expr.ResolvedEnum = info.internalName
+						return nil
+					}
+					if privateEnum != nil {
+						return l.errorInUnit(unit, expr.Start, "cannot use private enum %q from %s; it is declared in %s", pkgIdent.Name+"."+inner.Field, unit.path, privateEnum.decl.Pos.File)
+					}
+				}
+			}
+		}
 		if ident, ok := expr.Object.(*ast.IdentExpr); ok && ident.Package == "" {
 			if set, imported := ctx.directImports[unit][ident.Name]; imported && !set.isStdlib() {
 				for _, ref := range set.refs {
@@ -966,6 +1113,14 @@ func (l *loader) rewriteExprCalls(unit *fileUnit, expr ast.Expression, ctx resol
 					return l.errorInUnit(unit, expr.Start, "cannot use private constant %q from %s; it is declared in %s", ident.Name+"."+expr.Field, unit.path, privateConst.decl.Pos.File)
 				}
 				return l.errorInUnit(unit, expr.Start, "undefined or unexported member %q in package %q", expr.Field, ident.Name)
+			}
+			if info := ctx.enums[unit][ident.Name]; info != nil {
+				expr.ResolvedEnum = info.internalName
+				return nil
+			}
+			if info := ctx.packageEnums[unit.packageKey()][ident.Name]; info != nil {
+				expr.ResolvedEnum = info.internalName
+				return nil
 			}
 		}
 		return l.rewriteExprCalls(unit, expr.Object, ctx)
@@ -1221,6 +1376,87 @@ func indexPath(paths []string, path string) int {
 		}
 	}
 	return -1
+}
+
+func (l *loader) rewriteContractExpr(unit *fileUnit, expr ast.Expression, ctx resolutionContext) error {
+	switch expr := expr.(type) {
+	case nil:
+		return nil
+	case *ast.BinaryExpr:
+		if err := l.rewriteContractExpr(unit, expr.Left, ctx); err != nil {
+			return err
+		}
+		return l.rewriteContractExpr(unit, expr.Right, ctx)
+	case *ast.UnaryExpr:
+		return l.rewriteContractExpr(unit, expr.Operand, ctx)
+	case *ast.IndexExpr:
+		if err := l.rewriteContractExpr(unit, expr.Collection, ctx); err != nil {
+			return err
+		}
+		return l.rewriteContractExpr(unit, expr.Index, ctx)
+	case *ast.CallExpr:
+		for _, arg := range expr.Args {
+			if err := l.rewriteContractExpr(unit, arg, ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *ast.FieldExpr:
+		if inner, ok := expr.Object.(*ast.FieldExpr); ok {
+			if pkgIdent, ok := inner.Object.(*ast.IdentExpr); ok && pkgIdent.Package == "" {
+				if set, imported := ctx.directImports[unit][pkgIdent.Name]; imported && !set.isStdlib() {
+					var privateEnum *enumInfo
+					for _, ref := range set.refs {
+						info := ctx.packageEnums[ref.unit.packageKey()][inner.Field]
+						if info == nil {
+							continue
+						}
+						if !info.public {
+							if privateEnum == nil {
+								privateEnum = info
+							}
+							continue
+						}
+						expr.ResolvedEnum = info.internalName
+						return nil
+					}
+					if privateEnum != nil {
+						return l.errorInUnit(unit, expr.Start, "cannot use private enum %q from %s; it is declared in %s", pkgIdent.Name+"."+inner.Field, unit.path, privateEnum.decl.Pos.File)
+					}
+				}
+			}
+		}
+		if ident, ok := expr.Object.(*ast.IdentExpr); ok && ident.Package == "" {
+			if set, imported := ctx.directImports[unit][ident.Name]; imported && !set.isStdlib() {
+				for _, ref := range set.refs {
+					if info := ctx.packageConsts[ref.unit.packageKey()][expr.Field]; info != nil && info.public {
+						expr.ResolvedConst = info.internalName
+						return nil
+					}
+				}
+			}
+			if info := ctx.enums[unit][ident.Name]; info != nil {
+				expr.ResolvedEnum = info.internalName
+				return nil
+			}
+			if info := ctx.packageEnums[unit.packageKey()][ident.Name]; info != nil {
+				expr.ResolvedEnum = info.internalName
+				return nil
+			}
+		}
+		return l.rewriteContractExpr(unit, expr.Object, ctx)
+	case *ast.IdentExpr:
+		if expr.Package == "" {
+			if info := ctx.consts[unit][expr.Name]; info != nil {
+				expr.ResolvedConst = info.internalName
+			} else if info := ctx.packageConsts[unit.packageKey()][expr.Name]; info != nil {
+				expr.ResolvedConst = info.internalName
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
 }
 
 func (l *loader) errorAt(pos token.Position, format string, args ...any) error {

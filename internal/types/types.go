@@ -36,8 +36,11 @@ type Info struct {
 	TupleCopies   map[*ast.ReturnStmt][]bool
 	Funcs         map[string]FuncSig
 	Kernels       map[string]FuncSig
-	Structs       map[string]StructSig
-	Consts        map[string]ConstValue
+	Structs            map[string]StructSig
+	Enums              map[string]EnumSig
+	EnumVariants       map[*ast.FieldExpr]EnumVariantRef
+	ExhaustiveSwitches map[*ast.SwitchStmt]bool
+	Consts             map[string]ConstValue
 	ConstExprs    map[ast.Expression]ConstValue
 	RangeTypes    map[*ast.ForRangeStmt][]ast.Type
 	Locals        map[*ast.FuncDecl]map[string]ast.Type
@@ -511,8 +514,11 @@ func Check(program *ast.Program) (*Info, error) {
 			TupleCopies:   make(map[*ast.ReturnStmt][]bool),
 			Funcs:         map[string]FuncSig{},
 			Kernels:       map[string]FuncSig{},
-			Structs:       map[string]StructSig{},
-			Consts:        map[string]ConstValue{},
+			Structs:            map[string]StructSig{},
+			Enums:              map[string]EnumSig{},
+			EnumVariants:       map[*ast.FieldExpr]EnumVariantRef{},
+			ExhaustiveSwitches: map[*ast.SwitchStmt]bool{},
+			Consts:             map[string]ConstValue{},
 			ConstExprs:    map[ast.Expression]ConstValue{},
 			RangeTypes:    map[*ast.ForRangeStmt][]ast.Type{},
 			Locals:        map[*ast.FuncDecl]map[string]ast.Type{},
@@ -562,6 +568,10 @@ func Check(program *ast.Program) (*Info, error) {
 		}
 	}
 
+	if err := c.collectEnums(program); err != nil {
+		return nil, err
+	}
+	c.normalizeProgramTypes(program)
 	if err := c.collectStructs(program); err != nil {
 		return nil, err
 	}
@@ -856,16 +866,16 @@ func (c *checker) checkFunc(fn *ast.FuncDecl) error {
 			return err
 		}
 	}
-	if !blockTerminates(fn.Body) {
+	if !c.blockTerminates(fn.Body) {
 		return typeError(fn.Pos, "function %q must return on all paths", fn.Name)
 	}
 
 	return nil
 }
 
-func blockTerminates(block ast.Block) bool {
+func (c *checker) blockTerminates(block ast.Block) bool {
 	for _, stmt := range block.Statements {
-		if stmtTerminates(stmt) {
+		if c.stmtTerminates(stmt) {
 			return true
 		}
 	}
@@ -873,12 +883,22 @@ func blockTerminates(block ast.Block) bool {
 	return false
 }
 
-func stmtTerminates(stmt ast.Statement) bool {
+func (c *checker) stmtTerminates(stmt ast.Statement) bool {
 	switch stmt := stmt.(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.IfStmt:
-		return stmt.Else != nil && blockTerminates(stmt.Then) && blockTerminates(*stmt.Else)
+		return stmt.Else != nil && c.blockTerminates(stmt.Then) && c.blockTerminates(*stmt.Else)
+	case *ast.SwitchStmt:
+		if !c.info.ExhaustiveSwitches[stmt] || len(stmt.Cases) == 0 {
+			return false
+		}
+		for _, sc := range stmt.Cases {
+			if !c.blockTerminates(sc.Body) {
+				return false
+			}
+		}
+		return true
 	default:
 		return false
 	}
@@ -1548,6 +1568,8 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		joinExitOrigins(locals, exits)
 		c.reachesEnd = true
 		return nil
+	case *ast.SwitchStmt:
+		return c.checkSwitchStmt(fn, locals, stmt)
 	case *ast.ForStmt:
 		loopScope := newScope(locals)
 		if stmt.Init != nil {
@@ -1939,6 +1961,8 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		}
 		c.loopDepth--
 		return nil
+	case *ast.SwitchStmt:
+		return c.checkKernelSwitchStmt(fn, locals, stmt)
 	case *ast.BreakStmt:
 		if c.loopDepth == 0 {
 			return typeError(stmt.Start, "break outside of a loop")
@@ -1993,6 +2017,14 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		}
 		return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
 	case *ast.FieldExpr:
+		if ref, isEnum, err := c.resolveEnumVariant(locals, expr); isEnum || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			c.info.EnumVariants[expr] = ref
+			c.setExpr(expr, ref.Type, OriginOwned)
+			return ref.Type, nil
+		}
 		if expr.ResolvedConst != "" {
 			if val, ok := c.consts[expr.ResolvedConst]; ok {
 				if !kernelLocalType(val.Type) {
@@ -2228,6 +2260,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		c.setExpr(expr, expr.Type, origin)
 		return expr.Type, nil
 	case *ast.StructLiteral:
+		if _, isEnum := c.info.Enums[expr.Type.TargetName()]; isEnum {
+			return nil, typeError(expr.Start, "cannot construct enum %s with a struct literal", expr.Type)
+		}
 		if expr.Type.Package == "sqlite" {
 			return nil, typeError(expr.Start, "cannot instantiate %s directly; use sqlite functions", expr.Type)
 		}
@@ -2326,6 +2361,14 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		}
 		return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
 	case *ast.FieldExpr:
+		if ref, isEnum, err := c.resolveEnumVariant(locals, expr); isEnum || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			c.info.EnumVariants[expr] = ref
+			c.setExpr(expr, ref.Type, OriginOwned)
+			return ref.Type, nil
+		}
 		if expr.ResolvedConst != "" {
 			shadowed := false
 			if ident, ok := expr.Object.(*ast.IdentExpr); ok {
@@ -3690,6 +3733,9 @@ func comparableType(typ ast.Type) bool {
 }
 
 func printableType(typ ast.Type) bool {
+	if _, isEnum := typ.(*ast.EnumType); isEnum {
+		return true
+	}
 	return ast.IsNumericType(typ) ||
 		ast.TypeEqual(typ, ast.StringType) ||
 		ast.TypeEqual(typ, ast.BoolType) ||
@@ -3916,6 +3962,9 @@ func (c *checker) checkMutableArgument(param ast.Param, arg ast.Expression) erro
 }
 
 func validMapKeyType(typ ast.Type) bool {
+	if _, isEnum := typ.(*ast.EnumType); isEnum {
+		return true
+	}
 	if ast.IsIntType(typ) || ast.TypeEqual(typ, ast.StringType) || ast.TypeEqual(typ, ast.BoolType) {
 		return true
 	}
@@ -3926,6 +3975,13 @@ func validMapKeyType(typ ast.Type) bool {
 func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 	switch typ := typ.(type) {
 	case ast.ScalarType:
+		return nil
+	case *ast.EnumType:
+		sig, ok := c.info.Enums[typ.TargetName()]
+		if !ok {
+			return typeError(pos, "undefined enum %q", typ.String())
+		}
+		typ.ResolvedName = sig.Name
 		return nil
 	case *ast.ArrayType:
 		if typ.Length <= 0 {
@@ -4025,6 +4081,9 @@ func gpuScalarType(typ ast.Type) bool {
 }
 
 func kernelLocalType(typ ast.Type) bool {
+	if _, isEnum := typ.(*ast.EnumType); isEnum {
+		return true
+	}
 	return ast.IsNumericType(typ) || ast.TypeEqual(typ, ast.BoolType)
 }
 

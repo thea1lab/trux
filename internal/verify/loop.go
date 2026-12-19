@@ -301,6 +301,10 @@ func (c *checker) checkInductiveBody(body []ir.Stmt, counter string) {
 		case *ir.IfStmt:
 			c.checkInductiveBody(t.Then, counter)
 			c.checkInductiveBody(t.Else, counter)
+		case *ir.SwitchStmt:
+			for _, sc := range t.Cases {
+				c.checkInductiveBody(sc.Body, counter)
+			}
 		case *ir.DeleteStmt:
 		case *ir.IndexAssignStmt:
 			if _, ok := t.Target.Collection.Type().(*ast.MapType); !ok {
@@ -404,6 +408,12 @@ func hasLoop(stmts []ir.Stmt) bool {
 		case *ir.IfStmt:
 			if hasLoop(x.Then) || hasLoop(x.Else) {
 				return true
+			}
+		case *ir.SwitchStmt:
+			for _, sc := range x.Cases {
+				if hasLoop(sc.Body) {
+					return true
+				}
 			}
 		}
 	}
