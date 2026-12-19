@@ -157,6 +157,8 @@ func setDeferArgIDs(stmt ir.Stmt, id int) {
 			markSlice(e.Args)
 		case *ir.OSCallExpr:
 			markSlice(e.Args)
+		case *ir.BytesCallExpr:
+			markSlice(e.Args)
 		case *ir.MathCallExpr:
 			mark(e.Arg)
 		case *ir.ErrorsNewExpr:

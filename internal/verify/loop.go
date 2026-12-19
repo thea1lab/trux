@@ -100,6 +100,9 @@ func (c *checker) local(s scope, t *ir.LetStmt) binding {
 			if oc, isOSCall := t.Value.(*ir.OSCallExpr); isOSCall && oc.Kind == types.OSCallArgs {
 				return binding{t.Name, c.unknownList(ast.StringType)}
 			}
+			if bc, isBytesCall := t.Value.(*ir.BytesCallExpr); isBytesCall && bc.Kind == types.BytesCallFromString {
+				return binding{t.Name, c.bytesExpr(s, bc)}
+			}
 		}
 		if nested(t.Value.Type()) {
 			if _, alias := t.Value.(*ir.IdentExpr); alias {

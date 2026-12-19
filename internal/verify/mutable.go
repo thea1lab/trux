@@ -32,6 +32,9 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 	if f, ok := e.(*ir.FmtCallExpr); ok {
 		return c.fmtCall(s, f)
 	}
+	if b, ok := e.(*ir.BytesCallExpr); ok && c.bytesMutate(s, b) {
+		return value{}
+	}
 	if msg, ok := e.(*ir.JSONCallExpr); ok {
 		c.editJSON(s, msg)
 		return value{}

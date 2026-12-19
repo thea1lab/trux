@@ -57,6 +57,8 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 			return c.domain(ast.StringType, 0), value{hi: 1}, true
 		}
 		return value{}, value{}, false
+	case *ir.BytesCallExpr:
+		return c.bytesRead(s, x)
 	default:
 		return value{}, value{}, false
 	}

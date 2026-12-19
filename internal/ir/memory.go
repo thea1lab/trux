@@ -503,6 +503,8 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 		return expr.Kind == semtypes.FmtCallSprintf
 	case *OSCallExpr:
 		return expr.Kind != semtypes.OSCallExit
+	case *BytesCallExpr:
+		return bytesAllocatesInTarget(expr.Kind)
 	case *BinaryExpr:
 		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
 	case *ErrorsNewExpr:
@@ -1058,6 +1060,16 @@ func exprNeedsFrame(expr Expr) bool {
 		return true
 	case *OSCallExpr:
 		return expr.Kind != semtypes.OSCallExit
+	case *BytesCallExpr:
+		if bytesAllocatesInTarget(expr.Kind) {
+			return true
+		}
+		for _, arg := range expr.Args {
+			if exprNeedsFrame(arg) {
+				return true
+			}
+		}
+		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
@@ -1532,6 +1544,13 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			}
 		}
 		return ""
+	case *BytesCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *BinaryExpr:
 		if reason := exprPublishReason(program, expr.Left, declared, tainted); reason != "" {
 			return reason
@@ -1709,7 +1728,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr:
+	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr:
 		return IsDynamicType(expr.Type())
 	case *MathCallExpr:
 		return false
@@ -1864,4 +1883,30 @@ func FormatGPUReport(program *Program, sourceRoot string) string {
 		walkLaunches(fn.Name, fn.Body)
 	}
 	return out.String()
+}
+
+func bytesAllocatesInTarget(kind semtypes.BytesCallKind) bool {
+	switch kind {
+	case semtypes.BytesCallFromString,
+		semtypes.BytesCallToString,
+		semtypes.BytesCallReadUint32LE,
+		semtypes.BytesCallReadUint32BE,
+		semtypes.BytesCallReadInt32LE,
+		semtypes.BytesCallReadInt32BE,
+		semtypes.BytesCallReadInt64LE,
+		semtypes.BytesCallReadInt64BE,
+		semtypes.BytesCallReadFloat32LE,
+		semtypes.BytesCallReadFloat32BE,
+		semtypes.BytesCallReadFloat64LE,
+		semtypes.BytesCallReadFloat64BE,
+		semtypes.BytesCallHexEncode,
+		semtypes.BytesCallHexDecode,
+		semtypes.BytesCallBase64Encode,
+		semtypes.BytesCallBase64Decode,
+		semtypes.BytesCallBase64URLEncode,
+		semtypes.BytesCallBase64URLDecode:
+		return true
+	default:
+		return false
+	}
 }

@@ -286,6 +286,8 @@ func (c *checker) domain(t ast.Type, id int) value {
 	switch t {
 	case ast.FloatType:
 		return value{lo: rank(-math.MaxFloat64), hi: rank(math.MaxFloat64), source: id}
+	case ast.Float32Type:
+		return value{lo: rank(-math.MaxFloat32), hi: rank(math.MaxFloat32), source: id}
 	case ast.IntType:
 		return value{lo: math.MinInt64, hi: math.MaxInt64, source: id}
 	case ast.Int32Type:
@@ -681,6 +683,10 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 			return c.domain(ast.StringType, 0)
 		}
 		c.stop("unsupported os call")
+	case *ir.BytesCallExpr:
+		return c.bytesExpr(s, x)
+	case *ir.ConvertExpr:
+		return c.convertValue(s, x)
 	case *ir.NilLiteral:
 		if x.Type() == ast.ErrorType {
 			return point(0)
@@ -815,7 +821,7 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 	case *ir.FloatLiteral:
 		return c.floatLiteral(x.Value)
 	case *ir.IntLiteral:
-		n, err := strconv.ParseInt(x.Value, 10, 64)
+		n, err := strconv.ParseInt(x.Value, 0, 64)
 		if err != nil {
 			c.stop("invalid integer")
 		}
@@ -848,7 +854,7 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		case "!":
 			return c.identify(negate(v), "!", v, point(0))
 		case "-":
-			if x.Type() == ast.FloatType {
+			if ast.IsFloatType(x.Type()) {
 				return c.floatOp("-", point(0), v)
 			}
 			return c.math(s, "-", point(0), v)
@@ -865,7 +871,7 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 			}
 		}
 		a := c.eval(s, x.Left)
-		if x.Left.Type() == ast.FloatType {
+		if ast.IsFloatType(x.Left.Type()) {
 			return c.floatOp(x.Operator, a, c.eval(s, x.Right))
 		}
 		if x.Left.Type() == ast.StringType {

@@ -715,6 +715,15 @@ Process arguments, exit status control, and environment inspection require `impo
 - `os.exit(code int)` (statement-only) flushes `stdout` and `stderr` and exits the process immediately with exit status `code` without running deferred calls. `trux run` propagates non-zero exit codes from `main()` and `os.exit`.
 - `os.env() map[string]string`, `os.getenv(key string) string`, and `os.lookupEnv(key string) (string, bool)` read the same `.env`-overlaid process environment snapshot as `io.env()`, loaded once before `main`.
 
+## Byte buffers, binary encoding, hex, and Base64 (`bytes`)
+
+Byte buffer operations require `import "bytes"` and operate directly on `list[uint8]`:
+
+- Buffer helpers: `bytes.fromString(s string) list[uint8]`, `bytes.toString(buf list[uint8]) string`, `bytes.appendString(buf list[uint8], s string)` (statement-only), `bytes.appendBytes(buf list[uint8], other list[uint8])` (statement-only, safe for self-append), and `bytes.equal(a list[uint8], b list[uint8]) bool`.
+- Binary writers (statement-only, mutating `buf` and requiring a mutable `list[uint8]` with no live slice views): `bytes.appendUint32LE`, `bytes.appendUint32BE`, `bytes.appendInt32LE`, `bytes.appendInt32BE`, `bytes.appendInt64LE`, `bytes.appendInt64BE`, `bytes.appendFloat32LE`, `bytes.appendFloat32BE`, `bytes.appendFloat64LE`, and `bytes.appendFloat64BE`.
+- Checked binary readers (returning `(T, error)` and returning an error on negative or out-of-range offsets): `bytes.readUint32LE`, `bytes.readUint32BE`, `bytes.readInt32LE`, `bytes.readInt32BE`, `bytes.readInt64LE`, `bytes.readInt64BE`, `bytes.readFloat32LE`, `bytes.readFloat32BE`, `bytes.readFloat64LE`, and `bytes.readFloat64BE`.
+- Hexadecimal and Base64: `bytes.hexEncode(buf list[uint8]) string` (lowercase), `bytes.hexDecode(s string) (list[uint8], error)` (case-insensitive, rejects odd length or non-hex bytes), `bytes.base64Encode(buf list[uint8]) string` and `bytes.base64Decode(s string) (list[uint8], error)` (standard RFC 4648 with `=` padding and strict trailing-bit checks), and `bytes.base64URLEncode(buf list[uint8]) string` and `bytes.base64URLDecode(s string) (list[uint8], error)` (unpadded RFC 4648 URL-safe Base64).
+
 ## Time
 
 Time operations require `import "time"`:

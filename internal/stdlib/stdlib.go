@@ -196,6 +196,37 @@ const (
 	CallOSEnv                 CallKind = "osEnv"
 	CallOSGetenv              CallKind = "osGetenv"
 	CallOSLookupEnv           CallKind = "osLookupEnv"
+	CallBytesFromString       CallKind = "bytesFromString"
+	CallBytesToString         CallKind = "bytesToString"
+	CallBytesAppendString     CallKind = "bytesAppendString"
+	CallBytesAppendBytes      CallKind = "bytesAppendBytes"
+	CallBytesEqual            CallKind = "bytesEqual"
+	CallBytesAppendUint32LE   CallKind = "bytesAppendUint32LE"
+	CallBytesAppendUint32BE   CallKind = "bytesAppendUint32BE"
+	CallBytesAppendInt32LE    CallKind = "bytesAppendInt32LE"
+	CallBytesAppendInt32BE    CallKind = "bytesAppendInt32BE"
+	CallBytesAppendInt64LE    CallKind = "bytesAppendInt64LE"
+	CallBytesAppendInt64BE    CallKind = "bytesAppendInt64BE"
+	CallBytesAppendFloat32LE  CallKind = "bytesAppendFloat32LE"
+	CallBytesAppendFloat32BE  CallKind = "bytesAppendFloat32BE"
+	CallBytesAppendFloat64LE  CallKind = "bytesAppendFloat64LE"
+	CallBytesAppendFloat64BE  CallKind = "bytesAppendFloat64BE"
+	CallBytesReadUint32LE     CallKind = "bytesReadUint32LE"
+	CallBytesReadUint32BE     CallKind = "bytesReadUint32BE"
+	CallBytesReadInt32LE      CallKind = "bytesReadInt32LE"
+	CallBytesReadInt32BE      CallKind = "bytesReadInt32BE"
+	CallBytesReadInt64LE      CallKind = "bytesReadInt64LE"
+	CallBytesReadInt64BE      CallKind = "bytesReadInt64BE"
+	CallBytesReadFloat32LE    CallKind = "bytesReadFloat32LE"
+	CallBytesReadFloat32BE    CallKind = "bytesReadFloat32BE"
+	CallBytesReadFloat64LE    CallKind = "bytesReadFloat64LE"
+	CallBytesReadFloat64BE    CallKind = "bytesReadFloat64BE"
+	CallBytesHexEncode        CallKind = "bytesHexEncode"
+	CallBytesHexDecode        CallKind = "bytesHexDecode"
+	CallBytesBase64Encode     CallKind = "bytesBase64Encode"
+	CallBytesBase64Decode     CallKind = "bytesBase64Decode"
+	CallBytesBase64URLEncode  CallKind = "bytesBase64URLEncode"
+	CallBytesBase64URLDecode  CallKind = "bytesBase64URLDecode"
 )
 
 type ResultOrigin string
@@ -262,6 +293,8 @@ var (
 	JWTClaimsType = &ast.PointerType{Elem: &ast.StructType{Name: "Claims", Package: "jwt", ResolvedName: "trux_jwt_claims"}}
 
 	StringsBuilderType = &ast.PointerType{Elem: &ast.StructType{Name: "Builder", Package: "strings", ResolvedName: "trux_string_builder"}}
+
+	ByteListType = &ast.ListType{Elem: ast.Uint8Type}
 )
 
 var packages = []Package{
@@ -1090,6 +1123,42 @@ var packages = []Package{
 			{Package: "os", Name: "env", Kind: CallOSEnv, Params: []Param{}, ReturnType: &ast.MapType{Key: ast.StringType, Value: ast.StringType}, ResultOrigin: ResultFrameOwned, Detail: "return a copy of the process environment merged with .env"},
 			{Package: "os", Name: "getenv", Kind: CallOSGetenv, Params: []Param{{Name: "key", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return the environment value for key or empty string if unset"},
 			{Package: "os", Name: "lookupEnv", Kind: CallOSLookupEnv, Params: []Param{{Name: "key", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.StringType, ast.BoolType}}, ResultOrigin: ResultFrameOwned, Detail: "look up an environment key, returning (value, found)"},
+		},
+	},
+	{
+		Name: "bytes",
+		Members: []Member{
+			{Package: "bytes", Name: "fromString", Kind: CallBytesFromString, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: ByteListType, ResultOrigin: ResultFrameOwned, Detail: "copy the raw bytes of a string into a list[uint8] buffer"},
+			{Package: "bytes", Name: "toString", Kind: CallBytesToString, Params: []Param{{Name: "buf", Type: ByteListType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "copy the bytes of a buffer into a string"},
+			{Package: "bytes", Name: "appendString", Kind: CallBytesAppendString, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "s", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append all raw bytes of a string to a byte buffer"},
+			{Package: "bytes", Name: "appendBytes", Kind: CallBytesAppendBytes, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "other", Type: ByteListType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append all bytes of another buffer to a byte buffer"},
+			{Package: "bytes", Name: "equal", Kind: CallBytesEqual, Params: []Param{{Name: "a", Type: ByteListType}, {Name: "b", Type: ByteListType}}, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "return true if two byte buffers have identical length and bytes"},
+			{Package: "bytes", Name: "appendUint32LE", Kind: CallBytesAppendUint32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Uint32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a little-endian uint32 to a byte buffer"},
+			{Package: "bytes", Name: "appendUint32BE", Kind: CallBytesAppendUint32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Uint32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a big-endian uint32 to a byte buffer"},
+			{Package: "bytes", Name: "appendInt32LE", Kind: CallBytesAppendInt32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Int32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a little-endian int32 to a byte buffer"},
+			{Package: "bytes", Name: "appendInt32BE", Kind: CallBytesAppendInt32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Int32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a big-endian int32 to a byte buffer"},
+			{Package: "bytes", Name: "appendInt64LE", Kind: CallBytesAppendInt64LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.IntType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a little-endian int64 to a byte buffer"},
+			{Package: "bytes", Name: "appendInt64BE", Kind: CallBytesAppendInt64BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.IntType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a big-endian int64 to a byte buffer"},
+			{Package: "bytes", Name: "appendFloat32LE", Kind: CallBytesAppendFloat32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Float32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a little-endian IEEE 754 float32 to a byte buffer"},
+			{Package: "bytes", Name: "appendFloat32BE", Kind: CallBytesAppendFloat32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.Float32Type}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a big-endian IEEE 754 float32 to a byte buffer"},
+			{Package: "bytes", Name: "appendFloat64LE", Kind: CallBytesAppendFloat64LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.FloatType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a little-endian IEEE 754 float64 to a byte buffer"},
+			{Package: "bytes", Name: "appendFloat64BE", Kind: CallBytesAppendFloat64BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "value", Type: ast.FloatType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "append a big-endian IEEE 754 float64 to a byte buffer"},
+			{Package: "bytes", Name: "readUint32LE", Kind: CallBytesReadUint32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Uint32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a little-endian uint32 at offset"},
+			{Package: "bytes", Name: "readUint32BE", Kind: CallBytesReadUint32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Uint32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a big-endian uint32 at offset"},
+			{Package: "bytes", Name: "readInt32LE", Kind: CallBytesReadInt32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Int32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a little-endian int32 at offset"},
+			{Package: "bytes", Name: "readInt32BE", Kind: CallBytesReadInt32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Int32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a big-endian int32 at offset"},
+			{Package: "bytes", Name: "readInt64LE", Kind: CallBytesReadInt64LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a little-endian int64 at offset"},
+			{Package: "bytes", Name: "readInt64BE", Kind: CallBytesReadInt64BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a big-endian int64 at offset"},
+			{Package: "bytes", Name: "readFloat32LE", Kind: CallBytesReadFloat32LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Float32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a little-endian IEEE 754 float32 at offset"},
+			{Package: "bytes", Name: "readFloat32BE", Kind: CallBytesReadFloat32BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.Float32Type, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a big-endian IEEE 754 float32 at offset"},
+			{Package: "bytes", Name: "readFloat64LE", Kind: CallBytesReadFloat64LE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.FloatType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a little-endian IEEE 754 float64 at offset"},
+			{Package: "bytes", Name: "readFloat64BE", Kind: CallBytesReadFloat64BE, Params: []Param{{Name: "buf", Type: ByteListType}, {Name: "offset", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.FloatType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read a big-endian IEEE 754 float64 at offset"},
+			{Package: "bytes", Name: "hexEncode", Kind: CallBytesHexEncode, Params: []Param{{Name: "buf", Type: ByteListType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "encode bytes as lowercase hexadecimal"},
+			{Package: "bytes", Name: "hexDecode", Kind: CallBytesHexDecode, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "decode hexadecimal string into bytes"},
+			{Package: "bytes", Name: "base64Encode", Kind: CallBytesBase64Encode, Params: []Param{{Name: "buf", Type: ByteListType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "encode bytes as standard RFC 4648 Base64 with padding"},
+			{Package: "bytes", Name: "base64Decode", Kind: CallBytesBase64Decode, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "decode standard RFC 4648 Base64 string into bytes"},
+			{Package: "bytes", Name: "base64URLEncode", Kind: CallBytesBase64URLEncode, Params: []Param{{Name: "buf", Type: ByteListType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "encode bytes as unpadded RFC 4648 URL-safe Base64"},
+			{Package: "bytes", Name: "base64URLDecode", Kind: CallBytesBase64URLDecode, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "decode unpadded RFC 4648 URL-safe Base64 string into bytes"},
 		},
 	},
 }

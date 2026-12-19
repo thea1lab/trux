@@ -580,6 +580,26 @@ typedef struct {
     rt_error f1;
 } trux_tuple_slice_int_error;
 
+typedef struct {
+    uint32_t f0;
+    rt_error f1;
+} trux_tuple_uint32_error;
+
+typedef struct {
+    int32_t f0;
+    rt_error f1;
+} trux_tuple_int32_error;
+
+typedef struct {
+    float f0;
+    rt_error f1;
+} trux_tuple_float32_error;
+
+typedef struct {
+    rt_list_uint8* f0;
+    rt_error f1;
+} trux_tuple_list_uint8_error;
+
 #define RT_TXM_MAX_TENSORS 256
 #define RT_TXM_MAX_NAME 64
 #define RT_GPU_MAX_WORKSPACES 16

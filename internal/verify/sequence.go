@@ -32,7 +32,7 @@ func (c *checker) sequenceInputs() bool {
 	}
 	param := c.fn.Params[index]
 	elem, _ := ast.ElementType(param.Type)
-	if elem != ast.StringType && elem != ast.FloatType && elem != ast.IntType && elem != ast.BoolType {
+	if elem != ast.StringType && elem != ast.FloatType && elem != ast.Float32Type && elem != ast.IntType && elem != ast.Int32Type && elem != ast.Uint8Type && elem != ast.Uint32Type && elem != ast.BoolType {
 		c.stop("unsupported input elements")
 	}
 	low, high := 0, -1

@@ -692,6 +692,21 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			values = append(values, emitArg.value)
 		}
 		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", osRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.BytesCallExpr:
+		var values []string
+		if bytesAllocatesInTarget(expr.Kind) {
+			values = append(values, targetArena)
+		}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", bytesRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -1037,7 +1052,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1500,6 +1515,19 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			osArgs = append(osArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", osRuntimeFnName(expr.Kind), strings.Join(osArgs, ", ")), nil
+	case *ir.BytesCallExpr:
+		var bArgs []string
+		if bytesAllocatesInTarget(expr.Kind) {
+			bArgs = append(bArgs, targetArena)
+		}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			bArgs = append(bArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", bytesRuntimeFnName(expr.Kind), strings.Join(bArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -2128,6 +2156,101 @@ func osRuntimeFnName(kind semtypes.OSCallKind) string {
 		return "rt_os_lookup_env"
 	default:
 		panic("unknown os call kind: " + string(kind))
+	}
+}
+
+func bytesAllocatesInTarget(kind semtypes.BytesCallKind) bool {
+	switch kind {
+	case semtypes.BytesCallFromString,
+		semtypes.BytesCallToString,
+		semtypes.BytesCallReadUint32LE,
+		semtypes.BytesCallReadUint32BE,
+		semtypes.BytesCallReadInt32LE,
+		semtypes.BytesCallReadInt32BE,
+		semtypes.BytesCallReadInt64LE,
+		semtypes.BytesCallReadInt64BE,
+		semtypes.BytesCallReadFloat32LE,
+		semtypes.BytesCallReadFloat32BE,
+		semtypes.BytesCallReadFloat64LE,
+		semtypes.BytesCallReadFloat64BE,
+		semtypes.BytesCallHexEncode,
+		semtypes.BytesCallHexDecode,
+		semtypes.BytesCallBase64Encode,
+		semtypes.BytesCallBase64Decode,
+		semtypes.BytesCallBase64URLEncode,
+		semtypes.BytesCallBase64URLDecode:
+		return true
+	default:
+		return false
+	}
+}
+
+func bytesRuntimeFnName(kind semtypes.BytesCallKind) string {
+	switch kind {
+	case semtypes.BytesCallFromString:
+		return "rt_bytes_from_string"
+	case semtypes.BytesCallToString:
+		return "rt_bytes_to_string"
+	case semtypes.BytesCallAppendString:
+		return "rt_bytes_append_string"
+	case semtypes.BytesCallAppendBytes:
+		return "rt_bytes_append_bytes"
+	case semtypes.BytesCallEqual:
+		return "rt_bytes_equal"
+	case semtypes.BytesCallAppendUint32LE:
+		return "rt_bytes_append_u32_le"
+	case semtypes.BytesCallAppendUint32BE:
+		return "rt_bytes_append_u32_be"
+	case semtypes.BytesCallAppendInt32LE:
+		return "rt_bytes_append_i32_le"
+	case semtypes.BytesCallAppendInt32BE:
+		return "rt_bytes_append_i32_be"
+	case semtypes.BytesCallAppendInt64LE:
+		return "rt_bytes_append_i64_le"
+	case semtypes.BytesCallAppendInt64BE:
+		return "rt_bytes_append_i64_be"
+	case semtypes.BytesCallAppendFloat32LE:
+		return "rt_bytes_append_f32_le"
+	case semtypes.BytesCallAppendFloat32BE:
+		return "rt_bytes_append_f32_be"
+	case semtypes.BytesCallAppendFloat64LE:
+		return "rt_bytes_append_f64_le"
+	case semtypes.BytesCallAppendFloat64BE:
+		return "rt_bytes_append_f64_be"
+	case semtypes.BytesCallReadUint32LE:
+		return "rt_bytes_read_u32_le"
+	case semtypes.BytesCallReadUint32BE:
+		return "rt_bytes_read_u32_be"
+	case semtypes.BytesCallReadInt32LE:
+		return "rt_bytes_read_i32_le"
+	case semtypes.BytesCallReadInt32BE:
+		return "rt_bytes_read_i32_be"
+	case semtypes.BytesCallReadInt64LE:
+		return "rt_bytes_read_i64_le"
+	case semtypes.BytesCallReadInt64BE:
+		return "rt_bytes_read_i64_be"
+	case semtypes.BytesCallReadFloat32LE:
+		return "rt_bytes_read_f32_le"
+	case semtypes.BytesCallReadFloat32BE:
+		return "rt_bytes_read_f32_be"
+	case semtypes.BytesCallReadFloat64LE:
+		return "rt_bytes_read_f64_le"
+	case semtypes.BytesCallReadFloat64BE:
+		return "rt_bytes_read_f64_be"
+	case semtypes.BytesCallHexEncode:
+		return "rt_bytes_hex_encode"
+	case semtypes.BytesCallHexDecode:
+		return "rt_bytes_hex_decode"
+	case semtypes.BytesCallBase64Encode:
+		return "rt_bytes_base64_encode"
+	case semtypes.BytesCallBase64Decode:
+		return "rt_bytes_base64_decode"
+	case semtypes.BytesCallBase64URLEncode:
+		return "rt_bytes_base64url_encode"
+	case semtypes.BytesCallBase64URLDecode:
+		return "rt_bytes_base64url_decode"
+	default:
+		panic("unknown bytes call kind: " + string(kind))
 	}
 }
 

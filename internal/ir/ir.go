@@ -1009,6 +1009,19 @@ func (e *OSCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*OSCallExpr) exprNode() {}
 
+type BytesCallExpr struct {
+	Kind   types.BytesCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *BytesCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *BytesCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*BytesCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -2188,6 +2201,13 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &OSCallExpr{Kind: osSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if bytesSig, ok := b.info.BytesCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &BytesCallExpr{Kind: bytesSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

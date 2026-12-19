@@ -71,6 +71,7 @@ type Info struct {
 	StrconvCalls  map[*ast.CallExpr]StrconvCallSig
 	FmtCalls      map[*ast.CallExpr]FmtCallSig
 	OSCalls       map[*ast.CallExpr]OSCallSig
+	BytesCalls    map[*ast.CallExpr]BytesCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
@@ -570,6 +571,7 @@ func Check(program *ast.Program) (*Info, error) {
 			StrconvCalls:  map[*ast.CallExpr]StrconvCallSig{},
 			FmtCalls:      map[*ast.CallExpr]FmtCallSig{},
 			OSCalls:       map[*ast.CallExpr]OSCallSig{},
+			BytesCalls:    map[*ast.CallExpr]BytesCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -3636,6 +3638,7 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 	}
 	for i, argType := range argTypes {
 		want := member.Params[i].Type
+		argType = c.coerceNil(expr.Args[i], argType, want)
 		if !ast.TypeEqual(argType, want) {
 			return nil, "", typeError(expr.Args[i].Pos(), "%s %s has type %s, want %s", displayName, member.Params[i].Name, argType, want)
 		}
@@ -3664,6 +3667,13 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 		if kind == OSCallEnv || kind == OSCallGetenv || kind == OSCallLookupEnv {
 			c.info.UsesEnv = true
 		}
+	} else if member.Package == "bytes" {
+		if member.StatementOnly {
+			if err := c.checkCanMutate(expr.Args[0]); err != nil {
+				return nil, "", err
+			}
+		}
+		c.info.BytesCalls[expr] = BytesCallSig{Kind: BytesCallKind(member.Kind)}
 	} else if member.Package == "math" {
 		c.info.MathCalls[expr] = MathCallSig{Kind: MathCallKind(member.Kind)}
 	} else {
