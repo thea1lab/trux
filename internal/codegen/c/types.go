@@ -31,6 +31,10 @@ func emitDefaultValueForProgram(program *ir.Program, typ ast.Type, targetArena s
 			return "0", nil
 		case ast.TypeEqual(t, ast.Int32Type):
 			return "((int32_t)0)", nil
+		case ast.TypeEqual(t, ast.Uint8Type):
+			return "((uint8_t)0)", nil
+		case ast.TypeEqual(t, ast.Uint32Type):
+			return "((uint32_t)0)", nil
 		case ast.TypeEqual(t, ast.FloatType):
 			return "0.0", nil
 		case ast.TypeEqual(t, ast.Float32Type):
@@ -108,6 +112,10 @@ func emitType(typ ast.Type) (string, error) {
 			return "int64_t", nil
 		case ast.TypeEqual(typ, ast.Int32Type):
 			return "int32_t", nil
+		case ast.TypeEqual(typ, ast.Uint8Type):
+			return "uint8_t", nil
+		case ast.TypeEqual(typ, ast.Uint32Type):
+			return "uint32_t", nil
 		case ast.TypeEqual(typ, ast.FloatType):
 			return "double", nil
 		case ast.TypeEqual(typ, ast.Float32Type):
@@ -307,6 +315,10 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 			return "int", nil
 		case ast.TypeEqual(typ, ast.Int32Type):
 			return "int32", nil
+		case ast.TypeEqual(typ, ast.Uint8Type):
+			return "uint8", nil
+		case ast.TypeEqual(typ, ast.Uint32Type):
+			return "uint32", nil
 		case ast.TypeEqual(typ, ast.FloatType):
 			return "float", nil
 		case ast.TypeEqual(typ, ast.Float32Type):
@@ -367,6 +379,8 @@ func elemRuntimeName(typ ast.Type) (string, error) {
 func isBuiltinCollectionElem(typ ast.Type) bool {
 	return ast.TypeEqual(typ, ast.IntType) ||
 		ast.TypeEqual(typ, ast.Int32Type) ||
+		ast.TypeEqual(typ, ast.Uint8Type) ||
+		ast.TypeEqual(typ, ast.Uint32Type) ||
 		ast.TypeEqual(typ, ast.FloatType) ||
 		ast.TypeEqual(typ, ast.Float32Type) ||
 		ast.TypeEqual(typ, ast.BoolType) ||
@@ -391,6 +405,10 @@ func mapKeyHelpers(keyType ast.Type) (string, string, error) {
 		return "rt_eq_int", "rt_hash_int", nil
 	case ast.TypeEqual(keyType, ast.Int32Type):
 		return "rt_eq_int32", "rt_hash_int32", nil
+	case ast.TypeEqual(keyType, ast.Uint8Type):
+		return "rt_eq_uint8", "rt_hash_uint8", nil
+	case ast.TypeEqual(keyType, ast.Uint32Type):
+		return "rt_eq_uint32", "rt_hash_uint32", nil
 	case ast.TypeEqual(keyType, ast.BoolType):
 		return "rt_eq_bool", "rt_hash_bool", nil
 	case ast.TypeEqual(keyType, ast.StringType):
@@ -415,6 +433,10 @@ func emitStaticZeroValue(program *ir.Program, typ ast.Type) (string, error) {
 			return "0", nil
 		case ast.TypeEqual(t, ast.Int32Type):
 			return "((int32_t)0)", nil
+		case ast.TypeEqual(t, ast.Uint8Type):
+			return "((uint8_t)0)", nil
+		case ast.TypeEqual(t, ast.Uint32Type):
+			return "((uint32_t)0)", nil
 		case ast.TypeEqual(t, ast.FloatType):
 			return "0.0", nil
 		case ast.TypeEqual(t, ast.Float32Type):

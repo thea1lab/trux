@@ -1,6 +1,6 @@
 ---
 title: "Types and values"
-description: "int, int32, float, float32, string, bool, error, structs, pointers, literals, and explicit numeric conversions."
+description: "int, int64, int32, uint8, uint32, float, float64, float32, string, bool, error, structs, pointers, literals, and explicit numeric conversions."
 icon: "category"
 weight: 200
 ---
@@ -11,9 +11,11 @@ weight: 200
 
 | Type | Meaning | Literals | In generated C |
 | --- | --- | --- | --- |
-| `int` | 64-bit signed integer | `0`, `42`, `-7` | `int64_t` |
+| `int` / `int64` | 64-bit signed integer | `0`, `42`, `-7` | `int64_t` |
 | `int32` | 32-bit signed integer | `0`, `42`, `-7` (in `int32` context) | `int32_t` |
-| `float` | 64-bit IEEE 754 number | `1.5`, `2.0`, `0.25` | `double` |
+| `uint8` | 8-bit unsigned integer (byte) | `0`, `42`, `255` (in `uint8` context) | `uint8_t` |
+| `uint32` | 32-bit unsigned integer | `0`, `42`, `4294967295` (in `uint32` context) | `uint32_t` |
+| `float` / `float64` | 64-bit IEEE 754 number | `1.5`, `2.0`, `0.25` | `double` |
 | `float32` | 32-bit IEEE 754 number | `1.5`, `2.0`, `0.25` (in `float32` context) | `float` |
 | `string` | immutable sequence of bytes | `"hello"`, `"line\n"` | `rt_string` (pointer + length) |
 | `bool` | truth value | `true`, `false` | `bool` |
@@ -42,7 +44,7 @@ weight: 200
 
 **How to use it.**
 
-- `int` literals range from `-9223372036854775808` to `9223372036854775807`. In an `int32` context, untyped integer literals adapt to `int32` and must fit in `-2147483648` to `2147483647`. Leading zeros keep the base decimal, so `010` means ten.
+- `int` (`int64`) literals range from `-9223372036854775808` to `9223372036854775807`. In typed contexts, untyped integer literals adapt to `int32` (`-2147483648` to `2147483647`), `uint8` (`0` to `255`), or `uint32` (`0` to `4294967295`). Leading zeros keep the base decimal, so `010` means ten.
 - Float literals need digits on both sides of the dot: `1.0`, `0.5`. In a `float32` context, untyped float literals adapt to `float32`. `1.`, `.5`, `1e9`, and hex are not supported.
 - Strings use double quotes, fit on one line, and support the escapes `\n`, `\t`, `\"`, and `\\`. `len(s)` counts
   bytes.
@@ -133,9 +135,10 @@ func main() int {
 
 ## Explicit numeric conversions {#no-implicit-conversions}
 
-**What it is.** Trux never converts between numeric types implicitly. `int`, `int32`, `float`, and `float32` cannot be
-mixed in expressions, and conditions must be `bool`. When you want a different numeric type, write an explicit
-conversion: `int(x)`, `int32(x)`, `float(x)`, or `float32(x)`.
+**What it is.** Trux never converts between distinct numeric types implicitly. `int`/`int64`, `int32`, `uint8`, `uint32`,
+`float`/`float64`, and `float32` cannot be mixed in expressions, and conditions must be `bool`. When you want a
+different numeric type, write an explicit conversion: `int(x)`, `int64(x)`, `int32(x)`, `uint8(x)`, `uint32(x)`,
+`float(x)`, `float64(x)`, or `float32(x)`.
 
 **Why.** Silent conversions hide precision loss and overflow. Making conversions explicit keeps every narrowing step and
 float-to-integer truncation visible in the source, on both the host and GPU kernels.
@@ -176,7 +179,7 @@ Using a number as a condition:
 ## Collection and buffer types
 
 **What it is.** Types built from other types: `[N]T` arrays, `[]T` slices, `list[T]` lists, `map[K]V` maps, and, in GPU
-programs, `gpu.Buffer[int]`, `gpu.Buffer[int32]`, `gpu.Buffer[float]`, and `gpu.Buffer[float32]`.
+programs, `gpu.Buffer` of `int`/`int64`, `int32`, `uint8`, `uint32`, `float`/`float64`, or `float32`.
 
 **Why.** They cover fixed data, views, growable sequences, key-value lookup tables, and GPU memory.
 

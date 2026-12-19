@@ -42,6 +42,14 @@ func int32Literal(value string) string {
 	return fmt.Sprintf("((int32_t)%s)", value)
 }
 
+func uint8Literal(value string) string {
+	return fmt.Sprintf("((uint8_t)%su)", value)
+}
+
+func uint32Literal(value string) string {
+	return fmt.Sprintf("((uint32_t)%su)", value)
+}
+
 func float32Literal(value string) string {
 	return value + "f"
 }
@@ -830,6 +838,10 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 				fmt.Fprintf(out, "%srt_print_int(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.Int32Type):
 				fmt.Fprintf(out, "%srt_print_int32(%s);\n", indent, arg.value)
+			case ast.TypeEqual(stmt.Types[i], ast.Uint8Type):
+				fmt.Fprintf(out, "%srt_print_uint8(%s);\n", indent, arg.value)
+			case ast.TypeEqual(stmt.Types[i], ast.Uint32Type):
+				fmt.Fprintf(out, "%srt_print_uint32(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.FloatType):
 				fmt.Fprintf(out, "%srt_print_float(%s);\n", indent, arg.value)
 			case ast.TypeEqual(stmt.Types[i], ast.Float32Type):

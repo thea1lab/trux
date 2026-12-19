@@ -352,10 +352,7 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 	case *ir.IdentExpr:
 		return mangleIdent(expr.Name), nil
 	case *ir.IntLiteral:
-		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
-			return int32Literal(expr.Value), nil
-		}
-		return intLiteral(expr.Value), nil
+		return emitTypedIntLiteral(expr.Type(), expr.Value), nil
 	case *ir.FloatLiteral:
 		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
 			return float32Literal(expr.Value), nil
@@ -387,15 +384,8 @@ func emitKernelExpr(expr ir.Expr) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if ast.TypeEqual(expr.Type(), ast.IntType) {
-			if helper, ok := checkedArithmeticHelper(expr.Operator); ok {
-				return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
-			}
-		}
-		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
-			if helper, ok := checkedArithmeticHelper32(expr.Operator); ok {
-				return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
-			}
+		if emitted, ok := emitIntegerBinaryValue(expr.Type(), expr.Operator, left, right); ok {
+			return emitted, nil
 		}
 		return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
 	case *ir.IndexExpr:
@@ -518,6 +508,10 @@ func gpuElemName(typ ast.Type) (string, error) {
 		return "int", nil
 	case ast.TypeEqual(typ, ast.Int32Type):
 		return "int32", nil
+	case ast.TypeEqual(typ, ast.Uint8Type):
+		return "uint8", nil
+	case ast.TypeEqual(typ, ast.Uint32Type):
+		return "uint32", nil
 	case ast.TypeEqual(typ, ast.FloatType):
 		return "float", nil
 	case ast.TypeEqual(typ, ast.Float32Type):

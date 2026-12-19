@@ -25,8 +25,12 @@ const (
 	Break      Type = "BREAK"
 	Continue   Type = "CONTINUE"
 	IntType     Type = "INT_TYPE"
+	Int64Type   Type = "INT64_TYPE"
 	Int32Type   Type = "INT32_TYPE"
+	Uint8Type   Type = "UINT8_TYPE"
+	Uint32Type  Type = "UINT32_TYPE"
 	FloatType   Type = "FLOAT_TYPE"
+	Float64Type Type = "FLOAT64_TYPE"
 	Float32Type Type = "FLOAT32_TYPE"
 	StringType Type = "STRING_TYPE"
 	BoolType   Type = "BOOL_TYPE"
@@ -54,6 +58,11 @@ const (
 	Slash        Type = "/"
 	Percent      Type = "%"
 	Ampersand    Type = "&"
+	Pipe         Type = "|"
+	Caret        Type = "^"
+	Tilde        Type = "~"
+	Shl          Type = "<<"
+	Shr          Type = ">>"
 	And          Type = "&&"
 	Or           Type = "||"
 
@@ -98,8 +107,12 @@ var keywords = map[string]Type{
 	"break":    Break,
 	"continue": Continue,
 	"int":      IntType,
+	"int64":    Int64Type,
 	"int32":    Int32Type,
+	"uint8":    Uint8Type,
+	"uint32":   Uint32Type,
 	"float":    FloatType,
+	"float64":  Float64Type,
 	"float32":  Float32Type,
 	"string":   StringType,
 	"bool":     BoolType,

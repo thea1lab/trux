@@ -51,16 +51,18 @@ Importing a source file also loads same-directory sibling `.tx` files that decla
 Supported scalar types:
 
 ```text
-int
+int (also spelled int64)
 int32
-float
+uint8
+uint32
+float (also spelled float64)
 float32
 string
 bool
 error
 ```
 
-An `int` is a signed 64-bit integer (`int64_t`) and an `int32` is a signed 32-bit integer (`int32_t`). A `float` is a 64-bit IEEE 754 float (`double`) and a `float32` is a 32-bit IEEE 754 float (`float`). Integer literals are decimal, including those with leading zeros. Untyped integer literals adapt to `int32` when a typed context expects `int32` and the value fits in `[-2147483648, 2147483647]`, and untyped float literals adapt to `float32` when a typed context expects `float32`. Integer literals never implicitly become floats, and typed variables never implicitly convert across numeric types.
+An `int` (or `int64`) is a signed 64-bit integer (`int64_t`), `int32` is a signed 32-bit integer (`int32_t`), `uint8` is an unsigned 8-bit integer (`uint8_t`), and `uint32` is an unsigned 32-bit integer (`uint32_t`). A `float` (or `float64`) is a 64-bit IEEE 754 float (`double`) and `float32` is a 32-bit IEEE 754 float (`float`). `int64` and `float64` are explicit spellings of `int` and `float` and are interchangeable with them. Integer literals are decimal, including those with leading zeros. Untyped integer literals adapt in typed contexts to `int32` (`[-2147483648, 2147483647]`), `uint8` (`[0, 255]`), or `uint32` (`[0, 4294967295]`), and untyped float literals adapt to `float32` when a typed context expects `float32`. Integer literals never implicitly become floats, and typed variables never implicitly convert across distinct numeric types.
 
 Supported multiple return types:
 
@@ -81,15 +83,17 @@ list[T]
 map[K]V
 ```
 
-Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a key of type `int`, `int32`, `string`, `bool`, or `*T` and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
+Structs group named fields (`type Name struct { field T }`, or `pub type Name struct` when exported across packages). Recursive structs by value are rejected; recursive references must go through `*T` or a dynamic collection. Pointers `*T` support `&x`, `*p`, `new(T)`, `nil`, and single-level auto-dereferencing on field access (`p.field`). Maps `map[K]V` require a key of type `int` (`int64`), `int32`, `uint8`, `uint32`, `string`, `bool`, or `*T` and support `make(map[K]V)`, `make(map[K]V, cap)`, map literals `map[K]V{k: v}`, single-value lookup `m[k]`, comma-ok lookup `let v V, ok bool = m[k]`, `delete(m, k)`, `len(m)`, `keys(m)`, `values(m)`, `mut` parameters, and `clone(m)`.
 
-Collection element types may be scalars, structs, pointers, or further collections. Nested lists, slices, and arrays are supported. `examples/jagged_lists.tx` and `examples/nested_slices.tx` cover that shape. `gpu.Buffer` elements may be `int`, `int32`, `float`, or `float32`.
+Collection element types may be scalars, structs, pointers, or further collections. Nested lists, slices, and arrays are supported. `examples/jagged_lists.tx` and `examples/nested_slices.tx` cover that shape. `gpu.Buffer` elements may be `int` (`int64`), `int32`, `uint8`, `uint32`, `float` (`float64`), or `float32`.
 
 Supported GPU device buffer types:
 
 ```text
 gpu.Buffer[int]
 gpu.Buffer[int32]
+gpu.Buffer[uint8]
+gpu.Buffer[uint32]
 gpu.Buffer[float]
 gpu.Buffer[float32]
 ```
@@ -99,14 +103,16 @@ GPU buffers require `import "gpu"` for operations. They are device memory handle
 Current C mappings:
 
 ```text
-int            -> int64_t
-int32          -> int32_t
-float          -> double
-float32        -> float
-bool           -> bool
-string         -> rt_string
-error          -> rt_error (rt_error_data*)
-(T1, T2, ...)  -> trux_tuple_T1_T2
+int / int64     -> int64_t
+int32           -> int32_t
+uint8           -> uint8_t
+uint32          -> uint32_t
+float / float64 -> double
+float32         -> float
+bool            -> bool
+string          -> rt_string
+error           -> rt_error (rt_error_data*)
+(T1, T2, ...)   -> trux_tuple_T1_T2
 ```
 
 A `trux` string is not a raw C `char*`. It is represented as:
@@ -228,15 +234,15 @@ let total int = math.add(1, 2)
 let product int = math.mul(3, 4)
 ```
 
-Arithmetic operators:
+Arithmetic and bitwise operators:
 
 ```text
-+ - * / %
++ - * / % & | ^ << >> ~
 ```
 
-Arithmetic requires matching numeric operands (`int`, `int32`, `float`, or `float32`). Remainder (`%`) requires two matching integers and traps on a zero divisor. The compiler does not implicitly convert between numeric types.
+Arithmetic requires matching numeric operands (`int`/`int64`, `int32`, `uint8`, `uint32`, `float`/`float64`, or `float32`). Remainder (`%`) and bitwise operators (`&`, `|`, `^`, `<<`, `>>`, unary `~`) require matching integer operands. Unary `-` is rejected at compile time on unsigned types (`uint8`, `uint32`). The compiler does not implicitly convert between numeric types.
 
-Integer `+`, `-`, `*`, and `/` trap on signed overflow for both `int` and `int32`. Integer `/` also traps on division by zero, and `%` traps on a zero divisor. Both failures are Trux runtime errors on the host and device traps inside GPU kernels. Float arithmetic follows IEEE 754 for both `float` and `float32`. Float division by zero produces an infinity rather than a Trux runtime error.
+Integer `+`, `-`, `*`, and `/` trap on signed overflow for `int` and `int32`, and on unsigned overflow or underflow for `uint8` and `uint32`. Integer `/` also traps on division by zero, and `%` traps on a zero divisor. Bitwise shifts (`<<`, `>>`) require shift counts in `[0, bitWidth - 1]` and trap out-of-range counts; right shift is logical on unsigned integers and arithmetic (sign-extending) on signed integers. Precedence follows Go: `*`, `/`, `%`, `<<`, `>>`, and `&` bind tighter than `+`, `-`, `|`, and `^`, which bind tighter than comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`). Both arithmetic and shift failures are Trux runtime errors on the host and device traps inside GPU kernels. Float arithmetic follows IEEE 754 for both `float` and `float32`. Float division by zero produces an infinity rather than a Trux runtime error.
 
 ### Explicit Numeric Conversions
 
@@ -244,20 +250,26 @@ Convert explicitly between numeric types using type-call syntax on both the host
 
 ```trux
 int(expr)
+int64(expr)
 int32(expr)
+uint8(expr)
+uint32(expr)
 float(expr)
+float64(expr)
 float32(expr)
 ```
 
-Conversions accept exactly one numeric operand (`int`, `int32`, `float`, or `float32`). Converting `string`, `bool`, or any non-numeric type is a compile-time error.
+Conversions accept exactly one numeric operand (`int`/`int64`, `int32`, `uint8`, `uint32`, `float`/`float64`, or `float32`). Converting `string`, `bool`, or any non-numeric type is a compile-time error.
 
-- Integer to float (`float(i)`, `float32(i)`) and float narrowing (`float32(f)`) use IEEE 754 round-to-nearest-even. For example, `float(9007199254740993)` (`2^53 + 1`) rounds to `9007199254740992.0`, and `float(9007199254740995)` (`2^53 + 3`) rounds to `9007199254740996.0`.
-- Widening (`int(i32)`, `float(f32)`) is exact.
-- Narrowing `int32(i)` checks that `i` is in `[-2147483648, 2147483647]`. Out-of-range values fail at runtime on the host (`trux runtime error: int32 conversion out of range`) and trap on the GPU (`asm("trap;")`).
-- Float to integer (`int(f)`, `int32(f)`) truncates the fractional part toward zero after checking finiteness and range:
+- Integer to float (`float(i)`, `float64(i)`, `float32(i)`) and float narrowing (`float32(f)`) use IEEE 754 round-to-nearest-even. For example, `float(9007199254740993)` (`2^53 + 1`) rounds to `9007199254740992.0`, and `float(9007199254740995)` (`2^53 + 3`) rounds to `9007199254740996.0`.
+- Lossless integer and float widenings (`int(i32)`, `int(u8)`, `int(u32)`, `int32(u8)`, `uint32(u8)`, `float(f32)`) are exact.
+- Narrowing or sign-changing integer conversions check exact target bounds (`[-2147483648, 2147483647]` for `int32`, `[0, 255]` for `uint8`, `[0, 4294967295]` for `uint32`). Out-of-range values fail at runtime on the host (`trux runtime error: ... conversion out of range`) and trap on the GPU (`asm("trap;")`).
+- Float to integer (`int(f)`, `int32(f)`, `uint8(f)`, `uint32(f)`) truncates the fractional part toward zero after checking finiteness and range:
   - `int(float)` and `int(float32)` accept finite values in `[-9223372036854775808.0, 9223372036854775808.0)` (`[-2^63, 2^63)`). The largest representable `float` accepted is `9223372036854774784.0` (`2^63 - 1024`), and `-9223372036854775808.0` (`-2^63`) maps to `INT64_MIN`.
   - `int32(float)` accepts finite values in `(-2147483649.0, 2147483648.0)` so values whose truncated integer is in `[-2147483648, 2147483647]` succeed.
   - `int32(float32)` accepts finite values in `[-2147483648.0f, 2147483648.0f)`.
+  - `uint8(float)` and `uint8(float32)` accept finite values in `[0.0, 256.0)`.
+  - `uint32(float)` and `uint32(float32)` accept finite values in `[0.0, 4294967296.0)`.
   - `NaN`, `+Inf`, `-Inf`, and out-of-range values fail with a `trux runtime error` on the host and trap on the GPU with identical boundary checks.
 
 Comparison operators:
@@ -345,6 +357,8 @@ The typed IR decides which runtime function each argument needs:
 ```text
 print(int)     -> rt_print_int
 print(int32)   -> rt_print_int32
+print(uint8)   -> rt_print_uint8
+print(uint32)  -> rt_print_uint32
 print(float)   -> rt_print_float
 print(float32) -> rt_print_float32
 print(string)  -> rt_print_string

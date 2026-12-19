@@ -442,7 +442,8 @@ func isCollectionLiteralOpenBrace(tokens []token.Token, lbrace int) bool {
 	switch prev := tokens[lbrace-1]; prev.Type {
 	case token.RBracket:
 		return true
-	case token.IntType, token.Int32Type, token.FloatType, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
+	case token.IntType, token.Int64Type, token.Int32Type, token.Uint8Type, token.Uint32Type,
+		token.FloatType, token.Float64Type, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
 		return lbrace >= 2 && (tokens[lbrace-2].Type == token.RBracket || tokens[lbrace-2].Type == token.Asterisk)
 	case token.Ident:
 		if lbrace >= 2 && (tokens[lbrace-2].Type == token.RBracket || tokens[lbrace-2].Type == token.Asterisk || tokens[lbrace-2].Type == token.Dot) {
@@ -515,7 +516,7 @@ func noSpaceBefore(typ token.Type) bool {
 
 func noSpaceAfter(typ token.Type) bool {
 	switch typ {
-	case token.LParen, token.LBracket, token.Dot, token.Ampersand:
+	case token.LParen, token.LBracket, token.Dot:
 		return true
 	default:
 		return false
@@ -532,7 +533,8 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 	case "", token.Assign, token.LParen, token.LBrace, token.LBracket, token.Comma, token.Colon, token.Semicolon,
 		token.Return, token.If, token.For, token.Else,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
-		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not, token.Ampersand, token.In:
+		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
+		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr, token.In:
 		return true
 	case token.RParen:
 		return isFunctionReturnType(tokens, asteriskIdx)
@@ -550,18 +552,22 @@ func isPrefixAsterisk(tokens []token.Token, asteriskIdx int, prevprev token.Toke
 }
 
 func isPrefixOperand(prevprev token.Token, prev token.Token, curr token.Token) bool {
-	if prev.Type != token.Minus && prev.Type != token.Not {
+	if prev.Type != token.Minus && prev.Type != token.Not && prev.Type != token.Ampersand && prev.Type != token.Tilde {
 		return false
 	}
-	switch curr.Type {
-	case token.Ident, token.Int, token.Float, token.True, token.False, token.LParen, token.Minus, token.Not, token.Asterisk, token.Ampersand:
-	default:
-		return false
+	if !isTypeToken(curr.Type) {
+		switch curr.Type {
+		case token.Ident, token.Int, token.Float, token.True, token.False, token.LParen, token.Minus, token.Not, token.Tilde, token.Asterisk, token.Ampersand:
+		default:
+			return false
+		}
 	}
 	switch prevprev.Type {
 	case "", token.Assign, token.LParen, token.LBrace, token.Comma, token.Colon, token.Semicolon, token.Return,
 		token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
-		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Not, token.Ampersand, token.In, token.LBracket, token.If, token.For, token.Else:
+		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
+		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr,
+		token.In, token.LBracket, token.If, token.For, token.Else:
 		return true
 	default:
 		return false
@@ -571,7 +577,8 @@ func isPrefixOperand(prevprev token.Token, prev token.Token, curr token.Token) b
 func isOperator(typ token.Type) bool {
 	switch typ {
 	case token.Assign, token.Equal, token.NotEqual, token.Not, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
-		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.In:
+		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or,
+		token.Ampersand, token.Pipe, token.Caret, token.Shl, token.Shr, token.In:
 		return true
 	default:
 		return false
@@ -580,7 +587,8 @@ func isOperator(typ token.Type) bool {
 
 func isTypeToken(typ token.Type) bool {
 	switch typ {
-	case token.IntType, token.Int32Type, token.FloatType, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
+	case token.IntType, token.Int64Type, token.Int32Type, token.Uint8Type, token.Uint32Type,
+		token.FloatType, token.Float64Type, token.Float32Type, token.StringType, token.BoolType, token.ErrorType:
 		return true
 	default:
 		return false

@@ -935,6 +935,52 @@ func (c *checker) coerceNil(expr ast.Expression, got ast.Type, want ast.Type) as
 						return ast.Int32Type
 					}
 				}
+			} else if lit.Operator == "~" {
+				if inner, ok := lit.Operand.(*ast.IntLiteral); ok {
+					if _, err := strconv.ParseInt(inner.Value, 10, 32); err == nil {
+						c.setExpr(inner, ast.Int32Type, OriginOwned)
+						c.setExpr(lit, ast.Int32Type, OriginOwned)
+						return ast.Int32Type
+					}
+				}
+			}
+		}
+	}
+	if ast.TypeEqual(want, ast.Uint8Type) && ast.TypeEqual(got, ast.IntType) {
+		switch lit := expr.(type) {
+		case *ast.IntLiteral:
+			if _, err := strconv.ParseUint(lit.Value, 10, 8); err == nil {
+				c.setExpr(expr, ast.Uint8Type, OriginOwned)
+				return ast.Uint8Type
+			}
+		case *ast.UnaryExpr:
+			if lit.Operator == "~" {
+				if inner, ok := lit.Operand.(*ast.IntLiteral); ok {
+					if _, err := strconv.ParseUint(inner.Value, 10, 8); err == nil {
+						c.setExpr(inner, ast.Uint8Type, OriginOwned)
+						c.setExpr(lit, ast.Uint8Type, OriginOwned)
+						return ast.Uint8Type
+					}
+				}
+			}
+		}
+	}
+	if ast.TypeEqual(want, ast.Uint32Type) && ast.TypeEqual(got, ast.IntType) {
+		switch lit := expr.(type) {
+		case *ast.IntLiteral:
+			if _, err := strconv.ParseUint(lit.Value, 10, 32); err == nil {
+				c.setExpr(expr, ast.Uint32Type, OriginOwned)
+				return ast.Uint32Type
+			}
+		case *ast.UnaryExpr:
+			if lit.Operator == "~" {
+				if inner, ok := lit.Operand.(*ast.IntLiteral); ok {
+					if _, err := strconv.ParseUint(inner.Value, 10, 32); err == nil {
+						c.setExpr(inner, ast.Uint32Type, OriginOwned)
+						c.setExpr(lit, ast.Uint32Type, OriginOwned)
+						return ast.Uint32Type
+					}
+				}
 			}
 		}
 	}
@@ -1702,7 +1748,7 @@ func (c *checker) checkLetValue(locals *scope, declared ast.Type, value ast.Expr
 			return nil, typeError(call.Start, "gpu.alloc result must be assigned to gpu.Buffer, got %s", declared)
 		}
 		if !gpuScalarType(buf.Elem) {
-			return nil, typeError(call.Start, "gpu.Buffer element type must be int, int32, float, or float32, got %s", buf.Elem)
+			return nil, typeError(call.Start, "gpu.Buffer element type must be int, int32, uint8, uint32, float, or float32, got %s", buf.Elem)
 		}
 		if len(call.Args) != 1 {
 			return nil, typeError(call.Start, "gpu.alloc expects 1 argument, got %d", len(call.Args))
@@ -3110,10 +3156,18 @@ func unaryType(pos token.Position, operator string, operand ast.Type) (ast.Type,
 		}
 		return nil, typeError(pos, "operator %q requires a bool operand, got %s", operator, operand)
 	case "-":
+		if ast.IsUnsignedIntType(operand) {
+			return nil, typeError(pos, "operator %q cannot negate unsigned type %s", operator, operand)
+		}
 		if ast.IsNumericType(operand) {
 			return operand, nil
 		}
 		return nil, typeError(pos, "operator %q requires a numeric operand, got %s", operator, operand)
+	case "~":
+		if ast.IsIntType(operand) {
+			return operand, nil
+		}
+		return nil, typeError(pos, "operator %q requires an integer operand, got %s", operator, operand)
 	default:
 		return nil, typeError(pos, "unsupported operator %q", operator)
 	}
@@ -3134,7 +3188,7 @@ func binaryType(pos token.Position, operator string, leftType ast.Type, rightTyp
 			return ast.BoolType, nil
 		}
 		return nil, typeError(pos, "operator %q requires bool operands, got %s and %s", operator, leftType, rightType)
-	case "%":
+	case "%", "&", "|", "^", "<<", ">>":
 		if ast.TypeEqual(leftType, rightType) && ast.IsIntType(leftType) {
 			return leftType, nil
 		}
@@ -3471,7 +3525,7 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 			c.firstGPUUse = &pos
 		}
 		if !gpuScalarType(typ.Elem) {
-			return typeError(pos, "gpu.Buffer element type must be int, int32, float, or float32, got %s", typ.Elem)
+			return typeError(pos, "gpu.Buffer element type must be int, int32, uint8, uint32, float, or float32, got %s", typ.Elem)
 		}
 		return nil
 	case *ast.TupleType:

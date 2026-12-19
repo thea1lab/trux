@@ -360,11 +360,15 @@ func (p *Parser) parseType() (ast.Type, error) {
 			return &ast.StructType{Package: first.Lexeme, Name: second.Lexeme}, nil
 		}
 		return &ast.StructType{Name: first.Lexeme}, nil
-	case p.match(token.IntType):
+	case p.match(token.IntType), p.match(token.Int64Type):
 		return ast.IntType, nil
 	case p.match(token.Int32Type):
 		return ast.Int32Type, nil
-	case p.match(token.FloatType):
+	case p.match(token.Uint8Type):
+		return ast.Uint8Type, nil
+	case p.match(token.Uint32Type):
+		return ast.Uint32Type, nil
+	case p.match(token.FloatType), p.match(token.Float64Type):
 		return ast.FloatType, nil
 	case p.match(token.Float32Type):
 		return ast.Float32Type, nil
@@ -787,7 +791,7 @@ func (p *Parser) parseExpression(minPrecedence int) (ast.Expression, error) {
 	}
 
 	for {
-		if p.current().Type == token.Asterisk && p.pos > 0 && p.current().Pos.Line > p.tokens[p.pos-1].Pos.Line {
+		if (p.current().Type == token.Asterisk || p.current().Type == token.Ampersand) && p.pos > 0 && p.current().Pos.Line > p.tokens[p.pos-1].Pos.Line {
 			return left, nil
 		}
 		precedence := p.precedence(p.current().Type)
@@ -811,7 +815,7 @@ func (p *Parser) parseExpression(minPrecedence int) (ast.Expression, error) {
 }
 
 func (p *Parser) parseUnary() (ast.Expression, error) {
-	if p.check(token.Minus) || p.check(token.Not) || p.check(token.Asterisk) || p.check(token.Ampersand) {
+	if p.check(token.Minus) || p.check(token.Not) || p.check(token.Tilde) || p.check(token.Asterisk) || p.check(token.Ampersand) {
 		operator := p.advance()
 		// Only the most negative int has a magnitude outside the positive range.
 		if operator.Type == token.Minus && p.check(token.Int) && strings.TrimLeft(p.current().Lexeme, "0") == "9223372036854775808" {
@@ -941,15 +945,21 @@ func (p *Parser) parsePrimary() (ast.Expression, error) {
 	case p.check(token.Nil):
 		tok := p.advance()
 		return &ast.NilLiteral{Start: tok.Pos}, nil
-	case p.check(token.IntType), p.check(token.Int32Type), p.check(token.FloatType), p.check(token.Float32Type):
+	case p.check(token.IntType), p.check(token.Int64Type), p.check(token.Int32Type),
+		p.check(token.Uint8Type), p.check(token.Uint32Type),
+		p.check(token.FloatType), p.check(token.Float64Type), p.check(token.Float32Type):
 		tok := p.advance()
 		var targetType ast.Type
 		switch tok.Type {
-		case token.IntType:
+		case token.IntType, token.Int64Type:
 			targetType = ast.IntType
 		case token.Int32Type:
 			targetType = ast.Int32Type
-		case token.FloatType:
+		case token.Uint8Type:
+			targetType = ast.Uint8Type
+		case token.Uint32Type:
+			targetType = ast.Uint32Type
+		case token.FloatType, token.Float64Type:
 			targetType = ast.FloatType
 		case token.Float32Type:
 			targetType = ast.Float32Type
@@ -1210,9 +1220,9 @@ func (p *Parser) precedence(typ token.Type) int {
 		return 1
 	case token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual, token.In:
 		return 2
-	case token.Plus, token.Minus:
+	case token.Plus, token.Minus, token.Pipe, token.Caret:
 		return 3
-	case token.Asterisk, token.Slash, token.Percent:
+	case token.Asterisk, token.Slash, token.Percent, token.Shl, token.Shr, token.Ampersand:
 		return 4
 	default:
 		return -1
@@ -1294,7 +1304,8 @@ func describe(tok token.Token) string {
 func isLiteralToken(typ token.Type) bool {
 	switch typ {
 	case token.Assign, token.Equal, token.NotEqual, token.Less, token.LessEqual, token.Greater, token.GreaterEqual,
-		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not, token.Ampersand,
+		token.Plus, token.Minus, token.Asterisk, token.Slash, token.Percent, token.And, token.Or, token.Not,
+		token.Ampersand, token.Pipe, token.Caret, token.Tilde, token.Shl, token.Shr,
 		token.Comma, token.Colon, token.Dot, token.Semicolon, token.LParen, token.RParen, token.LBrace, token.RBrace, token.LBracket, token.RBracket:
 		return true
 	default:

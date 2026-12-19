@@ -69,6 +69,8 @@ type ScalarType string
 const (
 	IntType     ScalarType = "int"
 	Int32Type   ScalarType = "int32"
+	Uint8Type   ScalarType = "uint8"
+	Uint32Type  ScalarType = "uint32"
 	FloatType   ScalarType = "float"
 	Float32Type ScalarType = "float32"
 	StringType  ScalarType = "string"
@@ -76,8 +78,16 @@ const (
 	ErrorType   ScalarType = "error"
 )
 
-func IsIntType(t Type) bool {
+func IsSignedIntType(t Type) bool {
 	return TypeEqual(t, IntType) || TypeEqual(t, Int32Type)
+}
+
+func IsUnsignedIntType(t Type) bool {
+	return TypeEqual(t, Uint8Type) || TypeEqual(t, Uint32Type)
+}
+
+func IsIntType(t Type) bool {
+	return IsSignedIntType(t) || IsUnsignedIntType(t)
 }
 
 func IsFloatType(t Type) bool {

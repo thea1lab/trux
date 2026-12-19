@@ -940,10 +940,8 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	case *ir.CloneExpr:
 		return exprHasSideEffect(expr.Value)
 	case *ir.ConvertExpr:
-		if ast.IsIntType(expr.TargetType) && !ast.TypeEqual(expr.TargetType, expr.Value.Type()) {
-			if ast.IsFloatType(expr.Value.Type()) || ast.TypeEqual(expr.TargetType, ast.Int32Type) {
-				return true
-			}
+		if conversionMayTrap(expr.TargetType, expr.Value.Type()) {
+			return true
 		}
 		return exprHasSideEffect(expr.Value)
 	case *ir.UnaryExpr:
@@ -968,10 +966,7 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	case *ir.IdentExpr:
 		return localValue(expr.Name, expr.Local), nil
 	case *ir.IntLiteral:
-		if ast.TypeEqual(expr.Type(), ast.Int32Type) {
-			return int32Literal(expr.Value), nil
-		}
-		return intLiteral(expr.Value), nil
+		return emitTypedIntLiteral(expr.Type(), expr.Value), nil
 	case *ir.FloatLiteral:
 		if ast.TypeEqual(expr.Type(), ast.Float32Type) {
 			return float32Literal(expr.Value), nil
@@ -1410,6 +1405,40 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	}
 }
 
+func emitTypedIntLiteral(typ ast.Type, value string) string {
+	switch {
+	case ast.TypeEqual(typ, ast.Int32Type):
+		return int32Literal(value)
+	case ast.TypeEqual(typ, ast.Uint8Type):
+		return uint8Literal(value)
+	case ast.TypeEqual(typ, ast.Uint32Type):
+		return uint32Literal(value)
+	default:
+		return intLiteral(value)
+	}
+}
+
+func conversionMayTrap(targetType ast.Type, sourceType ast.Type) bool {
+	if ast.TypeEqual(targetType, sourceType) || ast.IsFloatType(targetType) {
+		return false
+	}
+	if ast.IsFloatType(sourceType) {
+		return true
+	}
+	switch {
+	case ast.TypeEqual(targetType, ast.IntType):
+		return false
+	case ast.TypeEqual(targetType, ast.Int32Type):
+		return ast.TypeEqual(sourceType, ast.IntType) || ast.TypeEqual(sourceType, ast.Uint32Type)
+	case ast.TypeEqual(targetType, ast.Uint8Type):
+		return true
+	case ast.TypeEqual(targetType, ast.Uint32Type):
+		return !ast.TypeEqual(sourceType, ast.Uint8Type)
+	default:
+		return false
+	}
+}
+
 func emitConvertValue(targetType ast.Type, sourceType ast.Type, value string) (string, error) {
 	if ast.TypeEqual(targetType, sourceType) {
 		return value, nil
@@ -1421,7 +1450,7 @@ func emitConvertValue(targetType ast.Type, sourceType ast.Type, value string) (s
 		return fmt.Sprintf("((float)(%s))", value), nil
 	case ast.TypeEqual(targetType, ast.IntType):
 		switch {
-		case ast.TypeEqual(sourceType, ast.Int32Type):
+		case ast.TypeEqual(sourceType, ast.Int32Type), ast.TypeEqual(sourceType, ast.Uint8Type), ast.TypeEqual(sourceType, ast.Uint32Type):
 			return fmt.Sprintf("((int64_t)(%s))", value), nil
 		case ast.TypeEqual(sourceType, ast.FloatType):
 			return fmt.Sprintf("rt_float_to_int(%s)", value), nil
@@ -1430,12 +1459,42 @@ func emitConvertValue(targetType ast.Type, sourceType ast.Type, value string) (s
 		}
 	case ast.TypeEqual(targetType, ast.Int32Type):
 		switch {
+		case ast.TypeEqual(sourceType, ast.Uint8Type):
+			return fmt.Sprintf("((int32_t)(%s))", value), nil
 		case ast.TypeEqual(sourceType, ast.IntType):
 			return fmt.Sprintf("rt_int_to_int32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Uint32Type):
+			return fmt.Sprintf("rt_uint32_to_int32(%s)", value), nil
 		case ast.TypeEqual(sourceType, ast.FloatType):
 			return fmt.Sprintf("rt_float_to_int32(%s)", value), nil
 		case ast.TypeEqual(sourceType, ast.Float32Type):
 			return fmt.Sprintf("rt_float32_to_int32(%s)", value), nil
+		}
+	case ast.TypeEqual(targetType, ast.Uint8Type):
+		switch {
+		case ast.TypeEqual(sourceType, ast.IntType):
+			return fmt.Sprintf("rt_int_to_uint8(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Int32Type):
+			return fmt.Sprintf("rt_int32_to_uint8(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Uint32Type):
+			return fmt.Sprintf("rt_uint32_to_uint8(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.FloatType):
+			return fmt.Sprintf("rt_float_to_uint8(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Float32Type):
+			return fmt.Sprintf("rt_float32_to_uint8(%s)", value), nil
+		}
+	case ast.TypeEqual(targetType, ast.Uint32Type):
+		switch {
+		case ast.TypeEqual(sourceType, ast.Uint8Type):
+			return fmt.Sprintf("((uint32_t)(%s))", value), nil
+		case ast.TypeEqual(sourceType, ast.IntType):
+			return fmt.Sprintf("rt_int_to_uint32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Int32Type):
+			return fmt.Sprintf("rt_int32_to_uint32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.FloatType):
+			return fmt.Sprintf("rt_float_to_uint32(%s)", value), nil
+		case ast.TypeEqual(sourceType, ast.Float32Type):
+			return fmt.Sprintf("rt_float32_to_uint32(%s)", value), nil
 		}
 	}
 	return "", fmt.Errorf("unsupported conversion from %s to %s", sourceType, targetType)
@@ -1453,8 +1512,74 @@ func emitUnaryValue(operator string, typ ast.Type, operand string) string {
 			return fmt.Sprintf("rt_sub_i32(0, %s)", operand)
 		}
 		return fmt.Sprintf("-(%s)", operand)
+	case "~":
+		switch {
+		case ast.TypeEqual(typ, ast.IntType):
+			return fmt.Sprintf("((int64_t)(~(uint64_t)(%s)))", operand)
+		case ast.TypeEqual(typ, ast.Int32Type):
+			return fmt.Sprintf("((int32_t)(~(uint32_t)(%s)))", operand)
+		case ast.TypeEqual(typ, ast.Uint8Type):
+			return fmt.Sprintf("((uint8_t)(~(uint32_t)(%s)))", operand)
+		case ast.TypeEqual(typ, ast.Uint32Type):
+			return fmt.Sprintf("(~(%s))", operand)
+		}
+		return fmt.Sprintf("(~(%s))", operand)
 	default:
 		return fmt.Sprintf("(%s%s)", operator, operand)
+	}
+}
+
+func emitIntegerBinaryValue(typ ast.Type, operator string, left string, right string) (string, bool) {
+	if helper, ok := checkedIntBinaryHelper(typ, operator); ok {
+		return fmt.Sprintf("%s(%s, %s)", helper, left, right), true
+	}
+	switch operator {
+	case "&", "|", "^":
+		switch {
+		case ast.TypeEqual(typ, ast.IntType):
+			return fmt.Sprintf("((int64_t)((uint64_t)(%s) %s (uint64_t)(%s)))", left, operator, right), true
+		case ast.TypeEqual(typ, ast.Int32Type):
+			return fmt.Sprintf("((int32_t)((uint32_t)(%s) %s (uint32_t)(%s)))", left, operator, right), true
+		case ast.TypeEqual(typ, ast.Uint8Type):
+			return fmt.Sprintf("((uint8_t)((uint32_t)(%s) %s (uint32_t)(%s)))", left, operator, right), true
+		case ast.TypeEqual(typ, ast.Uint32Type):
+			return fmt.Sprintf("((%s) %s (%s))", left, operator, right), true
+		}
+	}
+	return "", false
+}
+
+func checkedIntBinaryHelper(typ ast.Type, operator string) (string, bool) {
+	var suffix string
+	switch {
+	case ast.TypeEqual(typ, ast.IntType):
+		suffix = "i64"
+	case ast.TypeEqual(typ, ast.Int32Type):
+		suffix = "i32"
+	case ast.TypeEqual(typ, ast.Uint8Type):
+		suffix = "u8"
+	case ast.TypeEqual(typ, ast.Uint32Type):
+		suffix = "u32"
+	default:
+		return "", false
+	}
+	switch operator {
+	case "+":
+		return "rt_add_" + suffix, true
+	case "-":
+		return "rt_sub_" + suffix, true
+	case "*":
+		return "rt_mul_" + suffix, true
+	case "/":
+		return "rt_div_" + suffix, true
+	case "%":
+		return "rt_rem_" + suffix, true
+	case "<<":
+		return "rt_shl_" + suffix, true
+	case ">>":
+		return "rt_shr_" + suffix, true
+	default:
+		return "", false
 	}
 }
 
@@ -1472,15 +1597,8 @@ func emitBinaryExprValue(expr *ir.BinaryExpr, targetArena string, left string, r
 		}
 		return equal, nil
 	}
-	if ast.TypeEqual(expr.Type(), ast.IntType) {
-		if helper, ok := checkedArithmeticHelper(expr.Operator); ok {
-			return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
-		}
-	}
-	if ast.TypeEqual(expr.Type(), ast.Int32Type) {
-		if helper, ok := checkedArithmeticHelper32(expr.Operator); ok {
-			return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
-		}
+	if emitted, ok := emitIntegerBinaryValue(expr.Type(), expr.Operator, left, right); ok {
+		return emitted, nil
 	}
 	return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
 }
@@ -1531,40 +1649,6 @@ func trimParens(value string) string {
 		return value[1 : len(value)-1]
 	}
 	return value
-}
-
-func checkedArithmeticHelper(operator string) (string, bool) {
-	switch operator {
-	case "+":
-		return "rt_add_i64", true
-	case "-":
-		return "rt_sub_i64", true
-	case "*":
-		return "rt_mul_i64", true
-	case "/":
-		return "rt_div_i64", true
-	case "%":
-		return "rt_rem_i64", true
-	default:
-		return "", false
-	}
-}
-
-func checkedArithmeticHelper32(operator string) (string, bool) {
-	switch operator {
-	case "+":
-		return "rt_add_i32", true
-	case "-":
-		return "rt_sub_i32", true
-	case "*":
-		return "rt_mul_i32", true
-	case "/":
-		return "rt_div_i32", true
-	case "%":
-		return "rt_rem_i32", true
-	default:
-		return "", false
-	}
 }
 
 func sqliteRuntimeFnName(kind semtypes.SQLiteCallKind) string {

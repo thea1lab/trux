@@ -304,12 +304,250 @@ static RT_UNUSED int32_t rt_rem_i32_at(int32_t left, int32_t right, const char* 
     return left % right;
 }
 
+static RT_UNUSED uint8_t rt_add_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    uint32_t result = (uint32_t)left + (uint32_t)right;
+    if (__builtin_expect(result > UINT8_MAX, 0)) {
+        rt_arithmetic_fail("overflow in +", file, line);
+    }
+    return (uint8_t)result;
+}
+
+static RT_UNUSED uint8_t rt_sub_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    if (__builtin_expect(left < right, 0)) {
+        rt_arithmetic_fail("underflow in -", file, line);
+    }
+    return (uint8_t)(left - right);
+}
+
+static RT_UNUSED uint8_t rt_mul_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    uint32_t result = (uint32_t)left * (uint32_t)right;
+    if (__builtin_expect(result > UINT8_MAX, 0)) {
+        rt_arithmetic_fail("overflow in *", file, line);
+    }
+    return (uint8_t)result;
+}
+
+static RT_UNUSED uint8_t rt_div_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("division by zero", file, line);
+    }
+    return (uint8_t)(left / right);
+}
+
+static RT_UNUSED uint8_t rt_rem_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("remainder by zero", file, line);
+    }
+    return (uint8_t)(left % right);
+}
+
+static RT_UNUSED uint32_t rt_add_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    uint64_t result = (uint64_t)left + (uint64_t)right;
+    if (__builtin_expect(result > UINT32_MAX, 0)) {
+        rt_arithmetic_fail("overflow in +", file, line);
+    }
+    return (uint32_t)result;
+}
+
+static RT_UNUSED uint32_t rt_sub_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    if (__builtin_expect(left < right, 0)) {
+        rt_arithmetic_fail("underflow in -", file, line);
+    }
+    return left - right;
+}
+
+static RT_UNUSED uint32_t rt_mul_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    uint64_t result = (uint64_t)left * (uint64_t)right;
+    if (__builtin_expect(result > UINT32_MAX, 0)) {
+        rt_arithmetic_fail("overflow in *", file, line);
+    }
+    return (uint32_t)result;
+}
+
+static RT_UNUSED uint32_t rt_div_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("division by zero", file, line);
+    }
+    return left / right;
+}
+
+static RT_UNUSED uint32_t rt_rem_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    if (__builtin_expect(right == 0, 0)) {
+        rt_arithmetic_fail("remainder by zero", file, line);
+    }
+    return left % right;
+}
+
+static RT_UNUSED int64_t rt_shl_i64_at(int64_t left, int64_t right, const char* file, int line) {
+    if (__builtin_expect(right < 0 || right >= 64, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return (int64_t)((uint64_t)left << (uint32_t)right);
+}
+
+static RT_UNUSED int64_t rt_shr_i64_at(int64_t left, int64_t right, const char* file, int line) {
+    if (__builtin_expect(right < 0 || right >= 64, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    if (left >= 0) {
+        return (int64_t)((uint64_t)left >> (uint32_t)right);
+    }
+    if (right == 0) {
+        return left;
+    }
+    return (int64_t)(~((~(uint64_t)left) >> (uint32_t)right));
+}
+
+static RT_UNUSED int32_t rt_shl_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    if (__builtin_expect(right < 0 || right >= 32, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return (int32_t)((uint32_t)left << (uint32_t)right);
+}
+
+static RT_UNUSED int32_t rt_shr_i32_at(int32_t left, int32_t right, const char* file, int line) {
+    if (__builtin_expect(right < 0 || right >= 32, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    if (left >= 0) {
+        return (int32_t)((uint32_t)left >> (uint32_t)right);
+    }
+    if (right == 0) {
+        return left;
+    }
+    return (int32_t)(~((~(uint32_t)left) >> (uint32_t)right));
+}
+
+static RT_UNUSED uint8_t rt_shl_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    if (__builtin_expect(right >= 8, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return (uint8_t)(((uint32_t)left << right) & 0xFFu);
+}
+
+static RT_UNUSED uint8_t rt_shr_u8_at(uint8_t left, uint8_t right, const char* file, int line) {
+    if (__builtin_expect(right >= 8, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return (uint8_t)(left >> right);
+}
+
+static RT_UNUSED uint32_t rt_shl_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    if (__builtin_expect(right >= 32, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return left << right;
+}
+
+static RT_UNUSED uint32_t rt_shr_u32_at(uint32_t left, uint32_t right, const char* file, int line) {
+    if (__builtin_expect(right >= 32, 0)) {
+        rt_arithmetic_fail("shift count out of range", file, line);
+    }
+    return left >> right;
+}
+
 static RT_UNUSED int32_t rt_int_to_int32_at(int64_t value, const char* file, int line) {
     if (__builtin_expect(value < INT32_MIN || value > INT32_MAX, 0)) {
         fprintf(stderr, "trux runtime error: int-to-int32 conversion out of range\n  at %s:%d\n", file, line);
         exit(1);
     }
     return (int32_t)value;
+}
+
+static RT_UNUSED int32_t rt_uint32_to_int32_at(uint32_t value, const char* file, int line) {
+    if (__builtin_expect(value > (uint32_t)INT32_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: uint32-to-int32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (int32_t)value;
+}
+
+static RT_UNUSED uint8_t rt_int_to_uint8_at(int64_t value, const char* file, int line) {
+    if (__builtin_expect(value < 0 || value > UINT8_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: int-to-uint8 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint8_t)value;
+}
+
+static RT_UNUSED uint8_t rt_int32_to_uint8_at(int32_t value, const char* file, int line) {
+    if (__builtin_expect(value < 0 || value > UINT8_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: int32-to-uint8 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint8_t)value;
+}
+
+static RT_UNUSED uint8_t rt_uint32_to_uint8_at(uint32_t value, const char* file, int line) {
+    if (__builtin_expect(value > UINT8_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: uint32-to-uint8 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint8_t)value;
+}
+
+static RT_UNUSED uint8_t rt_float_to_uint8_at(double value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-uint8 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= 0.0 && value < 256.0), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-uint8 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint8_t)value;
+}
+
+static RT_UNUSED uint8_t rt_float32_to_uint8_at(float value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-uint8 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= 0.0f && value < 256.0f), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-uint8 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint8_t)value;
+}
+
+static RT_UNUSED uint32_t rt_int_to_uint32_at(int64_t value, const char* file, int line) {
+    if (__builtin_expect(value < 0 || value > (int64_t)UINT32_MAX, 0)) {
+        fprintf(stderr, "trux runtime error: int-to-uint32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint32_t)value;
+}
+
+static RT_UNUSED uint32_t rt_int32_to_uint32_at(int32_t value, const char* file, int line) {
+    if (__builtin_expect(value < 0, 0)) {
+        fprintf(stderr, "trux runtime error: int32-to-uint32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint32_t)value;
+}
+
+static RT_UNUSED uint32_t rt_float_to_uint32_at(double value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-uint32 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= 0.0 && value < 4294967296.0), 0)) {
+        fprintf(stderr, "trux runtime error: float-to-uint32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint32_t)value;
+}
+
+static RT_UNUSED uint32_t rt_float32_to_uint32_at(float value, const char* file, int line) {
+    if (__builtin_expect(isnan(value), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-uint32 conversion of NaN\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    if (__builtin_expect(!(value >= 0.0f && value < 4294967296.0f), 0)) {
+        fprintf(stderr, "trux runtime error: float32-to-uint32 conversion out of range\n  at %s:%d\n", file, line);
+        exit(1);
+    }
+    return (uint32_t)value;
 }
 
 static RT_UNUSED int64_t rt_float_to_int_at(double value, const char* file, int line) {
@@ -438,11 +676,223 @@ __device__ static int32_t rt_rem_i32_device(int32_t left, int32_t right) {
     return left % right;
 }
 
+__device__ static uint8_t rt_add_u8_device(uint8_t left, uint8_t right) {
+    uint32_t res = (uint32_t)left + (uint32_t)right;
+    if (res > UINT8_MAX) {
+        asm("trap;");
+    }
+    return (uint8_t)res;
+}
+
+__device__ static uint8_t rt_sub_u8_device(uint8_t left, uint8_t right) {
+    if (left < right) {
+        asm("trap;");
+    }
+    return (uint8_t)(left - right);
+}
+
+__device__ static uint8_t rt_mul_u8_device(uint8_t left, uint8_t right) {
+    uint32_t res = (uint32_t)left * (uint32_t)right;
+    if (res > UINT8_MAX) {
+        asm("trap;");
+    }
+    return (uint8_t)res;
+}
+
+__device__ static uint8_t rt_div_u8_device(uint8_t left, uint8_t right) {
+    if (right == 0) {
+        asm("trap;");
+    }
+    return (uint8_t)(left / right);
+}
+
+__device__ static uint8_t rt_rem_u8_device(uint8_t left, uint8_t right) {
+    if (right == 0) {
+        asm("trap;");
+    }
+    return (uint8_t)(left % right);
+}
+
+__device__ static uint32_t rt_add_u32_device(uint32_t left, uint32_t right) {
+    uint64_t res = (uint64_t)left + (uint64_t)right;
+    if (res > UINT32_MAX) {
+        asm("trap;");
+    }
+    return (uint32_t)res;
+}
+
+__device__ static uint32_t rt_sub_u32_device(uint32_t left, uint32_t right) {
+    if (left < right) {
+        asm("trap;");
+    }
+    return left - right;
+}
+
+__device__ static uint32_t rt_mul_u32_device(uint32_t left, uint32_t right) {
+    uint64_t res = (uint64_t)left * (uint64_t)right;
+    if (res > UINT32_MAX) {
+        asm("trap;");
+    }
+    return (uint32_t)res;
+}
+
+__device__ static uint32_t rt_div_u32_device(uint32_t left, uint32_t right) {
+    if (right == 0) {
+        asm("trap;");
+    }
+    return left / right;
+}
+
+__device__ static uint32_t rt_rem_u32_device(uint32_t left, uint32_t right) {
+    if (right == 0) {
+        asm("trap;");
+    }
+    return left % right;
+}
+
+__device__ static int64_t rt_shl_i64_device(int64_t left, int64_t right) {
+    if (right < 0 || right >= 64) {
+        asm("trap;");
+    }
+    return (int64_t)((uint64_t)left << (uint32_t)right);
+}
+
+__device__ static int64_t rt_shr_i64_device(int64_t left, int64_t right) {
+    if (right < 0 || right >= 64) {
+        asm("trap;");
+    }
+    if (left >= 0) {
+        return (int64_t)((uint64_t)left >> (uint32_t)right);
+    }
+    if (right == 0) {
+        return left;
+    }
+    return (int64_t)(~((~(uint64_t)left) >> (uint32_t)right));
+}
+
+__device__ static int32_t rt_shl_i32_device(int32_t left, int32_t right) {
+    if (right < 0 || right >= 32) {
+        asm("trap;");
+    }
+    return (int32_t)((uint32_t)left << (uint32_t)right);
+}
+
+__device__ static int32_t rt_shr_i32_device(int32_t left, int32_t right) {
+    if (right < 0 || right >= 32) {
+        asm("trap;");
+    }
+    if (left >= 0) {
+        return (int32_t)((uint32_t)left >> (uint32_t)right);
+    }
+    if (right == 0) {
+        return left;
+    }
+    return (int32_t)(~((~(uint32_t)left) >> (uint32_t)right));
+}
+
+__device__ static uint8_t rt_shl_u8_device(uint8_t left, uint8_t right) {
+    if (right >= 8) {
+        asm("trap;");
+    }
+    return (uint8_t)(((uint32_t)left << right) & 0xFFu);
+}
+
+__device__ static uint8_t rt_shr_u8_device(uint8_t left, uint8_t right) {
+    if (right >= 8) {
+        asm("trap;");
+    }
+    return (uint8_t)(left >> right);
+}
+
+__device__ static uint32_t rt_shl_u32_device(uint32_t left, uint32_t right) {
+    if (right >= 32) {
+        asm("trap;");
+    }
+    return left << right;
+}
+
+__device__ static uint32_t rt_shr_u32_device(uint32_t left, uint32_t right) {
+    if (right >= 32) {
+        asm("trap;");
+    }
+    return left >> right;
+}
+
 __device__ static int32_t rt_int_to_int32_device(int64_t value) {
     if (value < INT32_MIN || value > INT32_MAX) {
         asm("trap;");
     }
     return (int32_t)value;
+}
+
+__device__ static int32_t rt_uint32_to_int32_device(uint32_t value) {
+    if (value > (uint32_t)INT32_MAX) {
+        asm("trap;");
+    }
+    return (int32_t)value;
+}
+
+__device__ static uint8_t rt_int_to_uint8_device(int64_t value) {
+    if (value < 0 || value > UINT8_MAX) {
+        asm("trap;");
+    }
+    return (uint8_t)value;
+}
+
+__device__ static uint8_t rt_int32_to_uint8_device(int32_t value) {
+    if (value < 0 || value > UINT8_MAX) {
+        asm("trap;");
+    }
+    return (uint8_t)value;
+}
+
+__device__ static uint8_t rt_uint32_to_uint8_device(uint32_t value) {
+    if (value > UINT8_MAX) {
+        asm("trap;");
+    }
+    return (uint8_t)value;
+}
+
+__device__ static uint8_t rt_float_to_uint8_device(double value) {
+    if (isnan(value) || !(value >= 0.0 && value < 256.0)) {
+        asm("trap;");
+    }
+    return (uint8_t)value;
+}
+
+__device__ static uint8_t rt_float32_to_uint8_device(float value) {
+    if (isnan(value) || !(value >= 0.0f && value < 256.0f)) {
+        asm("trap;");
+    }
+    return (uint8_t)value;
+}
+
+__device__ static uint32_t rt_int_to_uint32_device(int64_t value) {
+    if (value < 0 || value > (int64_t)UINT32_MAX) {
+        asm("trap;");
+    }
+    return (uint32_t)value;
+}
+
+__device__ static uint32_t rt_int32_to_uint32_device(int32_t value) {
+    if (value < 0) {
+        asm("trap;");
+    }
+    return (uint32_t)value;
+}
+
+__device__ static uint32_t rt_float_to_uint32_device(double value) {
+    if (isnan(value) || !(value >= 0.0 && value < 4294967296.0)) {
+        asm("trap;");
+    }
+    return (uint32_t)value;
+}
+
+__device__ static uint32_t rt_float32_to_uint32_device(float value) {
+    if (isnan(value) || !(value >= 0.0f && value < 4294967296.0f)) {
+        asm("trap;");
+    }
+    return (uint32_t)value;
 }
 
 __device__ static int64_t rt_float_to_int_device(double value) {
@@ -485,7 +935,35 @@ __device__ static int32_t rt_float32_to_int32_device(float value) {
 #define rt_mul_i32(LEFT, RIGHT) rt_mul_i32_device((LEFT), (RIGHT))
 #define rt_div_i32(LEFT, RIGHT) rt_div_i32_device((LEFT), (RIGHT))
 #define rt_rem_i32(LEFT, RIGHT) rt_rem_i32_device((LEFT), (RIGHT))
+#define rt_add_u8(LEFT, RIGHT) rt_add_u8_device((LEFT), (RIGHT))
+#define rt_sub_u8(LEFT, RIGHT) rt_sub_u8_device((LEFT), (RIGHT))
+#define rt_mul_u8(LEFT, RIGHT) rt_mul_u8_device((LEFT), (RIGHT))
+#define rt_div_u8(LEFT, RIGHT) rt_div_u8_device((LEFT), (RIGHT))
+#define rt_rem_u8(LEFT, RIGHT) rt_rem_u8_device((LEFT), (RIGHT))
+#define rt_add_u32(LEFT, RIGHT) rt_add_u32_device((LEFT), (RIGHT))
+#define rt_sub_u32(LEFT, RIGHT) rt_sub_u32_device((LEFT), (RIGHT))
+#define rt_mul_u32(LEFT, RIGHT) rt_mul_u32_device((LEFT), (RIGHT))
+#define rt_div_u32(LEFT, RIGHT) rt_div_u32_device((LEFT), (RIGHT))
+#define rt_rem_u32(LEFT, RIGHT) rt_rem_u32_device((LEFT), (RIGHT))
+#define rt_shl_i64(LEFT, RIGHT) rt_shl_i64_device((LEFT), (RIGHT))
+#define rt_shr_i64(LEFT, RIGHT) rt_shr_i64_device((LEFT), (RIGHT))
+#define rt_shl_i32(LEFT, RIGHT) rt_shl_i32_device((LEFT), (RIGHT))
+#define rt_shr_i32(LEFT, RIGHT) rt_shr_i32_device((LEFT), (RIGHT))
+#define rt_shl_u8(LEFT, RIGHT) rt_shl_u8_device((LEFT), (RIGHT))
+#define rt_shr_u8(LEFT, RIGHT) rt_shr_u8_device((LEFT), (RIGHT))
+#define rt_shl_u32(LEFT, RIGHT) rt_shl_u32_device((LEFT), (RIGHT))
+#define rt_shr_u32(LEFT, RIGHT) rt_shr_u32_device((LEFT), (RIGHT))
 #define rt_int_to_int32(VALUE) rt_int_to_int32_device((VALUE))
+#define rt_uint32_to_int32(VALUE) rt_uint32_to_int32_device((VALUE))
+#define rt_int_to_uint8(VALUE) rt_int_to_uint8_device((VALUE))
+#define rt_int32_to_uint8(VALUE) rt_int32_to_uint8_device((VALUE))
+#define rt_uint32_to_uint8(VALUE) rt_uint32_to_uint8_device((VALUE))
+#define rt_float_to_uint8(VALUE) rt_float_to_uint8_device((VALUE))
+#define rt_float32_to_uint8(VALUE) rt_float32_to_uint8_device((VALUE))
+#define rt_int_to_uint32(VALUE) rt_int_to_uint32_device((VALUE))
+#define rt_int32_to_uint32(VALUE) rt_int32_to_uint32_device((VALUE))
+#define rt_float_to_uint32(VALUE) rt_float_to_uint32_device((VALUE))
+#define rt_float32_to_uint32(VALUE) rt_float32_to_uint32_device((VALUE))
 #define rt_float_to_int(VALUE) rt_float_to_int_device((VALUE))
 #define rt_float32_to_int(VALUE) rt_float32_to_int_device((VALUE))
 #define rt_float_to_int32(VALUE) rt_float_to_int32_device((VALUE))
@@ -501,7 +979,35 @@ __device__ static int32_t rt_float32_to_int32_device(float value) {
 #define rt_mul_i32(LEFT, RIGHT) rt_mul_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_div_i32(LEFT, RIGHT) rt_div_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_rem_i32(LEFT, RIGHT) rt_rem_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_add_u8(LEFT, RIGHT) rt_add_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_sub_u8(LEFT, RIGHT) rt_sub_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_mul_u8(LEFT, RIGHT) rt_mul_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_div_u8(LEFT, RIGHT) rt_div_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_rem_u8(LEFT, RIGHT) rt_rem_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_add_u32(LEFT, RIGHT) rt_add_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_sub_u32(LEFT, RIGHT) rt_sub_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_mul_u32(LEFT, RIGHT) rt_mul_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_div_u32(LEFT, RIGHT) rt_div_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_rem_u32(LEFT, RIGHT) rt_rem_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shl_i64(LEFT, RIGHT) rt_shl_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shr_i64(LEFT, RIGHT) rt_shr_i64_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shl_i32(LEFT, RIGHT) rt_shl_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shr_i32(LEFT, RIGHT) rt_shr_i32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shl_u8(LEFT, RIGHT) rt_shl_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shr_u8(LEFT, RIGHT) rt_shr_u8_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shl_u32(LEFT, RIGHT) rt_shl_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
+#define rt_shr_u32(LEFT, RIGHT) rt_shr_u32_at((LEFT), (RIGHT), __FILE__, __LINE__)
 #define rt_int_to_int32(VALUE) rt_int_to_int32_at((VALUE), __FILE__, __LINE__)
+#define rt_uint32_to_int32(VALUE) rt_uint32_to_int32_at((VALUE), __FILE__, __LINE__)
+#define rt_int_to_uint8(VALUE) rt_int_to_uint8_at((VALUE), __FILE__, __LINE__)
+#define rt_int32_to_uint8(VALUE) rt_int32_to_uint8_at((VALUE), __FILE__, __LINE__)
+#define rt_uint32_to_uint8(VALUE) rt_uint32_to_uint8_at((VALUE), __FILE__, __LINE__)
+#define rt_float_to_uint8(VALUE) rt_float_to_uint8_at((VALUE), __FILE__, __LINE__)
+#define rt_float32_to_uint8(VALUE) rt_float32_to_uint8_at((VALUE), __FILE__, __LINE__)
+#define rt_int_to_uint32(VALUE) rt_int_to_uint32_at((VALUE), __FILE__, __LINE__)
+#define rt_int32_to_uint32(VALUE) rt_int32_to_uint32_at((VALUE), __FILE__, __LINE__)
+#define rt_float_to_uint32(VALUE) rt_float_to_uint32_at((VALUE), __FILE__, __LINE__)
+#define rt_float32_to_uint32(VALUE) rt_float32_to_uint32_at((VALUE), __FILE__, __LINE__)
 #define rt_float_to_int(VALUE) rt_float_to_int_at((VALUE), __FILE__, __LINE__)
 #define rt_float32_to_int(VALUE) rt_float32_to_int_at((VALUE), __FILE__, __LINE__)
 #define rt_float_to_int32(VALUE) rt_float_to_int32_at((VALUE), __FILE__, __LINE__)

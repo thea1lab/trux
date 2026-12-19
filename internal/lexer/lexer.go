@@ -71,11 +71,17 @@ func (l *Lexer) NextToken() token.Token {
 		if l.match('=') {
 			return token.Token{Type: token.LessEqual, Lexeme: "<=", Pos: pos}
 		}
+		if l.match('<') {
+			return token.Token{Type: token.Shl, Lexeme: "<<", Pos: pos}
+		}
 		return token.Token{Type: token.Less, Lexeme: "<", Pos: pos}
 	case '>':
 		l.advance()
 		if l.match('=') {
 			return token.Token{Type: token.GreaterEqual, Lexeme: ">=", Pos: pos}
+		}
+		if l.match('>') {
+			return token.Token{Type: token.Shr, Lexeme: ">>", Pos: pos}
 		}
 		return token.Token{Type: token.Greater, Lexeme: ">", Pos: pos}
 	case '+':
@@ -104,7 +110,13 @@ func (l *Lexer) NextToken() token.Token {
 		if l.match('|') {
 			return token.Token{Type: token.Or, Lexeme: "||", Pos: pos}
 		}
-		return token.Token{Type: token.Illegal, Lexeme: "|", Pos: pos}
+		return token.Token{Type: token.Pipe, Lexeme: "|", Pos: pos}
+	case '^':
+		l.advance()
+		return token.Token{Type: token.Caret, Lexeme: "^", Pos: pos}
+	case '~':
+		l.advance()
+		return token.Token{Type: token.Tilde, Lexeme: "~", Pos: pos}
 	case ',':
 		l.advance()
 		return token.Token{Type: token.Comma, Lexeme: ",", Pos: pos}

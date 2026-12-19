@@ -453,3 +453,307 @@ func main() int {
 		t.Fatalf("expected GPU trap on int32 overflow")
 	}
 }
+
+func TestUint8Uint32BitwiseAndExplicitSpellingsHostAndGPU(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Formatter preserves int64/float64/uint8/uint32, unary & and ~, and binary bitwise operators.
+	fmtSrc := "package main\nfunc main() int64 {\nlet a int64 = 10\nlet p *int64 = &a\nlet b uint8 = ~0\nlet x uint32 = uint32(b) << 8 | 170\nlet y uint32 = x & ~255 ^ 15\nlet f float64 = float64(*p)\nprint(a, b, x, y, f)\nreturn 0\n}\n"
+	formatted, err := formatter.Format("test.tx", fmtSrc)
+	if err != nil {
+		t.Fatalf("format failed: %v", err)
+	}
+	for _, want := range []string{
+		"func main() int64 {",
+		"let p *int64 = &a",
+		"let b uint8 = ~0",
+		"let x uint32 = uint32(b) << 8 | 170",
+		"let y uint32 = x & ~255 ^ 15",
+		"let f float64 = float64(*p)",
+	} {
+		if !strings.Contains(formatted, want) {
+			t.Fatalf("formatted missing %q:\n%s", want, formatted)
+		}
+	}
+
+	// 2. Compile-time rejections.
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "u8_lit_oob", body: "let x uint8 = 256", wantErr: "cannot assign int to uint8"},
+		{name: "u8_lit_neg", body: "let x uint8 = -1", wantErr: "cannot assign int to uint8"},
+		{name: "u32_lit_oob", body: "let x uint32 = 4294967296", wantErr: "cannot assign int to uint32"},
+		{name: "u32_lit_neg", body: "let x uint32 = -1", wantErr: "cannot assign int to uint32"},
+		{name: "negate_u8", body: "let x uint8 = 1\nlet y uint8 = -x", wantErr: "cannot negate unsigned type uint8"},
+		{name: "negate_u32", body: "let x uint32 = 1\nlet y uint32 = -x", wantErr: "cannot negate unsigned type uint32"},
+		{name: "bitnot_float", body: "let x float = 1.0\nlet y float = ~x", wantErr: "requires an integer operand"},
+		{name: "bitand_float", body: "let x float = 1.0\nlet y float = x & x", wantErr: "requires matching integer operands"},
+		{name: "shl_mixed", body: "let x uint32 = 1\nlet s uint8 = 2\nlet y uint32 = x << s", wantErr: "requires matching integer operands"},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			f := filepath.Join(dir, "reject_"+tc.name+".tx")
+			src := "package main\nfunc main() int {\n" + tc.body + "\nreturn 0\n}\n"
+			if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			err := runFile(&buf, f)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	// 3. Host behavior: int64/float64 aliases, uint8 bytes, uint32 bitwise ops, signed shifts, collections, maps, conversions.
+	hostFile := filepath.Join(dir, "host_lang03.tx")
+	hostSrc := `package main
+
+func packRGBA(r uint8, g uint8, b uint8, a uint8) uint32 {
+	return uint32(r) << 24 | uint32(g) << 16 | uint32(b) << 8 | uint32(a)
+}
+
+func addExplicit(a int64, b float64) float64 {
+	let n int = a
+	let f float = b
+	return float64(n) + f
+}
+
+func main() int {
+	// int64 and float64 are explicit spellings for int and float.
+	let i64 int64 = 100
+	let i int = i64
+	let f64 float64 = addExplicit(i, 2.5)
+	let f float = f64
+	assert(f == 102.5, "int64/float64 interchangeable with int/float")
+	assert(int64(f64) == 102, "int64() conversion")
+
+	// uint8 bytes, arithmetic, bitwise, collections, maps.
+	let zero uint8 = 0
+	let maxU8 uint8 = 255
+	assert(~zero == 255, "uint8 ~0 == 255")
+	assert(~maxU8 == 0, "uint8 ~255 == 0")
+	assert((maxU8 & 15) == 15 && (zero | 170) == 170 && (170 ^ maxU8) == 85, "uint8 bitwise ops")
+	let b1 uint8 = 1
+	assert((b1 << 7) == 128 && (maxU8 >> 4) == 15, "uint8 shifts")
+	assert(uint8(255.9) == 255 && uint8(-0.0) == 0, "float to uint8 bounds")
+
+	let bytes []uint8 = make([]uint8, 4)
+	bytes[0] = 222
+	bytes[1] = 173
+	bytes[2] = 190
+	bytes[3] = 239
+	let packed uint32 = packRGBA(bytes[0], bytes[1], bytes[2], bytes[3])
+	assert(packed == 3735928559, "RGBA pack matches 0xDEADBEEF")
+	assert(uint8(packed >> 24 & 255) == 222, "unpack R with Go precedence")
+	assert(uint8(packed >> 16 & 255) == 173, "unpack G")
+	assert(uint8(packed >> 8 & 255) == 190, "unpack B")
+	assert(uint8(packed & 255) == 239, "unpack A")
+
+	// Go-style precedence: & binds tighter than ==.
+	assert(packed & 1 == 1, "& binds tighter than ==")
+	let even uint32 = 42
+	assert(even & 1 == 0, "even & 1 == 0")
+
+	// uint32 boundaries and arithmetic.
+	let maxU32 uint32 = 4294967295
+	assert(~maxU32 == 0, "uint32 ~max == 0")
+	assert(maxU32 - 1 == 4294967294, "uint32 sub")
+	assert(maxU32 / 2 == 2147483647 && maxU32 % 2 == 1, "uint32 div/rem")
+	assert(int(maxU32) == 4294967295, "uint32 widens to int")
+	assert(uint32(4294967295.9) == 4294967295, "float64 to uint32 max")
+	assert(int32(uint32(2147483647)) == 2147483647, "uint32 to int32 max")
+
+	// Signed bitwise and arithmetic right shift (including INT64_MIN).
+	let neg int = -8
+	assert(neg >> 2 == -2, "arithmetic right shift on negative int")
+	let min64 int = -9223372036854775808
+	assert(min64 >> 63 == -1 && min64 >> 0 == min64, "INT64_MIN arithmetic right shift")
+	let neg32 int32 = -16
+	assert(neg32 >> 2 == -4 && ~neg32 == 15, "int32 shift and bitwise not")
+
+	// Collections and maps with uint8 and uint32 keys/values.
+	let hist map[uint8]uint32 = map[uint8]uint32{0: 10, 255: 20}
+	hist[42] = 30
+	assert(hist[0] == 10 && hist[42] == 30 && hist[255] == 20, "map[uint8]uint32")
+	let m32 map[uint32]int = map[uint32]int{3735928559: 99}
+	assert(m32[packed] == 99, "map[uint32]int")
+	let l8 list[uint8] = list[uint8]{1, 2, 3}
+	append(l8, 255)
+	assert(len(l8) == 4 && l8[3] == 255, "list[uint8]")
+
+	print(bytes[0], " ", packed)
+	return 0
+}
+`
+	if err := os.WriteFile(hostFile, []byte(hostSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var hostOut bytes.Buffer
+	if err := runFile(&hostOut, hostFile); err != nil {
+		t.Fatalf("host LANG-03 run failed: %v", err)
+	}
+	if hostOut.String() != "222 3735928559\n" {
+		t.Fatalf("stdout = %q, want %q", hostOut.String(), "222 3735928559\n")
+	}
+
+	// 4. Host runtime traps for unsigned arithmetic, shifts, and narrowing conversions.
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "u8_add_ovf", body: "let a uint8 = 255\nprint(a + 1)", wantErr: "overflow in +"},
+		{name: "u8_sub_udf", body: "let a uint8 = 0\nprint(a - 1)", wantErr: "underflow in -"},
+		{name: "u8_mul_ovf", body: "let a uint8 = 16\nprint(a * 16)", wantErr: "overflow in *"},
+		{name: "u8_shl_oob", body: "let a uint8 = 1\nprint(a << 8)", wantErr: "shift count out of range"},
+		{name: "u32_add_ovf", body: "let a uint32 = 4294967295\nprint(a + 1)", wantErr: "overflow in +"},
+		{name: "u32_sub_udf", body: "let a uint32 = 0\nprint(a - 1)", wantErr: "underflow in -"},
+		{name: "u32_shr_oob", body: "let a uint32 = 1\nprint(a >> 32)", wantErr: "shift count out of range"},
+		{name: "i64_shl_neg", body: "let a int = 1\nprint(a << -1)", wantErr: "shift count out of range"},
+		{name: "i32_shr_oob", body: "let a int32 = 1\nprint(a >> 32)", wantErr: "shift count out of range"},
+		{name: "int_to_u8_neg", body: "let a int = -1\nprint(uint8(a))", wantErr: "int-to-uint8 conversion out of range"},
+		{name: "int_to_u8_hi", body: "let a int = 256\nprint(uint8(a))", wantErr: "int-to-uint8 conversion out of range"},
+		{name: "u32_to_i32_hi", body: "let a uint32 = 2147483648\nprint(int32(a))", wantErr: "uint32-to-int32 conversion out of range"},
+		{name: "f64_to_u8_neg", body: "let a float = -0.5\nprint(uint8(a))", wantErr: "float-to-uint8 conversion out of range"},
+		{name: "f64_to_u8_hi", body: "let a float = 256.0\nprint(uint8(a))", wantErr: "float-to-uint8 conversion out of range"},
+		{name: "f64_to_u32_hi", body: "let a float = 4294967296.0\nprint(uint32(a))", wantErr: "float-to-uint32 conversion out of range"},
+	} {
+		t.Run("trap_"+tc.name, func(t *testing.T) {
+			f := filepath.Join(dir, "trap_"+tc.name+".tx")
+			src := "package main\nfunc main() int {\n" + tc.body + "\nreturn 0\n}\n"
+			if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			err := runFile(&buf, f)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	// 5. GPU uint8, uint32, int64, float64 buffers, bitwise packing kernel, and GPU traps.
+	if _, err := exec.LookPath("nvcc"); err != nil {
+		t.Skip("nvcc not installed")
+	}
+	gpuFile := filepath.Join(dir, "gpu_lang03.tx")
+	gpuSrc := `package main
+
+import "gpu"
+
+kernel func packBytes(i int, bytes gpu.Buffer[uint8], out gpu.Buffer[uint32], mask uint32) {
+	let base int = i * 4
+	let r uint32 = uint32(bytes[base])
+	let g uint32 = uint32(bytes[base + 1])
+	let b uint32 = uint32(bytes[base + 2])
+	let a uint32 = uint32(bytes[base + 3])
+	let packed uint32 = r << 24 | g << 16 | b << 8 | a
+	out[i] = (packed ^ mask) & ~0
+}
+
+kernel func scaleExplicit(i int, xs gpu.Buffer[int64], out gpu.Buffer[float64]) {
+	out[i] = float64(xs[i]) * 0.5
+}
+
+func main() int {
+	let hBytes []uint8 = make([]uint8, 8)
+	hBytes[0] = 222
+	hBytes[1] = 173
+	hBytes[2] = 190
+	hBytes[3] = 239
+	hBytes[4] = 1
+	hBytes[5] = 2
+	hBytes[6] = 3
+	hBytes[7] = 4
+	let dBytes gpu.Buffer[uint8] = gpu.from(hBytes)
+	let dPacked gpu.Buffer[uint32] = gpu.alloc(2)
+	gpu.launch1d(packBytes, 2, dBytes, dPacked, 255)
+	gpu.sync()
+	let outPacked []uint32 = make([]uint32, 2)
+	gpu.to(dPacked, outPacked)
+	assert(outPacked[0] == (uint32(3735928559) ^ 255), "GPU uint8->uint32 pack 0")
+	assert(outPacked[1] == (uint32(16909060) ^ 255), "GPU uint8->uint32 pack 1")
+
+	let hI64 []int64 = make([]int64, 2)
+	hI64[0] = 7
+	hI64[1] = 10
+	let dI64 gpu.Buffer[int64] = gpu.from(hI64)
+	let dF64 gpu.Buffer[float64] = gpu.alloc(2)
+	gpu.launch1d(scaleExplicit, 2, dI64, dF64)
+	gpu.sync()
+	let outF64 []float64 = make([]float64, 2)
+	gpu.to(dF64, outF64)
+	assert(outF64[0] == 3.5 && outF64[1] == 5.0, "GPU int64/float64 explicit spellings")
+
+	gpu.free(dBytes)
+	gpu.free(dPacked)
+	gpu.free(dI64)
+	gpu.free(dF64)
+	print("gpu-lang03-ok")
+	return 0
+}
+`
+	if err := os.WriteFile(gpuFile, []byte(gpuSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var gpuOut bytes.Buffer
+	if err := runFile(&gpuOut, gpuFile); err != nil {
+		t.Fatalf("GPU LANG-03 test failed: %v", err)
+	}
+	if gpuOut.String() != "gpu-lang03-ok\n" {
+		t.Fatalf("stdout = %q, want %q", gpuOut.String(), "gpu-lang03-ok\n")
+	}
+
+	// GPU traps on uint8 underflow and uint32 shift out of range.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "gpu_u8_underflow",
+			src: `package main
+import "gpu"
+kernel func underflow(i int, b gpu.Buffer[uint8]) {
+	b[i] = b[i] - 1
+}
+func main() int {
+	let h []uint8 = make([]uint8, 1)
+	let d gpu.Buffer[uint8] = gpu.from(h)
+	gpu.launch1d(underflow, 1, d)
+	gpu.sync()
+	return 0
+}
+`,
+		},
+		{
+			name: "gpu_u32_shift_oob",
+			src: `package main
+import "gpu"
+kernel func badShift(i int, b gpu.Buffer[uint32], s uint32) {
+	b[i] = b[i] << s
+}
+func main() int {
+	let h []uint32 = make([]uint32, 1)
+	h[0] = 1
+	let d gpu.Buffer[uint32] = gpu.from(h)
+	gpu.launch1d(badShift, 1, d, 32)
+	gpu.sync()
+	return 0
+}
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := filepath.Join(dir, tc.name+".tx")
+			if err := os.WriteFile(f, []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if err := runFile(&buf, f); err == nil {
+				t.Fatalf("expected GPU trap for %s", tc.name)
+			}
+		})
+	}
+}

@@ -244,6 +244,14 @@ static RT_UNUSED void rt_print_int32(int32_t value) {
     printf("%" PRId32, value);
 }
 
+static RT_UNUSED void rt_print_uint8(uint8_t value) {
+    printf("%" PRIu8, value);
+}
+
+static RT_UNUSED void rt_print_uint32(uint32_t value) {
+    printf("%" PRIu32, value);
+}
+
 static RT_UNUSED void rt_print_float(double value) {
     printf("%.15g", value);
 }
