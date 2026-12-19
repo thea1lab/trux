@@ -67,6 +67,8 @@ const (
 	CallTensorAdd             CallKind = "tensorAdd"
 	CallTensorTranspose       CallKind = "tensorTranspose"
 	CallTensorMatmul          CallKind = "tensorMatmul"
+	CallFFIInt                CallKind = "ffiCallInt"
+	CallFFIFloat              CallKind = "ffiCallFloat"
 	CallGPUAlloc              CallKind = "gpuAlloc"
 	CallGPUCopyToDevice       CallKind = "copyToDevice"
 	CallGPUCopyToHost         CallKind = "copyToHost"
@@ -704,6 +706,13 @@ var packages = []Package{
 				StatementOnly: false,
 				Detail:        "write flat RGB pixels as a P3 PPM image",
 			},
+		},
+	},
+	{
+		Name: "ffi",
+		Members: []Member{
+			{Package: "ffi", Name: "callInt", Kind: CallFFIInt, Detail: "call a native C adapter with a signed 64-bit result", SignatureText: "ffi.callInt(header string, symbol string, args...) (int, error)"},
+			{Package: "ffi", Name: "callFloat", Kind: CallFFIFloat, Detail: "call a native C adapter with a finite double result", SignatureText: "ffi.callFloat(header string, symbol string, args...) (float, error)"},
 		},
 	},
 	{

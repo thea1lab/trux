@@ -166,6 +166,9 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	}
 	fmt.Fprintln(&out)
 
+	for i := range program.NativeHeaders {
+		fmt.Fprintf(&out, "#include \"trux_native_%d.h\"\n", i)
+	}
 	if err := emitProgramTypes(&out, program); err != nil {
 		return "", err
 	}

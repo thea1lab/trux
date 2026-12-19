@@ -211,6 +211,13 @@ static RT_UNUSED rt_error rt_error_new(rt_arena* arena, rt_string message) {
     return err;
 }
 
+static RT_UNUSED rt_error rt_native_error(rt_arena* arena, int status) {
+    char* message = (char*)rt_arena_alloc(arena, 64);
+    int n = status ? snprintf(message, 64, "native adapter failed (status %d)", status)
+                   : snprintf(message, 64, "nonfinite native result");
+    return rt_error_new(arena, RT_LIT(rt_string, (const uint8_t*)message, (size_t)n));
+}
+
 static RT_UNUSED rt_string rt_error_message(rt_error err) {
     if (err == NULL) {
         return RT_LIT(rt_string, (const uint8_t*)"", 0);

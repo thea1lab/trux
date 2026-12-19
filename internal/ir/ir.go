@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 )
 
 type Program struct {
+	NativeHeaders []string `json:",omitempty"`
 	GPUFunctions map[string]bool `json:",omitempty"`
 	PackageName  string
 	Functions    []*Func
@@ -1157,6 +1159,16 @@ func (*GPUElapsedExpr) Type() ast.Type { return ast.IntType }
 func (*GPUElapsedExpr) Ownership() types.Origin { return types.OriginOwned }
 func (*GPUElapsedExpr) exprNode() {}
 
+type FFICallExpr struct {
+	Symbol string
+	Args []Expr
+	Typ ast.Type
+}
+
+func (e *FFICallExpr) Type() ast.Type { return e.Typ }
+func (*FFICallExpr) Ownership() types.Origin { return types.OriginFrameOwned }
+func (*FFICallExpr) exprNode() {}
+
 type TensorExpr struct {
 	Op string
 	Args []Expr
@@ -1534,6 +1546,7 @@ func (u *usedTypes) note(typ ast.Type) {
 }
 
 type builder struct {
+	nativeHeaders *[]string
 	locals       map[string]*BlockLocal
 	accesses     *kernelAccesses
 	bufferWrites map[string]bool
@@ -1556,6 +1569,7 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesNet: b.info.UsesNet, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
+	b.nativeHeaders = &out.NativeHeaders
 	out.UsesGPULibrary = b.info.UsesGPULibrary
 	if out.UsesHTTP && (len(b.info.Kernels) > 0 || out.UsesGPULibrary) {
 		b.callers = make(map[string][]string)
@@ -2234,6 +2248,24 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 	case *ast.IdentExpr:
 		return &IdentExpr{Local: b.locals[expr.Name], Name: expr.Name, Typ: typ, Origin: origin}, nil
 	case *ast.CallExpr:
+		if expr.Package == "ffi" {
+			header := filepath.Join(filepath.Dir(expr.Start.File), expr.Args[0].(*ast.StringLiteral).Value)
+			found := false
+			for _, path := range *b.nativeHeaders {
+				if path == header {
+					found = true
+					break
+				}
+			}
+			if !found {
+				*b.nativeHeaders = append(*b.nativeHeaders, header)
+			}
+			args, err := b.buildExprs(expr.Args[2:])
+			if err != nil {
+				return nil, err
+			}
+			return &FFICallExpr{Symbol: expr.Args[1].(*ast.StringLiteral).Value, Args: args, Typ: typ}, nil
+		}
 		if expr.Package == "tensor" {
 			args, err := b.buildExprs(expr.Args)
 			if err != nil {

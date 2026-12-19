@@ -508,7 +508,7 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 			return true
 		}
 		return false
-	case *StrconvCallExpr:
+	case *FFICallExpr, *StrconvCallExpr:
 		return true
 	case *FmtCallExpr:
 		return expr.Kind == semtypes.FmtCallSprintf
@@ -1084,7 +1084,7 @@ func exprNeedsFrame(expr Expr) bool {
 			}
 		}
 		return false
-	case *StrconvCallExpr:
+	case *FFICallExpr, *StrconvCallExpr:
 		return true
 	case *FmtCallExpr:
 		return true
@@ -1582,6 +1582,13 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			}
 		}
 		return ""
+	case *FFICallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *StrconvCallExpr:
 		for _, arg := range expr.Args {
 			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
@@ -1831,7 +1838,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr, *SortCallExpr, *RandCallExpr, *TestingCallExpr, *NetCallExpr:
+	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *FFICallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr, *SortCallExpr, *RandCallExpr, *TestingCallExpr, *NetCallExpr:
 		return IsDynamicType(expr.Type())
 	case *MathCallExpr:
 		return false

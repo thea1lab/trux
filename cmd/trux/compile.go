@@ -146,6 +146,13 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 	}
 
 	headers := []runtimeHeader{{Name: runtimec.HeaderName, Source: runtimec.Source}}
+	for i, path := range typedIR.NativeHeaders {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read native adapter: %w", err)
+		}
+		headers = append(headers, runtimeHeader{Name: fmt.Sprintf("trux_native_%d.h", i), Source: string(data)})
+	}
 	if typedIR.UsesHTTP {
 		headers = append(headers, runtimeHeader{Name: runtimec.HTTPHeaderName, Source: runtimec.HTTPSource})
 	}

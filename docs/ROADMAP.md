@@ -322,7 +322,10 @@ The [key/value cache](../examples/projects/tiny_transformer/main.tx) reuses earl
 
 ### Phase 4. Libraries and tooling
 
-- [ ] APP-01. Design C interoperability with explicit rules for ownership, borrowed buffers, resource cleanup and error handling. Demonstrate a small native library binding.
+- [x] APP-01. Design C interoperability with explicit rules for ownership, borrowed buffers, resource cleanup and error handling. Demonstrate a small native library binding.
+
+The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value and borrows strings and numeric slices for one call. The [native example](../examples/projects/native_stats/main.tx) uses `strtod` and `memchr`. [Tests](../cmd/trux/ffi_test.go) cover adapter signatures, empty input and failure paths.
+
 - [ ] APP-02. Add generics for reusable collections and algorithms.
 - [ ] APP-03. Add struct methods and evaluate interfaces against concrete library examples.
 - [ ] APP-04. Add function values for callbacks and reusable algorithms.

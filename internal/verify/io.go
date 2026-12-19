@@ -48,6 +48,15 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 			c.stop("expected positive CSV column count")
 		}
 		result = c.unknownList(ast.StringType)
+	case *ir.FFICallExpr:
+		for _, arg := range x.Args {
+			if _, ok := arg.Type().(*ast.SliceType); ok {
+				c.collection(s, arg)
+			} else {
+				c.eval(s, arg)
+			}
+		}
+		result = c.domain(x.Typ.(*ast.TupleType).Types[0], 0)
 	case *ir.StrconvCallExpr:
 		v, errVal := c.strconvParse(s, x)
 		return v, errVal, true

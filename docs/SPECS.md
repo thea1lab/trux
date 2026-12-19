@@ -808,6 +808,24 @@ Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer 
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
+### Native C adapters
+
+`ffi.callInt("native.h", "symbol", args...)` and `ffi.callFloat` call a trusted
+adapter defined in a self-contained header beside the source. Both names
+are literals. The adapter returns an `int` status and writes through its
+first argument, an `int64_t*` or `double*`. A nonzero status or nonfinite
+double yields a zero result and a non-nil error. Success yields a value
+and nil. The checker assumes the adapter returns normally and allows
+either outcome. It does not verify the foreign code.
+
+Scalars use the corresponding fixed-width C type, `bool`, `float` or
+`double`. A numeric or boolean slice passes a const element pointer
+and a `size_t` count. A string passes a const byte pointer and byte count,
+with no trailing zero guaranteed. Empty inputs may use a null pointer.
+The adapter may neither modify, free nor retain borrowed storage. It must
+release all resources it acquires on every return path. Raw pointers and
+native resources cannot cross this interface. See the [C adapter example](https://github.com/thea1lab/trux/blob/main/examples/projects/native_stats/native.h).
+
 ### Transfer counters
 
 `gpu.uploadCount()` and `gpu.downloadCount()` return per-thread counts

@@ -1,0 +1,22 @@
+package main
+
+import "ffi"
+
+func main() int
+  ensures result == 0 || result == 1
+{
+  let data []uint8 = make([]uint8, 4)
+  data[2] = uint8(42)
+  let index int, err error = ffi.callInt("native.h", "find_byte", data[1:4], uint8(42))
+  if err != nil {
+    print(err)
+    return 1
+  }
+  let number float, parseErr error = ffi.callFloat("native.h", "parse_decimal", "12.5")
+  if parseErr != nil {
+    print(parseErr)
+    return 1
+  }
+  print("index ", index, " value ", number)
+  return 0
+}
