@@ -750,6 +750,15 @@ Unit test files end in `.test.tx` and are executed with `trux test [path]`.
 - Benchmark functions are named `func benchName()` (same signature rules) and run when `--bench` or `--bench-only` is passed (`--bench-time <ms>` sets the adaptive calibration window, default `100` ms; `--bench-iters <N>` fixes the iteration count). Each iteration rewinds its frame arena and reports iterations, `ns/op`, and `ops/s`.
 - Rich runtime assertions require `import "testing"` (all statement-only, reporting `got`, `want`, and source `file:line:col` on failure while still proving argument memory/bounds safety): `testing.assertEq(got, want, msg)`, `testing.assertNe(got, unexpected, msg)`, `testing.assertApprox(got, want, tol, msg)` (requires `tol >= 0`), `testing.assertTrue(cond, msg)`, `testing.assertFalse(cond, msg)`, `testing.assertNil(err, msg)`, `testing.assertErr(err, msg)`, and `testing.assertContains(haystack, needle, msg)`.
 
+## Networking and HTTP client (`net`)
+
+TCP sockets, UDP sockets, and HTTP/1.1 client requests require `import "net"` (emits the optional `trux_net_runtime.h` header only when used):
+
+- TCP server and client: `net.listenTcp(host string, port int) (*net.Listener, error)` (`port == 0` binds an ephemeral port), `net.listenerPort(ln *net.Listener) int`, `net.accept(ln *net.Listener) (*net.Conn, error)`, `net.closeListener(ln *net.Listener)`, `net.dialTcp(host string, port int) (*net.Conn, error)`, `net.setTimeoutMillis(conn *net.Conn, millis int) error`, `net.write(conn *net.Conn, data list[uint8]) (int, error)`, `net.writeString(conn *net.Conn, s string) (int, error)`, `net.read(conn *net.Conn, maxBytes int) (list[uint8], error)`, `net.readString(conn *net.Conn, maxBytes int) (string, error)`, and `net.close(conn *net.Conn)`.
+- UDP sockets: `net.bindUdp(host string, port int) (*net.UdpConn, error)`, `net.udpPort(sock *net.UdpConn) int`, `net.udpSetTimeoutMillis(sock *net.UdpConn, millis int) error`, `net.udpSendTo(sock *net.UdpConn, host string, port int, data list[uint8]) (int, error)`, `net.udpRecv(sock *net.UdpConn, maxBytes int) (list[uint8], error)`, and `net.closeUdp(sock *net.UdpConn)`.
+- HTTP/1.1 client: `net.httpGet(url string) (*net.Response, error)`, `net.httpPost(url string, contentType string, body string) (*net.Response, error)`, `net.httpRequest(method string, url string, headers map[string]string, body string) (*net.Response, error)` (supports `Content-Length`, `Transfer-Encoding: chunked`, and close-delimited responses), plus `net.responseStatus(res *net.Response) int`, `net.responseBody(res *net.Response) string`, `net.responseHeader(res *net.Response, name string) string`, and `net.responseHeaders(res *net.Response) map[string]string`.
+- All close functions (`net.close`, `net.closeListener`, `net.closeUdp`) are idempotent and work with `defer`; the proof checker verifies port ranges (`[0, 65535]` for bind/listen, `[1, 65535]` for dial/send), non-negative read sizes, and non-negative timeouts.
+
 ## Time
 
 Time operations require `import "time"`:

@@ -24,6 +24,7 @@ type Program struct {
 	UsesSQLite   bool
 	UsesJSON     bool
 	UsesJWT      bool
+	UsesNet      bool
 	UsesEnv      bool
 	UsesArgs     bool
 	UsedTypes    []ast.Type
@@ -1063,6 +1064,19 @@ func (e *TestingCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*TestingCallExpr) exprNode() {}
 
+type NetCallExpr struct {
+	Kind   types.NetCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *NetCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *NetCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*NetCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -1341,6 +1355,17 @@ func Build(program *ast.Program, info *types.Info) (*Program, error) {
 		builder.used.note(&ast.TupleType{Types: []ast.Type{ast.StringType, ast.ErrorType}})
 		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.JWTClaimsType, ast.ErrorType}})
 	}
+	if out.UsesNet {
+		builder.used.note(stdlib.NetConnType)
+		builder.used.note(stdlib.NetListenerType)
+		builder.used.note(stdlib.NetUdpConnType)
+		builder.used.note(stdlib.NetResponseType)
+		builder.used.note(stdlib.NetHeadersMapType)
+		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.NetConnType, ast.ErrorType}})
+		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.NetListenerType, ast.ErrorType}})
+		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.NetUdpConnType, ast.ErrorType}})
+		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.NetResponseType, ast.ErrorType}})
+	}
 	if out.UsesEnv {
 		builder.used.note(&ast.MapType{Key: ast.StringType, Value: ast.StringType})
 	}
@@ -1445,7 +1470,7 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	for k, v := range b.info.Enums {
 		enums[k] = v
 	}
-	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
+	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesNet: b.info.UsesNet, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
 	if out.UsesHTTP && len(b.info.Kernels) > 0 {
@@ -2270,6 +2295,13 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &TestingCallExpr{Kind: testSig.Kind, ValueType: testSig.ValueType, Args: args, Pos: expr.Start, Typ: typ, Origin: origin}, nil
+		}
+		if netSig, ok := b.info.NetCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &NetCallExpr{Kind: netSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

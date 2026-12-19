@@ -648,8 +648,14 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		if ref := c.nodeValue(s, e); ref != nil {
 			return value{ref: ref}
 		}
+		if d, ok := e.(*ir.DeferArgExpr); ok {
+			if d.Index < 0 || d.Index >= len(c.deferVals) {
+				c.stop("unknown deferred argument")
+			}
+			return c.deferVals[d.Index]
+		}
 		if id, ok := e.(*ir.IdentExpr); ok {
-			if i := s.find(id.Name); i >= len(c.fn.Params) && s[i].v.heap {
+			if i := s.find(id.Name); i >= len(c.fn.Params) && (s[i].v.heap || s[i].v.netKind != "" || s[i].v.rng) {
 				return s[i].v
 			}
 		}
@@ -689,6 +695,8 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return c.sortExpr(s, x)
 	case *ir.RandCallExpr:
 		return c.randExpr(s, x)
+	case *ir.NetCallExpr:
+		return c.netExpr(s, x)
 	case *ir.ConvertExpr:
 		return c.convertValue(s, x)
 	case *ir.NilLiteral:

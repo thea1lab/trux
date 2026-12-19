@@ -45,6 +45,9 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 		c.testingAssert(s, tc)
 		return value{}
 	}
+	if nc, ok := e.(*ir.NetCallExpr); ok && c.netMutate(s, nc) {
+		return value{}
+	}
 	if msg, ok := e.(*ir.JSONCallExpr); ok {
 		c.editJSON(s, msg)
 		return value{}

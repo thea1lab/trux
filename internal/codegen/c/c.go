@@ -161,6 +161,9 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	if program.UsesJWT {
 		fmt.Fprintf(&out, "#include %s\n", cStringLiteral(runtimec.JWTHeaderName))
 	}
+	if program.UsesNet {
+		fmt.Fprintf(&out, "#include %s\n", cStringLiteral(runtimec.NetHeaderName))
+	}
 	fmt.Fprintln(&out)
 
 	if err := emitProgramTypes(&out, program); err != nil {
@@ -210,6 +213,9 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	}
 	if program.UsesJWT {
 		fmt.Fprintf(&out, "\n%s\n", runtimec.JWTImplSource)
+	}
+	if program.UsesNet {
+		fmt.Fprintf(&out, "\n%s\n", runtimec.NetImplSource)
 	}
 
 	for _, fn := range program.Functions {

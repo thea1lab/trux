@@ -144,6 +144,8 @@ func extractDeferArgs(action Stmt) ([]Expr, error) {
 			takeSlice(e.Args)
 		case *TestingCallExpr:
 			takeSlice(e.Args)
+		case *NetCallExpr:
+			takeSlice(e.Args)
 		case *MathCallExpr:
 			take(&e.Arg)
 		case *ErrorsNewExpr:

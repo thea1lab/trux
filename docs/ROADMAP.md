@@ -256,7 +256,9 @@ We added the `sort` and `rand` standard library packages across `internal/stdlib
 - [x] LIB-06. Extend the test runner with benchmarks and richer assertions.
 
 We added the `testing` standard library package (`assertEq`, `assertNe`, `assertApprox`, `assertTrue`, `assertFalse`, `assertNil`, `assertErr`, `assertContains`) reporting structured `got`/`want`/`diff`/`at file:line:col` failure diagnostics while verifying argument safety, and extended `trux test` in [cmd/trux/test.go](../cmd/trux/test.go) and [internal/codegen/c/c.go](../internal/codegen/c/c.go) with `func bench*()` benchmarks (`--bench`, `--bench-only`, `--bench-time`, `--bench-iters`) that verify benchmark bodies, rewind a frame arena per iteration, and report iterations, `ns/op`, and `ops/s`. Documented in [SPECS.md](SPECS.md#test-runner-benchmarks-and-assertions-testing) and verified end-to-end in [testing_bench_test.go](../cmd/trux/testing_bench_test.go).
-- [ ] LIB-07. Add TCP, UDP and HTTP client support.
+- [x] LIB-07. Add TCP, UDP and HTTP client support.
+
+We added the `net` standard library package with an optional `trux_net_runtime.h` POSIX socket header ([net.go](../internal/runtime/c/net.go)) across `internal/stdlib`, `internal/modules`, `internal/types/net.go`, `internal/ir`, `internal/codegen/c`, `cmd/trux/compile.go`, and `internal/verify/net.go`. It provides TCP listeners and clients (`listenTcp`, `listenerPort`, `accept`, `dialTcp`, `setTimeoutMillis`, `write`, `writeString`, `read`, `readString`, `close`, `closeListener`), UDP sockets (`bindUdp`, `udpPort`, `udpSetTimeoutMillis`, `udpSendTo`, `udpRecv`, `closeUdp`), and an HTTP/1.1 client (`httpGet`, `httpPost`, `httpRequest`, `responseStatus`, `responseBody`, `responseHeader`, `responseHeaders`) supporting `Content-Length` and chunked transfer encoding, `defer`-based cleanup, and proof-checked port/timeout/read bounds. Documented in [SPECS.md](SPECS.md#networking-and-http-client-net) and verified against local loopback sockets and `httptest.NewServer` in [net_lib_test.go](../cmd/trux/net_lib_test.go).
 
 ## GPU programming and inference
 

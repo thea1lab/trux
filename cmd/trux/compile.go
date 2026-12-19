@@ -162,6 +162,9 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 	if typedIR.UsesJWT {
 		headers = append(headers, runtimeHeader{Name: runtimec.JWTHeaderName, Source: runtimec.JWTHeaderSource})
 	}
+	if typedIR.UsesNet {
+		headers = append(headers, runtimeHeader{Name: runtimec.NetHeaderName, Source: runtimec.NetHeaderSource})
+	}
 
 	return &compileResult{
 		CSource:           cSource,

@@ -75,10 +75,12 @@ type Info struct {
 	SortCalls     map[*ast.CallExpr]SortCallSig
 	RandCalls     map[*ast.CallExpr]RandCallSig
 	TestingCalls  map[*ast.CallExpr]TestingCallSig
+	NetCalls      map[*ast.CallExpr]NetCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
 	UsesJWT       bool
+	UsesNet       bool
 	UsesEnv       bool
 	UsesArgs      bool
 }
@@ -578,6 +580,7 @@ func Check(program *ast.Program) (*Info, error) {
 			SortCalls:     map[*ast.CallExpr]SortCallSig{},
 			RandCalls:     map[*ast.CallExpr]RandCallSig{},
 			TestingCalls:  map[*ast.CallExpr]TestingCallSig{},
+			NetCalls:      map[*ast.CallExpr]NetCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -600,6 +603,10 @@ func Check(program *ast.Program) (*Info, error) {
 		}
 		if imp.Path == "rand" {
 			c.registerRandStructs()
+		}
+		if imp.Path == "net" {
+			c.info.UsesNet = true
+			c.registerNetStructs()
 		}
 	}
 
@@ -3692,6 +3699,10 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 			}
 		}
 		c.info.BytesCalls[expr] = BytesCallSig{Kind: BytesCallKind(member.Kind)}
+	} else if member.Package == "net" {
+		c.info.UsesNet = true
+		c.registerNetStructs()
+		c.info.NetCalls[expr] = NetCallSig{Kind: NetCallKind(member.Kind)}
 	} else if member.Package == "math" {
 		c.info.MathCalls[expr] = MathCallSig{Kind: MathCallKind(member.Kind)}
 	} else {
@@ -4100,6 +4111,26 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 		if typ.Package == "rand" && typ.Name == "Rng" {
 			c.registerRandStructs()
 			typ.ResolvedName = "trux_rand_rng"
+		}
+		if typ.Package == "net" {
+			switch typ.Name {
+			case "Conn":
+				c.info.UsesNet = true
+				c.registerNetStructs()
+				typ.ResolvedName = "trux_net_conn"
+			case "Listener":
+				c.info.UsesNet = true
+				c.registerNetStructs()
+				typ.ResolvedName = "trux_net_listener"
+			case "UdpConn":
+				c.info.UsesNet = true
+				c.registerNetStructs()
+				typ.ResolvedName = "trux_net_udp"
+			case "Response":
+				c.info.UsesNet = true
+				c.registerNetStructs()
+				typ.ResolvedName = "trux_net_response"
+			}
 		}
 		sig, ok := c.info.Structs[typ.TargetName()]
 		if !ok {

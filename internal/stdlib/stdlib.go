@@ -258,6 +258,30 @@ const (
 	CallTestingAssertNil      CallKind = "testingAssertNil"
 	CallTestingAssertErr      CallKind = "testingAssertErr"
 	CallTestingAssertContains CallKind = "testingAssertContains"
+	CallNetListenTCP          CallKind = "netListenTcp"
+	CallNetListenerPort       CallKind = "netListenerPort"
+	CallNetAccept             CallKind = "netAccept"
+	CallNetCloseListener      CallKind = "netCloseListener"
+	CallNetDialTCP            CallKind = "netDialTcp"
+	CallNetSetTimeoutMillis   CallKind = "netSetTimeoutMillis"
+	CallNetWrite              CallKind = "netWrite"
+	CallNetWriteString        CallKind = "netWriteString"
+	CallNetRead               CallKind = "netRead"
+	CallNetReadString         CallKind = "netReadString"
+	CallNetClose              CallKind = "netClose"
+	CallNetBindUDP            CallKind = "netBindUdp"
+	CallNetUDPPort            CallKind = "netUdpPort"
+	CallNetUDPSetTimeout      CallKind = "netUdpSetTimeoutMillis"
+	CallNetUDPSendTo          CallKind = "netUdpSendTo"
+	CallNetUDPRecv            CallKind = "netUdpRecv"
+	CallNetCloseUDP           CallKind = "netCloseUdp"
+	CallNetHTTPGet            CallKind = "netHttpGet"
+	CallNetHTTPPost           CallKind = "netHttpPost"
+	CallNetHTTPRequest        CallKind = "netHttpRequest"
+	CallNetResponseStatus     CallKind = "netResponseStatus"
+	CallNetResponseBody       CallKind = "netResponseBody"
+	CallNetResponseHeader     CallKind = "netResponseHeader"
+	CallNetResponseHeaders    CallKind = "netResponseHeaders"
 )
 
 type ResultOrigin string
@@ -326,6 +350,12 @@ var (
 	StringsBuilderType = &ast.PointerType{Elem: &ast.StructType{Name: "Builder", Package: "strings", ResolvedName: "trux_string_builder"}}
 
 	RandRngType = &ast.PointerType{Elem: &ast.StructType{Name: "Rng", Package: "rand", ResolvedName: "trux_rand_rng"}}
+
+	NetConnType       = &ast.PointerType{Elem: &ast.StructType{Name: "Conn", Package: "net", ResolvedName: "trux_net_conn"}}
+	NetListenerType   = &ast.PointerType{Elem: &ast.StructType{Name: "Listener", Package: "net", ResolvedName: "trux_net_listener"}}
+	NetUdpConnType    = &ast.PointerType{Elem: &ast.StructType{Name: "UdpConn", Package: "net", ResolvedName: "trux_net_udp"}}
+	NetResponseType   = &ast.PointerType{Elem: &ast.StructType{Name: "Response", Package: "net", ResolvedName: "trux_net_response"}}
+	NetHeadersMapType = &ast.MapType{Key: ast.StringType, Value: ast.StringType}
 
 	ByteListType = &ast.ListType{Elem: ast.Uint8Type}
 )
@@ -1238,6 +1268,35 @@ var packages = []Package{
 			{Package: "testing", Name: "assertNil", Kind: CallTestingAssertNil, Params: []Param{{Name: "err", Type: ast.ErrorType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that an error value is nil"},
 			{Package: "testing", Name: "assertErr", Kind: CallTestingAssertErr, Params: []Param{{Name: "err", Type: ast.ErrorType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that an error value is non-nil"},
 			{Package: "testing", Name: "assertContains", Kind: CallTestingAssertContains, Params: []Param{{Name: "haystack", Type: ast.StringType}, {Name: "needle", Type: ast.StringType}, {Name: "msg", Type: ast.StringType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "assert that haystack contains needle"},
+		},
+	},
+	{
+		Name: "net",
+		Members: []Member{
+			{Package: "net", Name: "listenTcp", Kind: CallNetListenTCP, Params: []Param{{Name: "host", Type: ast.StringType}, {Name: "port", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetListenerType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "bind and listen on a TCP address (port 0 chooses an ephemeral port)"},
+			{Package: "net", Name: "listenerPort", Kind: CallNetListenerPort, Params: []Param{{Name: "ln", Type: NetListenerType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return the bound TCP listener port"},
+			{Package: "net", Name: "accept", Kind: CallNetAccept, Params: []Param{{Name: "ln", Type: NetListenerType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetConnType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "accept an incoming TCP connection"},
+			{Package: "net", Name: "closeListener", Kind: CallNetCloseListener, Params: []Param{{Name: "ln", Type: NetListenerType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "close a TCP listener"},
+			{Package: "net", Name: "dialTcp", Kind: CallNetDialTCP, Params: []Param{{Name: "host", Type: ast.StringType}, {Name: "port", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetConnType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "connect to a remote TCP host and port"},
+			{Package: "net", Name: "setTimeoutMillis", Kind: CallNetSetTimeoutMillis, Params: []Param{{Name: "conn", Type: NetConnType}, {Name: "millis", Type: ast.IntType}}, ReturnType: ast.ErrorType, ResultOrigin: ResultFrameOwned, Detail: "set read/write socket timeout in milliseconds on a TCP connection"},
+			{Package: "net", Name: "write", Kind: CallNetWrite, Params: []Param{{Name: "conn", Type: NetConnType}, {Name: "data", Type: ByteListType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "write all bytes in data to a TCP connection"},
+			{Package: "net", Name: "writeString", Kind: CallNetWriteString, Params: []Param{{Name: "conn", Type: NetConnType}, {Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "write a string to a TCP connection"},
+			{Package: "net", Name: "read", Kind: CallNetRead, Params: []Param{{Name: "conn", Type: NetConnType}, {Name: "maxBytes", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read up to maxBytes bytes from a TCP connection"},
+			{Package: "net", Name: "readString", Kind: CallNetReadString, Params: []Param{{Name: "conn", Type: NetConnType}, {Name: "maxBytes", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.StringType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "read up to maxBytes bytes as a string from a TCP connection"},
+			{Package: "net", Name: "close", Kind: CallNetClose, Params: []Param{{Name: "conn", Type: NetConnType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "close a TCP connection"},
+			{Package: "net", Name: "bindUdp", Kind: CallNetBindUDP, Params: []Param{{Name: "host", Type: ast.StringType}, {Name: "port", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetUdpConnType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "bind a UDP socket (port 0 chooses an ephemeral port)"},
+			{Package: "net", Name: "udpPort", Kind: CallNetUDPPort, Params: []Param{{Name: "sock", Type: NetUdpConnType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return the bound local UDP port"},
+			{Package: "net", Name: "udpSetTimeoutMillis", Kind: CallNetUDPSetTimeout, Params: []Param{{Name: "sock", Type: NetUdpConnType}, {Name: "millis", Type: ast.IntType}}, ReturnType: ast.ErrorType, ResultOrigin: ResultFrameOwned, Detail: "set read/write timeout in milliseconds on a UDP socket"},
+			{Package: "net", Name: "udpSendTo", Kind: CallNetUDPSendTo, Params: []Param{{Name: "sock", Type: NetUdpConnType}, {Name: "host", Type: ast.StringType}, {Name: "port", Type: ast.IntType}, {Name: "data", Type: ByteListType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "send a UDP datagram to host and port"},
+			{Package: "net", Name: "udpRecv", Kind: CallNetUDPRecv, Params: []Param{{Name: "sock", Type: NetUdpConnType}, {Name: "maxBytes", Type: ast.IntType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "receive one UDP datagram up to maxBytes bytes"},
+			{Package: "net", Name: "closeUdp", Kind: CallNetCloseUDP, Params: []Param{{Name: "sock", Type: NetUdpConnType}}, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "close a UDP socket"},
+			{Package: "net", Name: "httpGet", Kind: CallNetHTTPGet, Params: []Param{{Name: "url", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetResponseType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "perform an HTTP/1.1 GET request"},
+			{Package: "net", Name: "httpPost", Kind: CallNetHTTPPost, Params: []Param{{Name: "url", Type: ast.StringType}, {Name: "contentType", Type: ast.StringType}, {Name: "body", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetResponseType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "perform an HTTP/1.1 POST request"},
+			{Package: "net", Name: "httpRequest", Kind: CallNetHTTPRequest, Params: []Param{{Name: "method", Type: ast.StringType}, {Name: "url", Type: ast.StringType}, {Name: "headers", Type: NetHeadersMapType}, {Name: "body", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{NetResponseType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "perform an HTTP/1.1 request with custom method, headers, and body"},
+			{Package: "net", Name: "responseStatus", Kind: CallNetResponseStatus, Params: []Param{{Name: "res", Type: NetResponseType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return the HTTP status code of a response"},
+			{Package: "net", Name: "responseBody", Kind: CallNetResponseBody, Params: []Param{{Name: "res", Type: NetResponseType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return the HTTP response body"},
+			{Package: "net", Name: "responseHeader", Kind: CallNetResponseHeader, Params: []Param{{Name: "res", Type: NetResponseType}, {Name: "name", Type: ast.StringType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "return an HTTP response header value by case-insensitive name"},
+			{Package: "net", Name: "responseHeaders", Kind: CallNetResponseHeaders, Params: []Param{{Name: "res", Type: NetResponseType}}, ReturnType: NetHeadersMapType, ResultOrigin: ResultFrameOwned, Detail: "return a copy of all HTTP response headers keyed by lowercase name"},
 		},
 	},
 }

@@ -17,6 +17,7 @@ type value struct {
 	native              *handle
 	builder, byteCount  *value
 	rng                 bool
+	netKind             string
 	dynamic, rangeOf    *dynamicList
 	rows                *[]view
 	mem                 *view

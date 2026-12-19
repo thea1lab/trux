@@ -61,6 +61,8 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 		return c.bytesRead(s, x)
 	case *ir.SortCallExpr:
 		return c.sortBinarySearch(s, x)
+	case *ir.NetCallExpr:
+		return c.netRead(s, x)
 	default:
 		return value{}, value{}, false
 	}

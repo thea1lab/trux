@@ -780,6 +780,22 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 					typ.ResolvedName = "trux_rand_rng"
 					return nil
 				}
+				if typ.Package == "net" {
+					switch typ.Name {
+					case "Conn":
+						typ.ResolvedName = "trux_net_conn"
+						return nil
+					case "Listener":
+						typ.ResolvedName = "trux_net_listener"
+						return nil
+					case "UdpConn":
+						typ.ResolvedName = "trux_net_udp"
+						return nil
+					case "Response":
+						typ.ResolvedName = "trux_net_response"
+						return nil
+					}
+				}
 				return l.errorInUnit(unit, pos, "package %q has no struct %q", typ.Package, typ.Name)
 			}
 			var private *structInfo

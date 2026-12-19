@@ -420,7 +420,9 @@ func IsOpaqueRuntimeStructName(name string) bool {
 	return name == "trux_sqlite_db" || name == "trux_sqlite_stmt" ||
 		name == "trux_json_doc" || name == "trux_json_val" ||
 		name == "trux_json_mut_doc" || name == "trux_json_mut_val" ||
-		name == "trux_jwt_claims"
+		name == "trux_jwt_claims" ||
+		name == "trux_net_conn" || name == "trux_net_listener" ||
+		name == "trux_net_udp" || name == "trux_net_response"
 }
 
 func IsOpaqueRuntimePointer(typ ast.Type) bool {
@@ -520,6 +522,8 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 		return expr.Kind == semtypes.RandCallNew
 	case *TestingCallExpr:
 		return false
+	case *NetCallExpr:
+		return netAllocatesInTarget(expr.Kind)
 	case *BinaryExpr:
 		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
 	case *ErrorsNewExpr:
@@ -1104,6 +1108,16 @@ func exprNeedsFrame(expr Expr) bool {
 		return false
 	case *TestingCallExpr:
 		return true
+	case *NetCallExpr:
+		if netAllocatesInTarget(expr.Kind) {
+			return true
+		}
+		for _, arg := range expr.Args {
+			if exprNeedsFrame(arg) {
+				return true
+			}
+		}
+		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
@@ -1606,6 +1620,13 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			}
 		}
 		return ""
+	case *NetCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *BinaryExpr:
 		if reason := exprPublishReason(program, expr.Left, declared, tainted); reason != "" {
 			return reason
@@ -1783,7 +1804,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr, *SortCallExpr, *RandCallExpr, *TestingCallExpr:
+	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr, *SortCallExpr, *RandCallExpr, *TestingCallExpr, *NetCallExpr:
 		return IsDynamicType(expr.Type())
 	case *MathCallExpr:
 		return false
@@ -1938,6 +1959,17 @@ func FormatGPUReport(program *Program, sourceRoot string) string {
 		walkLaunches(fn.Name, fn.Body)
 	}
 	return out.String()
+}
+
+func netAllocatesInTarget(kind semtypes.NetCallKind) bool {
+	switch kind {
+	case semtypes.NetCallListenerPort, semtypes.NetCallCloseListener,
+		semtypes.NetCallClose, semtypes.NetCallUDPPort,
+		semtypes.NetCallCloseUDP, semtypes.NetCallResponseStatus:
+		return false
+	default:
+		return true
+	}
 }
 
 func bytesAllocatesInTarget(kind semtypes.BytesCallKind) bool {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
+	"github.com/claudioscheer/trux/internal/types"
 )
 
 func dictKey(keyType ast.Type, k value) (string, bool) {
@@ -53,6 +54,12 @@ func (c *checker) dictionary(s scope, e ir.Expr) value {
 	switch x := e.(type) {
 	case *ir.EnvExpr:
 		return value{dict: &dictionary{size: c.domain(ast.StringType, 0), element: c.domain(ast.StringType, 0)}}
+	case *ir.NetCallExpr:
+		if x.Kind == types.NetCallResponseHeaders {
+			c.checkNetHandle(s, x.Args[0], "response")
+			return value{dict: &dictionary{size: c.domain(ast.StringType, 0), element: c.domain(ast.StringType, 0)}}
+		}
+		c.stop("unsupported net map expression")
 	case *ir.FieldExpr:
 		slot := c.fieldSlot(s, x.Object)
 		v := (*s[slot].v.fields)[x.Field]

@@ -168,7 +168,7 @@ func main() int {
 func TestLoadRejectsUnknownStandardLibraryImport(t *testing.T) {
 	dir := t.TempDir()
 	writeSource(t, dir, "main.tx", `package main
-import "net"
+import "unknownpkg"
 
 func main() int {
     return 0
@@ -178,7 +178,7 @@ func main() int {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	assertErrorContains(t, err, `unknown standard package "net"`)
+	assertErrorContains(t, err, `unknown standard package "unknownpkg"`)
 }
 
 func TestLoadRejectsStandardLibraryCallsWithoutDirectImport(t *testing.T) {

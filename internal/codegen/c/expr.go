@@ -894,6 +894,21 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		default:
 			return emittedExpr{}, fmt.Errorf("unknown testing call kind %q", expr.Kind)
 		}
+	case *ir.NetCallExpr:
+		var values []string
+		if netAllocatesInTarget(expr.Kind) {
+			values = append(values, targetArena)
+		}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", netRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -1239,7 +1254,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr, *ir.TestingCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr, *ir.TestingCallExpr, *ir.NetCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1759,6 +1774,19 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			rArgs = append(rArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", randRuntimeFnName(expr.Kind), strings.Join(rArgs, ", ")), nil
+	case *ir.NetCallExpr:
+		var nArgs []string
+		if netAllocatesInTarget(expr.Kind) {
+			nArgs = append(nArgs, targetArena)
+		}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			nArgs = append(nArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", netRuntimeFnName(expr.Kind), strings.Join(nArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -2188,7 +2216,74 @@ func sqliteRuntimeFnName(kind semtypes.SQLiteCallKind) string {
 }
 
 func isOpaqueRuntimeStruct(name string) bool {
-	return name == "trux_json_doc" || name == "trux_json_val" || name == "trux_json_mut_doc" || name == "trux_json_mut_val" || name == "trux_jwt_claims"
+	return name == "trux_json_doc" || name == "trux_json_val" || name == "trux_json_mut_doc" || name == "trux_json_mut_val" || name == "trux_jwt_claims" ||
+		name == "trux_net_conn" || name == "trux_net_listener" || name == "trux_net_udp" || name == "trux_net_response"
+}
+
+func netAllocatesInTarget(kind semtypes.NetCallKind) bool {
+	switch kind {
+	case semtypes.NetCallListenerPort, semtypes.NetCallCloseListener,
+		semtypes.NetCallClose, semtypes.NetCallUDPPort,
+		semtypes.NetCallCloseUDP, semtypes.NetCallResponseStatus:
+		return false
+	default:
+		return true
+	}
+}
+
+func netRuntimeFnName(kind semtypes.NetCallKind) string {
+	switch kind {
+	case semtypes.NetCallListenTCP:
+		return "rt_net_listen_tcp"
+	case semtypes.NetCallListenerPort:
+		return "rt_net_listener_port"
+	case semtypes.NetCallAccept:
+		return "rt_net_accept"
+	case semtypes.NetCallCloseListener:
+		return "rt_net_close_listener"
+	case semtypes.NetCallDialTCP:
+		return "rt_net_dial_tcp"
+	case semtypes.NetCallSetTimeoutMillis:
+		return "rt_net_set_timeout_millis"
+	case semtypes.NetCallWrite:
+		return "rt_net_write"
+	case semtypes.NetCallWriteString:
+		return "rt_net_write_string"
+	case semtypes.NetCallRead:
+		return "rt_net_read"
+	case semtypes.NetCallReadString:
+		return "rt_net_read_string"
+	case semtypes.NetCallClose:
+		return "rt_net_close"
+	case semtypes.NetCallBindUDP:
+		return "rt_net_bind_udp"
+	case semtypes.NetCallUDPPort:
+		return "rt_net_udp_port"
+	case semtypes.NetCallUDPSetTimeout:
+		return "rt_net_udp_set_timeout_millis"
+	case semtypes.NetCallUDPSendTo:
+		return "rt_net_udp_send_to"
+	case semtypes.NetCallUDPRecv:
+		return "rt_net_udp_recv"
+	case semtypes.NetCallCloseUDP:
+		return "rt_net_close_udp"
+	case semtypes.NetCallHTTPGet:
+		return "rt_net_http_get"
+	case semtypes.NetCallHTTPPost:
+		return "rt_net_http_post"
+	case semtypes.NetCallHTTPRequest:
+		return "rt_net_http_request"
+	case semtypes.NetCallResponseStatus:
+		return "rt_net_response_status"
+	case semtypes.NetCallResponseBody:
+		return "rt_net_response_body"
+	case semtypes.NetCallResponseHeader:
+		return "rt_net_response_header"
+	case semtypes.NetCallResponseHeaders:
+		return "rt_net_response_headers"
+	default:
+		panic("unknown net call kind: " + string(kind))
+	}
 }
 
 func jwtRuntimeFnName(kind semtypes.JWTCallKind) string {
