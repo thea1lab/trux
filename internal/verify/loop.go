@@ -65,6 +65,10 @@ func (c *checker) local(s scope, t *ir.LetStmt) binding {
 			size := point(0)
 			return binding{t.Name, value{builder: &size}}
 		}
+		if x, ok := t.Value.(*ir.RandCallExpr); ok && x.Kind == types.RandCallNew {
+			c.eval(s, x.Args[0])
+			return binding{t.Name, value{rng: true}}
+		}
 		address, ok := t.Value.(*ir.UnaryExpr)
 		if !ok || address.Operator != "&" {
 			c.stop("cannot prove non-nil local pointer")

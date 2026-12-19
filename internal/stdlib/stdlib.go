@@ -227,6 +227,29 @@ const (
 	CallBytesBase64Decode     CallKind = "bytesBase64Decode"
 	CallBytesBase64URLEncode  CallKind = "bytesBase64URLEncode"
 	CallBytesBase64URLDecode  CallKind = "bytesBase64URLDecode"
+	CallSortInts              CallKind = "sortInts"
+	CallSortFloats            CallKind = "sortFloats"
+	CallSortStrings           CallKind = "sortStrings"
+	CallSortReverseInts       CallKind = "sortReverseInts"
+	CallSortReverseFloats     CallKind = "sortReverseFloats"
+	CallSortReverseStrings    CallKind = "sortReverseStrings"
+	CallSortIsSortedInts      CallKind = "sortIsSortedInts"
+	CallSortIsSortedFloats    CallKind = "sortIsSortedFloats"
+	CallSortIsSortedStrings   CallKind = "sortIsSortedStrings"
+	CallSortSearchInts        CallKind = "sortSearchInts"
+	CallSortSearchFloats      CallKind = "sortSearchFloats"
+	CallSortSearchStrings     CallKind = "sortSearchStrings"
+	CallSortBinarySearchInts  CallKind = "sortBinarySearchInts"
+	CallSortBinarySearchFloats  CallKind = "sortBinarySearchFloats"
+	CallSortBinarySearchStrings CallKind = "sortBinarySearchStrings"
+	CallRandNew               CallKind = "randNew"
+	CallRandNextInt           CallKind = "randNextInt"
+	CallRandIntn              CallKind = "randIntn"
+	CallRandIntRange          CallKind = "randIntRange"
+	CallRandNextFloat         CallKind = "randNextFloat"
+	CallRandShuffleInts       CallKind = "randShuffleInts"
+	CallRandShuffleFloats     CallKind = "randShuffleFloats"
+	CallRandShuffleStrings    CallKind = "randShuffleStrings"
 )
 
 type ResultOrigin string
@@ -293,6 +316,8 @@ var (
 	JWTClaimsType = &ast.PointerType{Elem: &ast.StructType{Name: "Claims", Package: "jwt", ResolvedName: "trux_jwt_claims"}}
 
 	StringsBuilderType = &ast.PointerType{Elem: &ast.StructType{Name: "Builder", Package: "strings", ResolvedName: "trux_string_builder"}}
+
+	RandRngType = &ast.PointerType{Elem: &ast.StructType{Name: "Rng", Package: "rand", ResolvedName: "trux_rand_rng"}}
 
 	ByteListType = &ast.ListType{Elem: ast.Uint8Type}
 )
@@ -1159,6 +1184,39 @@ var packages = []Package{
 			{Package: "bytes", Name: "base64Decode", Kind: CallBytesBase64Decode, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "decode standard RFC 4648 Base64 string into bytes"},
 			{Package: "bytes", Name: "base64URLEncode", Kind: CallBytesBase64URLEncode, Params: []Param{{Name: "buf", Type: ByteListType}}, ReturnType: ast.StringType, ResultOrigin: ResultFrameOwned, Detail: "encode bytes as unpadded RFC 4648 URL-safe Base64"},
 			{Package: "bytes", Name: "base64URLDecode", Kind: CallBytesBase64URLDecode, Params: []Param{{Name: "s", Type: ast.StringType}}, ReturnType: &ast.TupleType{Types: []ast.Type{ByteListType, ast.ErrorType}}, ResultOrigin: ResultFrameOwned, Detail: "decode unpadded RFC 4648 URL-safe Base64 string into bytes"},
+		},
+	},
+	{
+		Name: "sort",
+		Members: []Member{
+			{Package: "sort", Name: "ints", Kind: CallSortInts, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "sort a list, slice, or array of int values in ascending order", SignatureText: "sort.ints(xs list[int] | []int | [N]int)"},
+			{Package: "sort", Name: "floats", Kind: CallSortFloats, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "sort a list, slice, or array of float values in ascending order", SignatureText: "sort.floats(xs list[float] | []float | [N]float)"},
+			{Package: "sort", Name: "strings", Kind: CallSortStrings, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "sort a list, slice, or array of strings in lexicographical ascending order", SignatureText: "sort.strings(xs list[string] | []string | [N]string)"},
+			{Package: "sort", Name: "reverseInts", Kind: CallSortReverseInts, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "reverse a list, slice, or array of int values in place", SignatureText: "sort.reverseInts(xs list[int] | []int | [N]int)"},
+			{Package: "sort", Name: "reverseFloats", Kind: CallSortReverseFloats, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "reverse a list, slice, or array of float values in place", SignatureText: "sort.reverseFloats(xs list[float] | []float | [N]float)"},
+			{Package: "sort", Name: "reverseStrings", Kind: CallSortReverseStrings, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "reverse a list, slice, or array of strings in place", SignatureText: "sort.reverseStrings(xs list[string] | []string | [N]string)"},
+			{Package: "sort", Name: "isSortedInts", Kind: CallSortIsSortedInts, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "return true if int sequence is sorted in non-decreasing order", SignatureText: "sort.isSortedInts(xs list[int] | []int | [N]int) bool"},
+			{Package: "sort", Name: "isSortedFloats", Kind: CallSortIsSortedFloats, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "return true if float sequence is sorted in non-decreasing order", SignatureText: "sort.isSortedFloats(xs list[float] | []float | [N]float) bool"},
+			{Package: "sort", Name: "isSortedStrings", Kind: CallSortIsSortedStrings, ReturnType: ast.BoolType, ResultOrigin: ResultOwned, Detail: "return true if string sequence is sorted in non-decreasing order", SignatureText: "sort.isSortedStrings(xs list[string] | []string | [N]string) bool"},
+			{Package: "sort", Name: "searchInts", Kind: CallSortSearchInts, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "binary search a sorted int sequence for the first index >= target", SignatureText: "sort.searchInts(xs list[int] | []int | [N]int, target int) int"},
+			{Package: "sort", Name: "searchFloats", Kind: CallSortSearchFloats, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "binary search a sorted float sequence for the first index >= target", SignatureText: "sort.searchFloats(xs list[float] | []float | [N]float, target float) int"},
+			{Package: "sort", Name: "searchStrings", Kind: CallSortSearchStrings, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "binary search a sorted string sequence for the first index >= target", SignatureText: "sort.searchStrings(xs list[string] | []string | [N]string, target string) int"},
+			{Package: "sort", Name: "binarySearchInts", Kind: CallSortBinarySearchInts, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.BoolType}}, ResultOrigin: ResultOwned, Detail: "binary search a sorted int sequence, returning (index, found)", SignatureText: "sort.binarySearchInts(xs list[int] | []int | [N]int, target int) (int, bool)"},
+			{Package: "sort", Name: "binarySearchFloats", Kind: CallSortBinarySearchFloats, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.BoolType}}, ResultOrigin: ResultOwned, Detail: "binary search a sorted float sequence, returning (index, found)", SignatureText: "sort.binarySearchFloats(xs list[float] | []float | [N]float, target float) (int, bool)"},
+			{Package: "sort", Name: "binarySearchStrings", Kind: CallSortBinarySearchStrings, ReturnType: &ast.TupleType{Types: []ast.Type{ast.IntType, ast.BoolType}}, ResultOrigin: ResultOwned, Detail: "binary search a sorted string sequence, returning (index, found)", SignatureText: "sort.binarySearchStrings(xs list[string] | []string | [N]string, target string) (int, bool)"},
+		},
+	},
+	{
+		Name: "rand",
+		Members: []Member{
+			{Package: "rand", Name: "new", Kind: CallRandNew, Params: []Param{{Name: "seed", Type: ast.IntType}}, ReturnType: RandRngType, ResultOrigin: ResultFrameOwned, Detail: "create a deterministic PRNG seeded with seed"},
+			{Package: "rand", Name: "nextInt", Kind: CallRandNextInt, Params: []Param{{Name: "rng", Type: RandRngType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return a non-negative 63-bit pseudo-random int"},
+			{Package: "rand", Name: "intn", Kind: CallRandIntn, Params: []Param{{Name: "rng", Type: RandRngType}, {Name: "n", Type: ast.IntType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return an unbiased pseudo-random int in [0, n)"},
+			{Package: "rand", Name: "intRange", Kind: CallRandIntRange, Params: []Param{{Name: "rng", Type: RandRngType}, {Name: "lo", Type: ast.IntType}, {Name: "hi", Type: ast.IntType}}, ReturnType: ast.IntType, ResultOrigin: ResultOwned, Detail: "return an unbiased pseudo-random int in [lo, hi)"},
+			{Package: "rand", Name: "nextFloat", Kind: CallRandNextFloat, Params: []Param{{Name: "rng", Type: RandRngType}}, ReturnType: ast.FloatType, ResultOrigin: ResultOwned, Detail: "return a uniform pseudo-random float in [0.0, 1.0)"},
+			{Package: "rand", Name: "shuffleInts", Kind: CallRandShuffleInts, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle an int sequence in place using Fisher-Yates", SignatureText: "rand.shuffleInts(rng *rand.Rng, xs list[int] | []int | [N]int)"},
+			{Package: "rand", Name: "shuffleFloats", Kind: CallRandShuffleFloats, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle a float sequence in place using Fisher-Yates", SignatureText: "rand.shuffleFloats(rng *rand.Rng, xs list[float] | []float | [N]float)"},
+			{Package: "rand", Name: "shuffleStrings", Kind: CallRandShuffleStrings, StatementOnly: true, ResultOrigin: ResultOwned, Detail: "shuffle a string sequence in place using Fisher-Yates", SignatureText: "rand.shuffleStrings(rng *rand.Rng, xs list[string] | []string | [N]string)"},
 		},
 	},
 }

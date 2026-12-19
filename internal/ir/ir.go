@@ -1022,6 +1022,32 @@ func (e *BytesCallExpr) Ownership() types.Origin { return e.Origin }
 
 func (*BytesCallExpr) exprNode() {}
 
+type SortCallExpr struct {
+	Kind   types.SortCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *SortCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *SortCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*SortCallExpr) exprNode() {}
+
+type RandCallExpr struct {
+	Kind   types.RandCallKind
+	Args   []Expr
+	Typ    ast.Type
+	Origin types.Origin
+}
+
+func (e *RandCallExpr) Type() ast.Type { return e.Typ }
+
+func (e *RandCallExpr) Ownership() types.Origin { return e.Origin }
+
+func (*RandCallExpr) exprNode() {}
+
 type ReadPPMExpr struct {
 	Width, Height Expr `json:",omitempty"`
 	Path          Expr
@@ -2208,6 +2234,20 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 				return nil, err
 			}
 			return &BytesCallExpr{Kind: bytesSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if sortSig, ok := b.info.SortCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &SortCallExpr{Kind: sortSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
+		}
+		if randSig, ok := b.info.RandCalls[expr]; ok {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &RandCallExpr{Kind: randSig.Kind, Args: args, Typ: typ, Origin: origin}, nil
 		}
 		if httpSig, ok := b.info.HTTPCalls[expr]; ok {
 			return b.buildHTTPExpr(expr, httpSig, typ, origin)

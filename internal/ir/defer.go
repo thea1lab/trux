@@ -138,6 +138,10 @@ func extractDeferArgs(action Stmt) ([]Expr, error) {
 			takeSlice(e.Args)
 		case *BytesCallExpr:
 			takeSlice(e.Args)
+		case *SortCallExpr:
+			takeSlice(e.Args)
+		case *RandCallExpr:
+			takeSlice(e.Args)
 		case *MathCallExpr:
 			take(&e.Arg)
 		case *ErrorsNewExpr:

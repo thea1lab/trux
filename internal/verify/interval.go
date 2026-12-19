@@ -16,6 +16,7 @@ type value struct {
 	device, pending     bool
 	native              *handle
 	builder, byteCount  *value
+	rng                 bool
 	dynamic, rangeOf    *dynamicList
 	rows                *[]view
 	mem                 *view

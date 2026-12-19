@@ -685,6 +685,10 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		c.stop("unsupported os call")
 	case *ir.BytesCallExpr:
 		return c.bytesExpr(s, x)
+	case *ir.SortCallExpr:
+		return c.sortExpr(s, x)
+	case *ir.RandCallExpr:
+		return c.randExpr(s, x)
 	case *ir.ConvertExpr:
 		return c.convertValue(s, x)
 	case *ir.NilLiteral:

@@ -724,6 +724,24 @@ Byte buffer operations require `import "bytes"` and operate directly on `list[ui
 - Checked binary readers (returning `(T, error)` and returning an error on negative or out-of-range offsets): `bytes.readUint32LE`, `bytes.readUint32BE`, `bytes.readInt32LE`, `bytes.readInt32BE`, `bytes.readInt64LE`, `bytes.readInt64BE`, `bytes.readFloat32LE`, `bytes.readFloat32BE`, `bytes.readFloat64LE`, and `bytes.readFloat64BE`.
 - Hexadecimal and Base64: `bytes.hexEncode(buf list[uint8]) string` (lowercase), `bytes.hexDecode(s string) (list[uint8], error)` (case-insensitive, rejects odd length or non-hex bytes), `bytes.base64Encode(buf list[uint8]) string` and `bytes.base64Decode(s string) (list[uint8], error)` (standard RFC 4648 with `=` padding and strict trailing-bit checks), and `bytes.base64URLEncode(buf list[uint8]) string` and `bytes.base64URLDecode(s string) (list[uint8], error)` (unpadded RFC 4648 URL-safe Base64).
 
+## Sorting, searching, and reproducible randomness (`sort` and `rand`)
+
+Sorting and binary search require `import "sort"` and accept `list[T]`, `[]T`, or `[N]T`:
+
+- In-place stable ascending sort (statement-only, requires mutable storage): `sort.ints(xs)`, `sort.floats(xs)` (total order with `NaN < -Inf`), and `sort.strings(xs)` (byte-lexicographical).
+- In-place reversal (statement-only, requires mutable storage): `sort.reverseInts(xs)`, `sort.reverseFloats(xs)`, and `sort.reverseStrings(xs)`.
+- Order checks: `sort.isSortedInts(xs) bool`, `sort.isSortedFloats(xs) bool`, and `sort.isSortedStrings(xs) bool`.
+- Binary search on sorted sequences: `sort.searchInts(xs, target) int`, `sort.searchFloats(xs, target) int`, and `sort.searchStrings(xs, target) int` return the smallest index in `[0, len(xs)]` whose element is `>= target`; `sort.binarySearchInts(xs, target) (int, bool)`, `sort.binarySearchFloats(xs, target) (int, bool)`, and `sort.binarySearchStrings(xs, target) (int, bool)` return `(index, found)`.
+
+Reproducible pseudo-random generation requires `import "rand"`:
+
+- `rand.new(seed int) *rand.Rng` creates an arena-owned deterministic PRNG (SplitMix64-seeded Xoshiro256**). Identical seeds produce identical sequences across runs.
+- `rand.nextInt(rng *rand.Rng) int` returns a non-negative 63-bit integer in `[0, MaxInt64]`.
+- `rand.intn(rng *rand.Rng, n int) int` returns an unbiased integer in `[0, n)` (requires `n > 0`).
+- `rand.intRange(rng *rand.Rng, lo int, hi int) int` returns an unbiased integer in `[lo, hi)` (requires `lo < hi`).
+- `rand.nextFloat(rng *rand.Rng) float` returns a uniform float in `[0.0, 1.0)`.
+- `rand.shuffleInts(rng *rand.Rng, xs)`, `rand.shuffleFloats(rng *rand.Rng, xs)`, and `rand.shuffleStrings(rng *rand.Rng, xs)` (statement-only, requires mutable storage) shuffle a sequence in place using Fisher-Yates.
+
 ## Time
 
 Time operations require `import "time"`:

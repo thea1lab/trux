@@ -72,6 +72,8 @@ type Info struct {
 	FmtCalls      map[*ast.CallExpr]FmtCallSig
 	OSCalls       map[*ast.CallExpr]OSCallSig
 	BytesCalls    map[*ast.CallExpr]BytesCallSig
+	SortCalls     map[*ast.CallExpr]SortCallSig
+	RandCalls     map[*ast.CallExpr]RandCallSig
 	KernelAxes    map[string]int
 	UsesSQLite    bool
 	UsesJSON      bool
@@ -572,6 +574,8 @@ func Check(program *ast.Program) (*Info, error) {
 			FmtCalls:      map[*ast.CallExpr]FmtCallSig{},
 			OSCalls:       map[*ast.CallExpr]OSCallSig{},
 			BytesCalls:    map[*ast.CallExpr]BytesCallSig{},
+			SortCalls:     map[*ast.CallExpr]SortCallSig{},
+			RandCalls:     map[*ast.CallExpr]RandCallSig{},
 			KernelAxes:    map[string]int{},
 		},
 	}
@@ -591,6 +595,9 @@ func Check(program *ast.Program) (*Info, error) {
 		}
 		if imp.Path == "strings" {
 			c.registerStringsStructs()
+		}
+		if imp.Path == "rand" {
+			c.registerRandStructs()
 		}
 	}
 
@@ -3629,6 +3636,12 @@ func (c *checker) checkStdlibCall(expr *ast.CallExpr, member stdlib.Member, argT
 	if member.Package == "fmt" {
 		return c.checkFmtCall(expr, member, argTypes, allowStatementOnly)
 	}
+	if member.Package == "sort" {
+		return c.checkSortCall(expr, member, argTypes, allowStatementOnly)
+	}
+	if member.Package == "rand" {
+		return c.checkRandCall(expr, member, argTypes, allowStatementOnly)
+	}
 	displayName := member.SourceName()
 	if member.StatementOnly && !allowStatementOnly {
 		return nil, "", typeError(expr.Start, "%s can only be used as a statement", displayName)
@@ -4078,6 +4091,10 @@ func (c *checker) validateType(pos token.Position, typ ast.Type) error {
 		if typ.Package == "strings" && typ.Name == "Builder" {
 			c.registerStringsStructs()
 			typ.ResolvedName = "trux_string_builder"
+		}
+		if typ.Package == "rand" && typ.Name == "Rng" {
+			c.registerRandStructs()
+			typ.ResolvedName = "trux_rand_rng"
 		}
 		sig, ok := c.info.Structs[typ.TargetName()]
 		if !ok {

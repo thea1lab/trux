@@ -707,6 +707,73 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 			values = append(values, emitArg.value)
 		}
 		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", bytesRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.SortCallExpr:
+		colArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		cType, err := emitType(expr.Args[0].Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		tmp := fmt.Sprintf("trux_sort_seq_%d", e.temp)
+		e.temp++
+		prelude := append([]string(nil), colArg.prelude...)
+		prelude = append(prelude, fmt.Sprintf("%s %s;", cType, tmp))
+		prelude = append(prelude, fmt.Sprintf("%s = %s;", tmp, colArg.value))
+		dataExpr, lenExpr := collectionDataLenExpr(expr.Args[0].Type(), tmp)
+		values := []string{dataExpr, lenExpr}
+		for _, arg := range expr.Args[1:] {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", sortRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.RandCallExpr:
+		var prelude []string
+		switch expr.Kind {
+		case semtypes.RandCallNew:
+			seedArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: seedArg.prelude, value: fmt.Sprintf("rt_rand_new(%s, %s)", targetArena, seedArg.value)}, nil
+		case semtypes.RandCallShuffleInts, semtypes.RandCallShuffleFloats, semtypes.RandCallShuffleStrings:
+			rngArg, err := e.emitOrderedOperand(expr.Args[0], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			colArg, err := e.emitOrderedOperand(expr.Args[1], e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			cType, err := emitType(expr.Args[1].Type())
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			tmp := fmt.Sprintf("trux_sort_seq_%d", e.temp)
+		e.temp++
+			prelude = append(prelude, rngArg.prelude...)
+			prelude = append(prelude, colArg.prelude...)
+			prelude = append(prelude, fmt.Sprintf("%s %s;", cType, tmp))
+			prelude = append(prelude, fmt.Sprintf("%s = %s;", tmp, colArg.value))
+			dataExpr, lenExpr := collectionDataLenExpr(expr.Args[1].Type(), tmp)
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s, %s, %s)", randRuntimeFnName(expr.Kind), rngArg.value, dataExpr, lenExpr)}, nil
+		default:
+			var values []string
+			for _, arg := range expr.Args {
+				emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+				if err != nil {
+					return emittedExpr{}, err
+				}
+				prelude = append(prelude, emitArg.prelude...)
+				values = append(values, emitArg.value)
+			}
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", randRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+		}
 	case *ir.MathCallExpr:
 		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
 		if err != nil {
@@ -1052,7 +1119,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1528,6 +1595,50 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			bArgs = append(bArgs, emitArg)
 		}
 		return fmt.Sprintf("%s(%s)", bytesRuntimeFnName(expr.Kind), strings.Join(bArgs, ", ")), nil
+	case *ir.SortCallExpr:
+		col, err := emitExpr(expr.Args[0], frameArena)
+		if err != nil {
+			return "", err
+		}
+		dataExpr, lenExpr := collectionDataLenExpr(expr.Args[0].Type(), col)
+		sArgs := []string{dataExpr, lenExpr}
+		for _, arg := range expr.Args[1:] {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			sArgs = append(sArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", sortRuntimeFnName(expr.Kind), strings.Join(sArgs, ", ")), nil
+	case *ir.RandCallExpr:
+		if expr.Kind == semtypes.RandCallNew {
+			seed, err := emitExpr(expr.Args[0], frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_rand_new(%s, %s)", targetArena, seed), nil
+		}
+		if expr.Kind == semtypes.RandCallShuffleInts || expr.Kind == semtypes.RandCallShuffleFloats || expr.Kind == semtypes.RandCallShuffleStrings {
+			rng, err := emitExpr(expr.Args[0], frameArena)
+			if err != nil {
+				return "", err
+			}
+			col, err := emitExpr(expr.Args[1], frameArena)
+			if err != nil {
+				return "", err
+			}
+			dataExpr, lenExpr := collectionDataLenExpr(expr.Args[1].Type(), col)
+			return fmt.Sprintf("%s(%s, %s, %s)", randRuntimeFnName(expr.Kind), rng, dataExpr, lenExpr), nil
+		}
+		var rArgs []string
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			rArgs = append(rArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", randRuntimeFnName(expr.Kind), strings.Join(rArgs, ", ")), nil
 	case *ir.MathCallExpr:
 		arg, err := emitExpr(expr.Arg, targetArena)
 		if err != nil {
@@ -2251,6 +2362,73 @@ func bytesRuntimeFnName(kind semtypes.BytesCallKind) string {
 		return "rt_bytes_base64url_decode"
 	default:
 		panic("unknown bytes call kind: " + string(kind))
+	}
+}
+
+func collectionDataLenExpr(typ ast.Type, value string) (string, string) {
+	if _, isList := typ.(*ast.ListType); isList {
+		return fmt.Sprintf("(%s)->data", value), fmt.Sprintf("(%s)->len", value)
+	}
+	return fmt.Sprintf("(%s).data", value), fmt.Sprintf("(%s).len", value)
+}
+
+func sortRuntimeFnName(kind semtypes.SortCallKind) string {
+	switch kind {
+	case semtypes.SortCallInts:
+		return "rt_sort_ints"
+	case semtypes.SortCallFloats:
+		return "rt_sort_floats"
+	case semtypes.SortCallStrings:
+		return "rt_sort_strings"
+	case semtypes.SortCallReverseInts:
+		return "rt_reverse_ints"
+	case semtypes.SortCallReverseFloats:
+		return "rt_reverse_floats"
+	case semtypes.SortCallReverseStrings:
+		return "rt_reverse_strings"
+	case semtypes.SortCallIsSortedInts:
+		return "rt_is_sorted_ints"
+	case semtypes.SortCallIsSortedFloats:
+		return "rt_is_sorted_floats"
+	case semtypes.SortCallIsSortedStrings:
+		return "rt_is_sorted_strings"
+	case semtypes.SortCallSearchInts:
+		return "rt_search_ints"
+	case semtypes.SortCallSearchFloats:
+		return "rt_search_floats"
+	case semtypes.SortCallSearchStrings:
+		return "rt_search_strings"
+	case semtypes.SortCallBinarySearchInts:
+		return "rt_binary_search_ints"
+	case semtypes.SortCallBinarySearchFloats:
+		return "rt_binary_search_floats"
+	case semtypes.SortCallBinarySearchStrings:
+		return "rt_binary_search_strings"
+	default:
+		panic("unknown sort call kind: " + string(kind))
+	}
+}
+
+func randRuntimeFnName(kind semtypes.RandCallKind) string {
+	switch kind {
+	case semtypes.RandCallNew:
+		return "rt_rand_new"
+	case semtypes.RandCallNextInt:
+		return "rt_rand_next_int"
+	case semtypes.RandCallIntn:
+		return "rt_rand_intn"
+	case semtypes.RandCallIntRange:
+		return "rt_rand_int_range"
+	case semtypes.RandCallNextFloat:
+		return "rt_rand_next_float"
+	case semtypes.RandCallShuffleInts:
+		return "rt_rand_shuffle_ints"
+	case semtypes.RandCallShuffleFloats:
+		return "rt_rand_shuffle_floats"
+	case semtypes.RandCallShuffleStrings:
+		return "rt_rand_shuffle_strings"
+	default:
+		panic("unknown rand call kind: " + string(kind))
 	}
 }
 

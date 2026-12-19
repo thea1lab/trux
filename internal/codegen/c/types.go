@@ -23,6 +23,10 @@ func isStringBuilderPointer(typ ast.Type) bool {
 	return ir.IsStringBuilderPointer(typ)
 }
 
+func isRandRngPointer(typ ast.Type) bool {
+	return ir.IsRandRngPointer(typ)
+}
+
 func emitDefaultValueForProgram(program *ir.Program, typ ast.Type, targetArena string) (string, error) {
 	switch t := typ.(type) {
 	case ast.ScalarType:
@@ -144,6 +148,9 @@ func emitType(typ ast.Type) (string, error) {
 		}
 		if typ.TargetName() == "trux_string_builder" {
 			return "trux_string_builder", nil
+		}
+		if typ.TargetName() == "trux_rand_rng" {
+			return "trux_rand_rng", nil
 		}
 		if isOpaqueRuntimeStruct(typ.TargetName()) {
 			return typ.TargetName(), nil
@@ -567,7 +574,7 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 	}
 
 	visitStruct := func(name string) error {
-		if name == "trux_sqlite_db" || name == "trux_sqlite_stmt" || name == "trux_string_builder" || isOpaqueRuntimeStruct(name) {
+		if name == "trux_sqlite_db" || name == "trux_sqlite_stmt" || name == "trux_string_builder" || name == "trux_rand_rng" || isOpaqueRuntimeStruct(name) {
 			return nil
 		}
 		if seenStructs[name] {
@@ -969,6 +976,12 @@ func emitProgramTypes(out *bytes.Buffer, program *ir.Program) error {
 		if isStringBuilderPointer(p) {
 			fmt.Fprintf(out, "static RT_UNUSED %s rt_%s_clone(rt_arena* arena, %s value) {\n", cType, rtName, cType)
 			fmt.Fprintln(out, "    return rt_string_builder_clone(arena, value);")
+			fmt.Fprintln(out, "}")
+			continue
+		}
+		if isRandRngPointer(p) {
+			fmt.Fprintf(out, "static RT_UNUSED %s rt_%s_clone(rt_arena* arena, %s value) {\n", cType, rtName, cType)
+			fmt.Fprintln(out, "    return rt_rand_rng_clone(arena, value);")
 			fmt.Fprintln(out, "}")
 			continue
 		}

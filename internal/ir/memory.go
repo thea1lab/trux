@@ -441,6 +441,15 @@ func IsStringBuilderPointer(typ ast.Type) bool {
 	return ok && st.TargetName() == "trux_string_builder"
 }
 
+func IsRandRngPointer(typ ast.Type) bool {
+	ptr, ok := typ.(*ast.PointerType)
+	if !ok {
+		return false
+	}
+	st, ok := ptr.Elem.(*ast.StructType)
+	return ok && st.TargetName() == "trux_rand_rng"
+}
+
 func IsCollectionType(typ ast.Type) bool {
 	switch typ.(type) {
 	case *ast.ArrayType, *ast.SliceType, *ast.ListType:
@@ -505,6 +514,10 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 		return expr.Kind != semtypes.OSCallExit
 	case *BytesCallExpr:
 		return bytesAllocatesInTarget(expr.Kind)
+	case *SortCallExpr:
+		return false
+	case *RandCallExpr:
+		return expr.Kind == semtypes.RandCallNew
 	case *BinaryExpr:
 		return expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType)
 	case *ErrorsNewExpr:
@@ -1070,6 +1083,23 @@ func exprNeedsFrame(expr Expr) bool {
 			}
 		}
 		return false
+	case *SortCallExpr:
+		for _, arg := range expr.Args {
+			if exprNeedsFrame(arg) {
+				return true
+			}
+		}
+		return false
+	case *RandCallExpr:
+		if expr.Kind == semtypes.RandCallNew {
+			return true
+		}
+		for _, arg := range expr.Args {
+			if exprNeedsFrame(arg) {
+				return true
+			}
+		}
+		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {
 			return true
@@ -1551,6 +1581,20 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 			}
 		}
 		return ""
+	case *SortCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
+	case *RandCallExpr:
+		for _, arg := range expr.Args {
+			if reason := exprPublishReason(program, arg, declared, tainted); reason != "" {
+				return reason
+			}
+		}
+		return ""
 	case *BinaryExpr:
 		if reason := exprPublishReason(program, expr.Left, declared, tainted); reason != "" {
 			return reason
@@ -1728,7 +1772,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 		return valueReferencesFrame(program, expr.Object, tainted)
 	case *MapLookupExpr:
 		return valueReferencesFrame(program, expr.Map, tainted)
-	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr:
+	case *CallExpr, *SQLiteCallExpr, *JSONCallExpr, *JWTCallExpr, *StringsCallExpr, *StrconvCallExpr, *FmtCallExpr, *OSCallExpr, *BytesCallExpr, *SortCallExpr, *RandCallExpr:
 		return IsDynamicType(expr.Type())
 	case *MathCallExpr:
 		return false

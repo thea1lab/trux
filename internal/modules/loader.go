@@ -776,6 +776,10 @@ func (l *loader) rewriteType(unit *fileUnit, pos token.Position, typ ast.Type, c
 					typ.ResolvedName = "trux_string_builder"
 					return nil
 				}
+				if typ.Package == "rand" && typ.Name == "Rng" {
+					typ.ResolvedName = "trux_rand_rng"
+					return nil
+				}
 				return l.errorInUnit(unit, pos, "package %q has no struct %q", typ.Package, typ.Name)
 			}
 			var private *structInfo
