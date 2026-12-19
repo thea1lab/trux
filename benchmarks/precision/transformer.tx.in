@@ -1,0 +1,64 @@
+func main() int {
+@MOUNT@
+@SETUP@
+  let dTokens gpu.Buffer[int] = gpu.alloc(128)
+  let tokens []int = make([]int, 128)
+  let logits []REAL = make([]REAL, 8320)
+  let prompt []int = gpu.hostInts("prompt_tokens")
+  let expected []int = gpu.hostInts("expected_tokens")
+  let prefill []float = gpu.hostFloats("expected_prompt_logits")
+  let steps []float = gpu.hostFloats("expected_step_logits")
+  let trace []REAL = make([]REAL, 7540)
+
+  for let pass int = 0; pass <= @RUNS@; pass += 1 {
+    let n int = len(prompt)
+    for let i int = 0; i < n; i += 1 {
+      tokens[i] = prompt[i]
+    }
+    let start int = time.monotonicNanos()
+    for let step int = 0; step < len(expected); step += 1 {
+@LAUNCH@
+      if step == 0 {
+        for let i int = 0; i < len(prefill); i += 1 {
+          trace[i] = logits[i]
+        }
+      }
+      let base int = (n - 1) * vocabSize
+      let best int = 0
+      for let i int = 0; i < vocabSize; i += 1 {
+        trace[len(prefill) + step * vocabSize + i] = logits[base + i]
+        if logits[base + i] > logits[base + best] { best = i }
+      }
+      tokens[n] = best
+      n += 1
+    }
+    let elapsed int = time.monotonicNanos() - start
+    if pass > 0 {
+      print("nanos ", elapsed)
+    }
+  }
+
+  let mismatches int = 0
+  for let i int = 0; i < len(expected); i += 1 {
+    if tokens[len(prompt) + i] != expected[i] { mismatches += 1 }
+  }
+  let maxAbs float = 0.0
+  let outside int = 0
+  for let i int = 0; i < len(trace); i += 1 {
+    let ref float = 0.0
+    if i < len(prefill) {
+      ref = prefill[i]
+    } else {
+      ref = steps[i - len(prefill)]
+    }
+    let delta float = difference(trace[i], ref)
+    if delta > maxAbs { maxAbs = delta }
+    if delta > 0.000000001 { outside += 1 }
+  }
+  print("token mismatches ", mismatches)
+  print("logits ", len(trace))
+  print("outside 1e-9 ", outside)
+  fmt.printf("max absolute %.12g\n", maxAbs)
+  assert(mismatches == 0 && maxAbs <= @LOGIT_LIMIT@, "transformer drift")
+  return 0
+}

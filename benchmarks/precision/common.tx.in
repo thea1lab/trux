@@ -1,0 +1,24 @@
+package main
+
+import "gpu"
+import "time"
+import "fmt"
+
+@KERNELS@
+
+func upload(values []float) gpu.Buffer[REAL] {
+  let data []REAL = make([]REAL, len(values))
+  for let i int = 0; i < len(values); i += 1 {
+    data[i] = REAL(values[i])
+  }
+  return gpu.from(data)
+}
+
+func difference(actual REAL, expected float) float {
+  let delta float = float(actual) - expected
+  assert(delta == delta, "NaN output")
+  if delta < 0.0 {
+    return -delta
+  }
+  return delta
+}

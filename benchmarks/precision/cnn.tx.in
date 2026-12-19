@@ -1,0 +1,30 @@
+@REFERENCE@
+
+func main() int {
+@INPUTS@
+@CPU@
+@UPLOAD@
+  let gpuOut []REAL = make([]REAL, n16)
+  for let pass int = 0; pass <= @RUNS@; pass += 1 {
+    let start int = time.monotonicNanos()
+@LAUNCH@
+    let elapsed int = time.monotonicNanos() - start
+    if pass > 0 {
+      print("nanos ", elapsed)
+    }
+  }
+
+  let maxAbs float = 0.0
+  let maxRel float = 0.0
+  for let i int = 0; i < n16; i += 1 {
+    let delta float = difference(gpuOut[i], cpuOut[i])
+    if delta > maxAbs { maxAbs = delta }
+    assert(cpuOut[i] > 0.0, "expected positive reference")
+    let rel float = delta / cpuOut[i]
+    if rel > maxRel { maxRel = rel }
+  }
+  print("outputs ", n16)
+  fmt.printf("max absolute %.12g max relative %.12g\n", maxAbs, maxRel)
+  assert(maxRel <= @CNN_LIMIT@, "CNN drift")
+  return 0
+}

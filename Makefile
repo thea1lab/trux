@@ -120,3 +120,7 @@ soak-http: build
 .PHONY: bench-verify
 bench-verify:
 	GOMAXPROCS=1 $(GO) run ./benchmarks/verify
+
+.PHONY: bench-precision
+bench-precision:
+	TRUX_PRECISION_RUNS=$(or $(RUNS),5) $(GO) test -count=1 -v -run '^TestGPUPrecision$$' ./cmd/trux
