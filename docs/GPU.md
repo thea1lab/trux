@@ -134,6 +134,10 @@ gpu.blockDimZ()
 
 Integer arithmetic inside a kernel uses the same overflow and division checks as host code. On device, a failing check traps the kernel. That trap does not print a Trux runtime error message.
 
+## Timing a kernel
+
+The [streams example](https://github.com/thea1lab/trux/blob/main/examples/gpu_streams.tx) uploads keys, overwrites the source on the host, then checks the histogram. The GPU sees the values at upload time. The two timing events surround the launch on the compute stream. First launches can include CUDA setup, so warm up before comparing timings. See [streams and events](SPECS.md#streams-and-events) for ordering and lifetime rules.
+
 ## Models
 
 `gpu.tryMount(path, layout)` reads a TXM1 file, described in [TXM.md](TXM.md). Use `if !gpu.tryMount("model.txm", "w float 2 64") { return 1 }` as the first statement of `main` for a model with a 2×64 weight matrix. Only a validated model is uploaded. Later requests use `gpu.floats`, `gpu.ints`, `gpu.dim`, `gpu.scalar`, `gpu.hostFloats`, and `gpu.hostInts`. Those lookups do not call CUDA and do not take a lock. A second `gpu.tryMount` fails.

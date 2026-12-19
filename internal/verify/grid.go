@@ -301,6 +301,11 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 		c.stop("unsupported GPU transfer")
 	}
 	src := s[c.gridSlot(s, t.First, true)].v
+	if c.stream != "" {
+		// A named stream waits for the last user of this allocation,
+		// then waits for this download before exposing the host slice.
+		src.pending = false
+	}
 	if src.grid.upload != nil && c.readGrid(s, t.Second, false) == nil {
 		c.downloadCells(s, src, t.Second)
 		return

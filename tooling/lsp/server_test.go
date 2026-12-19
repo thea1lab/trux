@@ -2627,3 +2627,34 @@ func main() int { let device int = 0 return device }
 		t.Fatalf("variable interpreted as device declaration: %#v, %v", result, err)
 	}
 }
+
+func TestGPUEventHover(t *testing.T) {
+	server := NewServer(bufio.NewReader(strings.NewReader("")), &bytes.Buffer{})
+	uri := "file:///tmp/events.tx"
+	src := `package main
+import "gpu"
+func main() int {
+  gpu.useStream("compute")
+  gpu.record("a")
+  gpu.record("b")
+  gpu.wait("b")
+  return gpu.elapsedMicros("a", "b")
+}
+`
+	server.documents[uri] = src
+	for op, signature := range map[string]string{
+		"useStream":     "gpu.useStream(name string)",
+		"record":        "gpu.record(name string)",
+		"wait":          "gpu.wait(name string)",
+		"elapsedMicros": "gpu.elapsedMicros(start string, end string) int",
+	} {
+		result, err := server.handleHover(mustJSON(t, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     positionOfAfter(t, src, "gpu.", op),
+		}))
+		hover, ok := result.(Hover)
+		if err != nil || !ok || !strings.Contains(hover.Contents.Value, signature) {
+			t.Errorf("%s hover = %#v, %v", op, result, err)
+		}
+	}
+}

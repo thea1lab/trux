@@ -1404,6 +1404,8 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		}
 		e.writePrelude(out, indent, buffer.prelude)
 		fmt.Fprintf(out, "%srt_gpu_free_%s(%s);\n", indent, name, buffer.value)
+	case *ir.GPUStreamStmt:
+		fmt.Fprintf(out, "%srt_gpu_%s(%q);\n", indent, stmt.Kind, stmt.Name)
 	case *ir.GPUSyncStmt:
 		fmt.Fprintf(out, "%srt_gpu_sync();\n", indent)
 	case *ir.GPUMountStmt:
@@ -1687,6 +1689,8 @@ func stmtPos(stmt ir.Stmt) token.Position {
 	case *ir.GPUBarrierStmt:
 		return stmt.Pos
 	case *ir.GPUSyncStmt:
+		return stmt.Pos
+	case *ir.GPUStreamStmt:
 		return stmt.Pos
 	case *ir.GPUMountStmt:
 		return stmt.Pos

@@ -1,0 +1,38 @@
+package main
+
+import "gpu"
+
+kernel func count(i int, keys gpu.Buffer[int], bins gpu.Buffer[int])
+  ensures histogram(keys, bins)
+{
+  gpu.atomicAdd(bins, keys[i], 1)
+}
+
+func main() int
+  ensures result == 0
+{
+  let host []int = make([]int, 4096)
+  let resultBins []int = make([]int, 2)
+  host[0] = 1
+  gpu.useStream("input")
+  let keys gpu.Buffer[int] = gpu.from(host)
+  host[0] = 0
+  gpu.record("uploaded")
+  gpu.useStream("compute")
+  let bins gpu.Buffer[int] = gpu.from(resultBins)
+  gpu.wait("uploaded")
+  gpu.record("start")
+  gpu.launch1d(count, 4096, keys, bins)
+  gpu.record("end")
+  let micros int = gpu.elapsedMicros("start", "end")
+  gpu.useStream("input")
+  gpu.wait("end")
+  gpu.to(bins, resultBins)
+  gpu.sync()
+  assert(resultBins[0] == 4095 && resultBins[1] == 1, "upload snapshot")
+  print("kernel time in microseconds ", micros)
+  gpu.free(bins)
+  gpu.free(keys)
+  gpu.useStream("")
+  return 0
+}

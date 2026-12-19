@@ -954,7 +954,7 @@ func stmtNeedsFrame(stmt Stmt) bool {
 			}
 		}
 		return exprNeedsFrame(stmt.Iterable) || stmtsNeedFrame(stmt.Body)
-	case *BreakStmt, *ContinueStmt, *GPUSyncStmt:
+	case *BreakStmt, *ContinueStmt, *GPUSyncStmt, *GPUStreamStmt:
 		return false
 	case *DeferStmt:
 		return true
@@ -1007,7 +1007,7 @@ func exprNeedsFrame(expr Expr) bool {
 		return false
 	}
 	switch expr := expr.(type) {
-	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *TimeNowExpr:
+	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr:
 		return false
 	case *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr:
 		return true
@@ -1475,7 +1475,7 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 		return exprPublishReason(program, stmt.Height, declared, tainted)
 	case *TimeSleepStmt:
 		return exprPublishReason(program, stmt.Millis, declared, tainted)
-	case *BreakStmt, *ContinueStmt, *GPUSyncStmt:
+	case *BreakStmt, *ContinueStmt, *GPUSyncStmt, *GPUStreamStmt:
 		return ""
 	case *GPUCopyStmt, *GPUFreeStmt, *GPULaunchStmt, *HTTPServeStmt, *HTTPListenStmt, *HTTPRouteStmt, *HTTPUseStmt, *HTTPNotFoundStmt, *HTTPSetStmt, *HTTPSetHeaderStmt, *HTTPTextStmt, *HTTPJSONStmt, *HTTPStatusStmt, *HTTPRespondStmt:
 		return "loop performs GPU or HTTP operations"
@@ -1489,7 +1489,7 @@ func exprPublishReason(program *Program, expr Expr, declared map[*BlockLocal]boo
 		return ""
 	}
 	switch expr := expr.(type) {
-	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *NewExpr, *GPUCoordExpr, *TimeNowExpr, *ReadLineExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *EnvExpr:
+	case *IdentExpr, *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *NewExpr, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr, *ReadLineExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *EnvExpr:
 		return ""
 	case *FieldExpr:
 		return exprPublishReason(program, expr.Object, declared, tainted)
@@ -1766,7 +1766,7 @@ func valueReferencesFrame(program *Program, expr Expr, tainted map[*BlockLocal]b
 	switch expr := expr.(type) {
 	case *IdentExpr:
 		return tainted[expr.Local]
-	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *GPUViewExpr, *GPUReduceExpr:
+	case *IntLiteral, *FloatLiteral, *StringLiteral, *BoolLiteral, *NilLiteral, *GPUCoordExpr, *GPUElapsedExpr, *TimeNowExpr, *ReadIntExpr, *ReadFloatExpr, *ReadBoolExpr, *ImageDimensionExpr, *GPUAllocExpr, *GPUFromExpr, *GPUViewExpr, *GPUReduceExpr:
 		return false
 	case *BinaryExpr:
 		if expr.Operator == "+" && ast.TypeEqual(expr.Type(), ast.StringType) {

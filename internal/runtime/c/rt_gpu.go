@@ -31,6 +31,7 @@ struct rt_gpu_scope;
 struct rt_gpu_allocation {
     void* data;
     rt_gpu_scope* owner;
+    cudaStream_t last;
 };
 static thread_local rt_gpu_scope* rt_gpu_current;
 static thread_local std::unordered_map<uint64_t, rt_gpu_allocation> rt_gpu_live;
@@ -99,10 +100,7 @@ static RT_UNUSED rt_gpu_ws_slot* rt_gpu_ws_by_device(void* pointer) {
     return NULL;
 }
 
-static RT_UNUSED cudaStream_t rt_gpu_launch_stream(void) {
-    if (g_rt_gpu_stream_ready) return g_rt_gpu_stream;
-    return 0;
-}
+` + rtStreamSource + `
 
 // Handles stay trivially copyable in arena storage. Only the owner releases
 // the allocation, even when a different alias was explicitly freed.
@@ -142,6 +140,7 @@ static void rt_gpu_release(uint64_t id) {
 
 rt_gpu_scope::~rt_gpu_scope() {
     while (!ids.empty()) rt_gpu_release(*ids.begin());
+    if (!parent) rt_gpu_close_streams();
     rt_gpu_current = parent;
 }
 
@@ -347,6 +346,7 @@ template<typename T> struct rt_gpu_view {
 
 template<typename T> static rt_gpu_view<T> rt_gpu_arg(rt_gpu_buffer<T> buffer, bool writes) {
     rt_gpu_validate(buffer);
+    rt_gpu_order(buffer.id);
     if (!buffer.id) {
         rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(buffer.base());
         if (slot) {
@@ -412,11 +412,16 @@ static RT_UNUSED void rt_gpu_check_launch(void) {
 
 template<typename T, typename Slice> static void rt_gpu_copy_to_device(Slice host, rt_gpu_buffer<T> device) {
     rt_gpu_validate(device);
+    rt_gpu_order(device.id);
     if (host.len > device.len) rt_runtime_fail("gpu copyToDevice host slice is larger than device buffer");
     rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.base());
     if (!device.id && !slot) rt_runtime_fail("cannot write a mounted GPU tensor");
     if (!host.len) return;
     size_t bytes = host.len * sizeof(T);
+    if (rt_gpu_selected && !g_rt_gpu_stream_ready) {
+        rt_gpu_stage_upload(device.data, host.data, bytes);
+        return;
+    }
     if (!g_rt_gpu_stream_ready) {
         rt_cuda_check(cudaMemcpy(device.data, host.data, bytes, cudaMemcpyHostToDevice), "copyToDevice");
         return;
@@ -436,9 +441,15 @@ template<typename T, typename Slice> static void rt_gpu_copy_to_device(Slice hos
 
 template<typename T, typename Slice> static void rt_gpu_copy_to_host(rt_gpu_buffer<T> device, Slice host) {
     rt_gpu_validate(device);
+    rt_gpu_order(device.id);
     if (host.len > device.len) rt_runtime_fail("gpu copyToHost host slice is larger than device buffer");
     if (!host.len) return;
     size_t bytes = host.len * sizeof(T);
+    if (rt_gpu_selected && !g_rt_gpu_stream_ready) {
+        rt_cuda_check(cudaMemcpyAsync(host.data, device.data, bytes, cudaMemcpyDeviceToHost, rt_gpu_launch_stream()), "download");
+        rt_cuda_check(cudaStreamSynchronize(rt_gpu_launch_stream()), "download sync");
+        return;
+    }
     if (g_rt_gpu_stream_ready) {
         rt_gpu_ws_slot* slot = rt_gpu_ws_by_device(device.base());
         T* target = slot && slot->pinned ? (T*)slot->pinned + device.offset : host.data;

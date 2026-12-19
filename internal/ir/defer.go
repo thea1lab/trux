@@ -39,7 +39,7 @@ func extractDeferArgs(action Stmt) ([]Expr, error) {
 		take(&s.Second)
 	case *GPUFreeStmt:
 		take(&s.Buffer)
-	case *GPUSyncStmt:
+	case *GPUSyncStmt, *GPUStreamStmt:
 	case *GPUMountStmt:
 		take(&s.Path)
 	case *GPUWorkspaceStmt:

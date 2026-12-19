@@ -326,6 +326,14 @@ type GPUBarrierStmt struct {
 
 func (*GPUBarrierStmt) stmtNode() {}
 
+type GPUStreamStmt struct {
+	Pos token.Position
+	Kind types.GPUCallKind
+	Name string
+}
+
+func (*GPUStreamStmt) stmtNode() {}
+
 type GPUSyncStmt struct {
 	Pos token.Position
 }
@@ -1132,6 +1140,14 @@ func (e *GPUAllocExpr) Type() ast.Type { return e.Typ }
 func (e *GPUAllocExpr) Ownership() types.Origin { return e.Origin }
 
 func (*GPUAllocExpr) exprNode() {}
+
+type GPUElapsedExpr struct {
+	Start, End string
+}
+
+func (*GPUElapsedExpr) Type() ast.Type { return ast.IntType }
+func (*GPUElapsedExpr) Ownership() types.Origin { return types.OriginOwned }
+func (*GPUElapsedExpr) exprNode() {}
 
 type GPUViewExpr struct {
 	Buffer, Start, End Expr
@@ -2100,6 +2116,8 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 					return &GPUBarrierStmt{Pos: stmt.Pos()}, nil
 				case types.GPUCallFree:
 					return &GPUFreeStmt{Pos: stmt.Pos(), Buffer: args[0]}, nil
+				case types.GPUCallUseStream, types.GPUCallRecord, types.GPUCallWait:
+					return &GPUStreamStmt{Pos: stmt.Pos(), Kind: gpuSig.Kind, Name: args[0].(*StringLiteral).Value}, nil
 				case types.GPUCallSync:
 					return &GPUSyncStmt{Pos: stmt.Pos()}, nil
 				case types.GPUCallMount:
@@ -2223,6 +2241,8 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 					return nil, err
 				}
 				return &GPUAllocExpr{Len: length, Typ: typ, Origin: origin}, nil
+			case types.GPUCallElapsedMicros:
+				return &GPUElapsedExpr{Start: expr.Args[0].(*ast.StringLiteral).Value, End: expr.Args[1].(*ast.StringLiteral).Value}, nil
 			case types.GPUCallView:
 				args, err := b.buildExprs(expr.Args)
 				if err != nil {

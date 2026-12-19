@@ -49,6 +49,7 @@ template<typename T, bool sum> __global__ void rt_gpu_reduce_pass(
 
 template<typename T, bool sum> static rt_gpu_candidate<T> rt_gpu_reduce(rt_gpu_buffer<T> buffer) {
     rt_gpu_validate(buffer);
+    rt_gpu_order(buffer.id);
     if (!buffer.len) {
         if (!sum) rt_runtime_fail("GPU maximum requires a nonempty buffer");
         return {T(0), -1};

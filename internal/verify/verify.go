@@ -136,6 +136,8 @@ type operation struct {
 }
 
 type checker struct {
+	stream     string
+	events     map[string]gpuEvent
 	indices    map[string]string
 	split      bool
 	grids      map[grid]*grid
@@ -518,6 +520,12 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 				continue
 			}
 			c.transfer(s, t)
+		case *ir.GPUStreamStmt:
+			c.Pos = t.Pos
+			if c.fn.Name != "main" || len(body) != len(c.fn.Body) || &body[0] != &c.fn.Body[0] {
+				c.stop("stream proofs require top-level statements in main")
+			}
+			c.streamStep(t, pc)
 		case *ir.GPUSyncStmt:
 			for i := range s {
 				s[i].v.pending = false
@@ -635,6 +643,14 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 	c.charge(1)
 	if e == nil {
 		c.stop("missing expression")
+	}
+	if x, ok := e.(*ir.GPUElapsedExpr); ok {
+		start, a := c.events[x.Start]
+		end, b := c.events[x.End]
+		if !a || !b || start.stream != end.stream || start.pc > end.pc {
+			c.stop("timing needs two events recorded in order on the same stream")
+		}
+		return value{hi: math.MaxInt64}
 	}
 	if x, ok := e.(*ir.GPUReduceExpr); ok {
 		return c.reduce(s, x)

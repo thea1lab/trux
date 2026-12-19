@@ -27,6 +27,7 @@ const rtCoreSource = `#ifndef TRUX_RUNTIME_H
 
 #ifdef TRUX_RUNTIME_CUDA
 #include <cuda_runtime.h>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #endif

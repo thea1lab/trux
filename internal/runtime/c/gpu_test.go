@@ -45,6 +45,34 @@ int main(int argc, char** argv) {
         rt_gpu_workspace_int(a, INT64_C(2305843009213693953));
         return 1;
     }
+    // Repeated top-level calls must release streams, events, pinned
+    // staging, and all allocations. No explicit wait orders these views.
+    if (argc == 1) for (int round = 0; round < 4; ++round) {
+        {
+            rt_gpu_scope scope;
+            auto data = rt_gpu_alloc_float(2);
+            auto part = rt_gpu_slice(data, 1, 2);
+            auto out = rt_gpu_alloc_float(1);
+            rt_gpu_useStream("input");
+            double input[2] = {1, 2};
+            rt_gpu_copy_to_device_float({input, 2}, data);
+            input[1] = 42;
+            rt_gpu_useStream("compute");
+            rt_gpu_record("first");
+            update<<<1, 1, 0, rt_gpu_launch_stream()>>>(rt_gpu_arg(part, true).data, rt_gpu_arg(out, true).data);
+            rt_gpu_record("last");
+            rt_gpu_useStream("");
+            rt_gpu_copy_to_host_float(data, {input, 2});
+            if (input[0] != 1 || input[1] != 3) return 10;
+            if (rt_gpu_elapsedMicros("first", "last") < 0) return 11;
+            rt_gpu_useStream("input");
+            if (rt_gpu_sum(out) != 4) return 12;
+            rt_gpu_record("last");
+            rt_gpu_wait("last");
+        }
+        if (!rt_gpu_live.empty() || !rt_gpu_streams.empty() || !rt_gpu_events.empty() ||
+            rt_gpu_selected || rt_gpu_fence) return 13;
+    }
     rt_gpu_workspace_float(a, 1);
     rt_gpu_workspace_float(b, 1);
     rt_gpu_worker_init();

@@ -331,6 +331,21 @@ Trux rejects coordinate helpers in host code, even when the same file also decla
 **When you don't need it.** In `launch1d` and `launch2d` kernels, use the injected `i` or `row` and `col` parameters
 instead.
 
+## Timing a kernel with events
+
+An event marks a point in a stream. Record one before the launch and
+another after it. `gpu.elapsedMicros` waits for the second event and
+reports whole microseconds between the two. A short kernel can take
+less than one microsecond, so zero is a valid result.
+
+{{< include "examples/gpu_streams.tx" "trux" >}}
+
+The host can change `host[0]` as soon as `gpu.from` returns. The upload
+keeps its own copy. `gpu.wait` queues a dependency without blocking the
+host. Trux also orders operations on the same allocation automatically,
+even through different views. Use separate allocations for work that
+can run concurrently. See the [stream rules](/docs/design-notes/specs/#streams-and-events).
+
 ## `gpu.sync` {#gpu-sync}
 
 `gpu.sync()` pauses the host until the current HTTP worker's CUDA stream finishes. Outside a worker, it waits for the device.

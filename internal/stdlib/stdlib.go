@@ -64,6 +64,10 @@ const (
 	CallGPUCopyToDevice       CallKind = "copyToDevice"
 	CallGPUCopyToHost         CallKind = "copyToHost"
 	CallGPUFree               CallKind = "gpuFree"
+	CallGPUUseStream           CallKind = "gpuUseStream"
+	CallGPURecord              CallKind = "gpuRecord"
+	CallGPUWait                CallKind = "gpuWait"
+	CallGPUElapsedMicros       CallKind = "gpuElapsedMicros"
 	CallGPUSync               CallKind = "gpuSync"
 	CallGPULaunch             CallKind = "gpuLaunch"
 	CallGPULaunch1D           CallKind = "gpuLaunch1d"
@@ -700,6 +704,10 @@ var packages = []Package{
 			{Package: "gpu", Name: "copyToDevice", Kind: CallGPUCopyToDevice, Detail: "copy a host slice to a device buffer", StatementOnly: true, SignatureText: "gpu.copyToDevice(host []T, device gpu.Buffer[T])"},
 			{Package: "gpu", Name: "copyToHost", Kind: CallGPUCopyToHost, Detail: "copy a device buffer to a host slice", StatementOnly: true, SignatureText: "gpu.copyToHost(device gpu.Buffer[T], host []T)"},
 			{Package: "gpu", Name: "free", Kind: CallGPUFree, Detail: "free a device buffer", StatementOnly: true, SignatureText: "gpu.free(device gpu.Buffer[T])"},
+			{Package: "gpu", Name: "useStream", Kind: CallGPUUseStream, Detail: "select a named CUDA stream or the default stream with an empty name", StatementOnly: true, SignatureText: "gpu.useStream(name string)"},
+			{Package: "gpu", Name: "record", Kind: CallGPURecord, Detail: "record an event on the selected stream", StatementOnly: true, SignatureText: "gpu.record(name string)"},
+			{Package: "gpu", Name: "wait", Kind: CallGPUWait, Detail: "queue a wait for an event on the selected stream", StatementOnly: true, SignatureText: "gpu.wait(name string)"},
+			{Package: "gpu", Name: "elapsedMicros", Kind: CallGPUElapsedMicros, Detail: "wait for two events and return elapsed GPU time in microseconds", SignatureText: "gpu.elapsedMicros(start string, end string) int"},
 			{Package: "gpu", Name: "sync", Kind: CallGPUSync, Detail: "synchronize the CUDA device", StatementOnly: true},
 			{Package: "gpu", Name: "atomicAdd", Kind: CallGPUAtomicAdd, StatementOnly: true, Detail: "atomic add on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicAdd(data gpu.Buffer[T], index int, value T)"},
 			{Package: "gpu", Name: "atomicMin", Kind: CallGPUAtomicMin, StatementOnly: true, Detail: "atomic min on an integer GPU buffer from a kernel", SignatureText: "gpu.atomicMin(data gpu.Buffer[T], index int, value T)"},

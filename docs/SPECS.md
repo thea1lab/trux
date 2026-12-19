@@ -808,6 +808,29 @@ Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer 
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
+### Streams and events
+
+`gpu.useStream("input")` creates or selects a nonblocking CUDA stream.
+`gpu.useStream("")` selects the default stream. Names are string literals
+of up to 64 ASCII letters, digits, dots, underscores or hyphens. Only the
+default stream can have an empty name. HTTP workers keep their own stream
+and reject these operations.
+
+`gpu.record("loaded")` marks the current point on the selected stream.
+`gpu.wait("loaded")` queues a dependency on the latest recording. A later
+recording of the same name leaves previously queued waits intact.
+`gpu.elapsedMicros("start", "end")` waits for the second event and returns
+whole microseconds as an `int`. Both events must have been recorded in
+order on the same stream. The checker follows stream selection, recording
+and waits at the top level of `main`.
+
+The runtime orders access to each allocation across streams, including
+access through different views. Independent allocations can overlap.
+Uploads on named streams copy the source into pinned storage before
+returning, or wait for the copy when it exceeds 16 MiB. Downloads always
+wait for the host slice. The outermost host call releases streams, events
+and staging storage when it returns.
+
 ### Buffer views
 
 `gpu.view(buffer, start, end)` borrows elements in the half-open interval

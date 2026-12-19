@@ -290,7 +290,10 @@ We added [atomic addition, minimum and maximum](SPECS.md#atomic-updates) with la
 
 [Buffer views](SPECS.md#buffer-views) compose offsets and preserve ownership and permissions. The [example](../examples/gpu_views.tx) uses one allocation for keys and counts. [CUDA tests](../cmd/trux/gpu_safety_test.go) exercise disjoint and overlapping launches, bounds and expired views in debug and optimized builds.
 
-- [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
+- [x] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.
+
+The [streams example](../examples/gpu_streams.tx) transfers keys and times a histogram outside HTTP. [Runtime tests](../internal/runtime/c/gpu_test.go) check cross-stream dependencies through views and repeat cleanup across host calls.
+
 - [ ] GPU-10. Measure reusable device allocations and tracking buffers. Bound retained memory and verify freed handles stay invalid when an address is reused.
 - [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.
 - [ ] GPU-12. Revisit multiple GPUs when a workload needs them.

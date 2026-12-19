@@ -465,6 +465,8 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		return emittedExpr{prelude: length.prelude, value: fmt.Sprintf("rt_gpu_alloc_%s(%s)", name, length.value)}, nil
 	case *ir.GPUNameExpr:
 		return e.emitGPUName(expr)
+	case *ir.GPUElapsedExpr:
+		return emittedExpr{value: fmt.Sprintf("rt_gpu_elapsedMicros(%q, %q)", expr.Start, expr.End)}, nil
 	case *ir.GPUViewExpr:
 		var prelude, args []string
 		for _, arg := range []ir.Expr{expr.Buffer, expr.Start, expr.End} {
@@ -1271,7 +1273,7 @@ func exprHasSideEffect(expr ir.Expr) bool {
 	switch expr := expr.(type) {
 	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
 		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
-		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.GPUViewExpr, *ir.GPUReduceExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr, *ir.TestingCallExpr, *ir.NetCallExpr,
+		*ir.TimeNowExpr, *ir.GPUElapsedExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.GPUViewExpr, *ir.GPUReduceExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr, *ir.StrconvCallExpr, *ir.FmtCallExpr, *ir.OSCallExpr, *ir.BytesCallExpr, *ir.SortCallExpr, *ir.RandCallExpr, *ir.TestingCallExpr, *ir.NetCallExpr,
 		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
 		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
 		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
@@ -1614,7 +1616,7 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 			return mountCheck(name, expr.Layouts), nil
 		}
 		return gpuNameCall(expr.Kind, name, axis)
-	case *ir.GPUViewExpr, *ir.GPUReduceExpr:
+	case *ir.GPUElapsedExpr, *ir.GPUViewExpr, *ir.GPUReduceExpr:
 		return "", fmt.Errorf("GPU operation must be emitted in statement order")
 	case *ir.GPUFromExpr:
 		return "", fmt.Errorf("gpu.from must be emitted in statement order")

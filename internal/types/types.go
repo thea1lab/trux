@@ -312,6 +312,10 @@ const (
 	GPUCallCopyToDevice   GPUCallKind = "copyToDevice"
 	GPUCallCopyToHost     GPUCallKind = "copyToHost"
 	GPUCallFree           GPUCallKind = "free"
+	GPUCallUseStream       GPUCallKind = "useStream"
+	GPUCallRecord          GPUCallKind = "record"
+	GPUCallWait            GPUCallKind = "wait"
+	GPUCallElapsedMicros   GPUCallKind = "elapsedMicros"
 	GPUCallSync           GPUCallKind = "sync"
 	GPUCallLaunch         GPUCallKind = "launch"
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
@@ -3461,6 +3465,31 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 			}
 		}
 		c.info.GPUCalls[expr] = GPUCallSig{Kind: kind}
+		return ast.StringType, OriginUnknown, nil
+	case "useStream", "record", "wait", "elapsedMicros":
+		want := 1
+		if expr.Callee == "elapsedMicros" {
+			want = 2
+		} else if !allowStatementOnly {
+			return nil, "", typeError(expr.Start, "gpu.%s can only be used as a statement", expr.Callee)
+		}
+		if len(expr.Args) != want {
+			return nil, "", typeError(expr.Start, "gpu.%s expects %d literal names", expr.Callee, want)
+		}
+		for i, arg := range expr.Args {
+			lit, ok := arg.(*ast.StringLiteral)
+			if !ok || len(lit.Value) > 64 || lit.Value == "" && expr.Callee != "useStream" || strings.Trim(lit.Value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
+				return nil, "", typeError(arg.Pos(), "gpu.%s requires a literal name of up to 64 letters, digits, dots, underscores or hyphens", expr.Callee)
+			}
+			if err := c.checkGPUStringArg(locals, expr, i); err != nil {
+				return nil, "", err
+			}
+		}
+		c.info.UsesGPULibrary = true
+		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallKind(expr.Callee)}
+		if want == 2 {
+			return ast.IntType, OriginOwned, nil
+		}
 		return ast.StringType, OriginUnknown, nil
 	case "free", "sync":
 		if !allowStatementOnly {
