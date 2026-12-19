@@ -10,6 +10,7 @@ import (
 // and input versions proves equality pointwise across host/device transfers.
 // Unrelated vectors never compare equal just because their intervals agree.
 type grid struct {
+	shape    [4]int64
 	upload   *view
 	op       string
 	prefix   int64
@@ -356,6 +357,10 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 		if typ, ok := x.Type().(*ast.SliceType); ok && (typ.Elem == ast.IntType || tensor && typ.Elem == ast.FloatType) {
 			n := c.dimension(s, x.Len)
 			return value{grid: &grid{op: "zero", w: n, h: 1}}, true
+		}
+	case *ir.TensorExpr:
+		if x.Type() != ast.IntType {
+			return c.tensorLocal(s, x), true
 		}
 	case *ir.GPUViewExpr:
 		return c.deviceView(s, x), true

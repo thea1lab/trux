@@ -2686,6 +2686,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 }
 
 func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) (ast.Type, error) {
+	if expr.Package == "tensor" {
+		return c.checkTensor(locals, expr)
+	}
 	if expr.Package == "gpu" {
 		typ, origin, err := c.checkGPUCall(locals, expr, allowPrint)
 		if err != nil {

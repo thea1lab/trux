@@ -185,6 +185,10 @@ func setDeferArgIDs(stmt ir.Stmt, id int) {
 			mark(e.Map)
 		case *ir.GPUAllocExpr:
 			mark(e.Len)
+		case *ir.TensorExpr:
+			for _, arg := range e.Args {
+				mark(arg)
+			}
 		case *ir.GPUViewExpr:
 			mark(e.Buffer)
 			mark(e.Start)

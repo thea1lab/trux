@@ -50,7 +50,7 @@ func (c *checker) publishDeviceCells(s scope, slot int, cells *storage) {
 		if b.v.device && deviceOwner(s, i) == owner {
 			m := *b.v.grid.upload
 			m.storage = cells
-			s[i].v.grid = &grid{op: "upload", w: int64(m.end - m.start), h: 1, elem: elem, upload: &m}
+			s[i].v.grid = &grid{op: "upload", shape: b.v.grid.shape, w: int64(m.end - m.start), h: 1, elem: elem, upload: &m}
 		}
 	}
 }

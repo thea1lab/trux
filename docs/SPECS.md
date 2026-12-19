@@ -808,6 +808,28 @@ Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer 
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
 
+### Tensor operations
+
+`import "tensor"` adds shape operations on `gpu.Buffer[T]`. A flat buffer has
+rank one. `tensor.reshape(data, d0, ...)` borrows a contiguous row-major
+view with one to four positive dimensions whose product must equal the
+buffer length. `tensor.rank(data)` counts the axes. `tensor.dim(data, axis)`
+returns the extent of a zero-based axis. `tensor.slice(data, start, end)`
+borrows a nonempty half-open interval on the first axis and keeps the
+remaining dimensions. `gpu.view` always returns a flat view.
+
+`tensor.transpose(a)` swaps the axes of a matrix. `tensor.add(a, b)`
+requires identical shapes and floating-point elements. `tensor.matmul(a, b)`
+multiplies an M × K matrix by a K × N matrix, producing an M × N result.
+The product and addition at each step round separately to the element
+precision in increasing order of the inner index. Both inputs must use
+the same type, either `float` or `float32`. These three operations each
+allocate a new result. Free it after synchronization. Views share the
+source allocation and expire when its owner is freed.
+
+The checker follows initialized snapshots and charges work per output
+element and per multiply. See the [matrix example](https://github.com/thea1lab/trux/blob/main/examples/gpu_tensor.tx).
+
 ### Streams and events
 
 `gpu.useStream("input")` creates or selects a nonblocking CUDA stream.

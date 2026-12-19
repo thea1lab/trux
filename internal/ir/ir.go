@@ -1149,6 +1149,16 @@ func (*GPUElapsedExpr) Type() ast.Type { return ast.IntType }
 func (*GPUElapsedExpr) Ownership() types.Origin { return types.OriginOwned }
 func (*GPUElapsedExpr) exprNode() {}
 
+type TensorExpr struct {
+	Op string
+	Args []Expr
+	Typ ast.Type
+}
+
+func (e *TensorExpr) Type() ast.Type { return e.Typ }
+func (*TensorExpr) Ownership() types.Origin { return types.OriginOwned }
+func (*TensorExpr) exprNode() {}
+
 type GPUViewExpr struct {
 	Buffer, Start, End Expr
 }
@@ -2216,6 +2226,13 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 	case *ast.IdentExpr:
 		return &IdentExpr{Local: b.locals[expr.Name], Name: expr.Name, Typ: typ, Origin: origin}, nil
 	case *ast.CallExpr:
+		if expr.Package == "tensor" {
+			args, err := b.buildExprs(expr.Args)
+			if err != nil {
+				return nil, err
+			}
+			return &TensorExpr{Op: expr.Callee, Args: args, Typ: typ}, nil
+		}
 		if types.ContractBuiltin(expr.ResolvedCallee) {
 			args, err := b.buildExprs(expr.Args)
 			if err != nil {

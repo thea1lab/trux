@@ -10,6 +10,8 @@ template<typename T> struct rt_gpu_buffer {
     size_t offset;   // in elements, relative to the original allocation
     size_t extent;
     bool borrowed;
+    int rank; // zero denotes a flat buffer
+    int64_t dims[4];
 
     T* base() const { return offset ? data - offset : data; }
 };
@@ -58,6 +60,7 @@ template<typename T> static rt_gpu_buffer<T> rt_gpu_slice(rt_gpu_buffer<T> b, in
     if (start) b.data += start;
     b.offset += start;
     b.len = end - start;
+    b.rank = 0;
     return b;
 }
 

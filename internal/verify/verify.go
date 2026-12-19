@@ -644,6 +644,9 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 	if e == nil {
 		c.stop("missing expression")
 	}
+	if x, ok := e.(*ir.TensorExpr); ok {
+		return c.tensorExtent(s, x)
+	}
 	if x, ok := e.(*ir.GPUElapsedExpr); ok {
 		start, a := c.events[x.Start]
 		end, b := c.events[x.End]

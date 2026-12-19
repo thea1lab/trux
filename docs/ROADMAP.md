@@ -298,8 +298,13 @@ The [streams example](../examples/gpu_streams.tx) transfers keys and times a his
 
 [Two bounded pools](GPU.md#reusing-device-memory) reuse exact-size blocks on the same stream. [Tests](../internal/runtime/c/gpu_test.go) force address reuse, check stale views and verify that the tracking words are cleared. On the GTX 1660, the [64 KiB benchmark](../benchmarks/runtime/reuse.cu) measured 1,581 ns before and 46 ns after for allocation and release. Tracking setup and release went from 3,124 ns to 2,082 ns. These are medians of seven alternating runs pinned to CPU 0, with 100 warmups and 2,000 operations per sample. Run `python3 benchmarks/runtime/measure.py --gpu` for the current measurements.
 
-- [ ] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.
-- [ ] GPU-12. Revisit multiple GPUs when a workload needs them.
+- [x] GPU-11. Build a tensor package with shapes, views and matrix operations on top of the buffer API.
+
+The [tensor package](SPECS.md#tensor-operations) adds contiguous shapes, leading-axis views, addition, transposition and matrix multiplication. [Tests](../cmd/trux/gpu_tensor_test.go) cover nested aliases, shape mismatches, and execution in both floating-point widths.
+
+- [x] GPU-12. Revisit multiple GPUs when a workload needs them.
+
+**Deferred after review.** The largest local model is 62 MiB and the transformer is 3.4 MiB. The examples fit on one 6 GiB GTX 1660. There is no workload here requiring a second GPU and only one device available for tests. Reopen this item when a model exceeds one device’s memory or a throughput target requires parallel devices. Trux still targets one GPU.
 
 ### Transformer generation
 

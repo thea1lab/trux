@@ -60,6 +60,13 @@ const (
 	CallHTTPHeader            CallKind = "header"
 	CallHTTPBody              CallKind = "body"
 	CallHTTPRespond           CallKind = "respond"
+	CallTensorReshape         CallKind = "tensorReshape"
+	CallTensorRank            CallKind = "tensorRank"
+	CallTensorDim             CallKind = "tensorDim"
+	CallTensorSlice           CallKind = "tensorSlice"
+	CallTensorAdd             CallKind = "tensorAdd"
+	CallTensorTranspose       CallKind = "tensorTranspose"
+	CallTensorMatmul          CallKind = "tensorMatmul"
 	CallGPUAlloc              CallKind = "gpuAlloc"
 	CallGPUCopyToDevice       CallKind = "copyToDevice"
 	CallGPUCopyToHost         CallKind = "copyToHost"
@@ -695,6 +702,18 @@ var packages = []Package{
 				StatementOnly: false,
 				Detail:        "write flat RGB pixels as a P3 PPM image",
 			},
+		},
+	},
+	{
+		Name: "tensor",
+		Members: []Member{
+			{Package: "tensor", Name: "reshape", Kind: CallTensorReshape, Detail: "borrow a contiguous shape of rank one through four", SignatureText: "tensor.reshape(data gpu.Buffer[T], dims ...int) gpu.Buffer[T]"},
+			{Package: "tensor", Name: "rank", Kind: CallTensorRank, Detail: "number of axes", SignatureText: "tensor.rank(data gpu.Buffer[T]) int"},
+			{Package: "tensor", Name: "dim", Kind: CallTensorDim, Detail: "extent of a zero-based axis", SignatureText: "tensor.dim(data gpu.Buffer[T], axis int) int"},
+			{Package: "tensor", Name: "slice", Kind: CallTensorSlice, Detail: "borrow a half-open range of the leading axis", SignatureText: "tensor.slice(data gpu.Buffer[T], start int, end int) gpu.Buffer[T]"},
+			{Package: "tensor", Name: "add", Kind: CallTensorAdd, Detail: "add equal shapes element by element", SignatureText: "tensor.add(a gpu.Buffer[T], b gpu.Buffer[T]) gpu.Buffer[T]"},
+			{Package: "tensor", Name: "transpose", Kind: CallTensorTranspose, Detail: "transpose a row-major matrix", SignatureText: "tensor.transpose(data gpu.Buffer[T]) gpu.Buffer[T]"},
+			{Package: "tensor", Name: "matmul", Kind: CallTensorMatmul, Detail: "multiply two row-major matrices", SignatureText: "tensor.matmul(a gpu.Buffer[T], b gpu.Buffer[T]) gpu.Buffer[T]"},
 		},
 	},
 	{

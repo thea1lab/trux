@@ -164,6 +164,8 @@ func extractDeferArgs(action Stmt) ([]Expr, error) {
 			take(&e.Map)
 		case *GPUAllocExpr:
 			take(&e.Len)
+		case *TensorExpr:
+			takeSlice(e.Args)
 		case *GPUViewExpr:
 			take(&e.Buffer)
 			take(&e.Start)

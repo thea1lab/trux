@@ -1,0 +1,35 @@
+package main
+
+import "gpu"
+import "tensor"
+
+func main() int
+  ensures result == 0
+{
+  let values []float = make([]float, 9)
+  values[0] = 100.0
+  values[3] = 1.0
+  values[4] = 2.0
+  values[5] = 3.0
+  values[6] = 4.0
+  values[7] = 5.0
+  values[8] = 6.0
+  let device gpu.Buffer[float] = gpu.from(values)
+  let table gpu.Buffer[float] = tensor.reshape(device, 3, 3)
+  let rows gpu.Buffer[float] = tensor.slice(table, 1, 3)
+  assert(tensor.rank(rows) == 2 && tensor.dim(rows, 1) == 3, "row shape")
+  let columns gpu.Buffer[float] = tensor.transpose(rows)
+  let gram gpu.Buffer[float] = tensor.matmul(rows, columns)
+  let doubled gpu.Buffer[float] = tensor.add(gram, gram)
+  gpu.sync()
+  let resultData []float = make([]float, 4)
+  gpu.to(doubled, resultData)
+  assert(resultData[0] == 28.0 && resultData[1] == 64.0, "first row")
+  assert(resultData[2] == 64.0 && resultData[3] == 154.0, "second row")
+  print("output shape ", tensor.dim(doubled, 0), " by ", tensor.dim(doubled, 1))
+  gpu.free(doubled)
+  gpu.free(gram)
+  gpu.free(columns)
+  gpu.free(device)
+  return 0
+}
