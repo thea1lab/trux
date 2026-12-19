@@ -18,6 +18,7 @@ type Program struct {
 	PackageName  string
 	Functions    []*Func
 	Kernels      []*Func
+	Devices      []*Func
 	Structs      map[string]types.StructSig
 	Enums        map[string]types.EnumSig
 	UsesHTTP     bool
@@ -47,6 +48,7 @@ type Func struct {
 	Name         string
 	Pos          token.Position
 	Kernel       bool
+	Device       bool
 	Injected     int
 	Params       []Param
 	ReturnType   ast.Type
@@ -1482,7 +1484,9 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 		if err != nil {
 			return nil, err
 		}
-		if fn.Kernel {
+		if fn.Device {
+			out.Devices = append(out.Devices, irFn)
+		} else if fn.Kernel {
 			out.Kernels = append(out.Kernels, irFn)
 		} else {
 			out.Functions = append(out.Functions, irFn)
@@ -1515,6 +1519,7 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 		Name:       fn.Name,
 		Pos:        fn.Pos,
 		Kernel:     fn.Kernel,
+		Device:     fn.Device,
 		Injected:   b.info.KernelAxes[fn.Name],
 		ReturnType: fn.ReturnType,
 	}

@@ -31,11 +31,38 @@ func (c *checker) scaleKernel(f *ir.Func) value {
 	if !ok || step.Operator != "" || !sameLane(step.Target) {
 		c.stop("unproved lane write")
 	}
-	product, ok := step.Value.(*ir.BinaryExpr)
+	// A proven, unconditional scalar helper may implement the same lane
+	// multiplication. Match the body as well as checking its own contract.
+	value := step.Value
+	var input ir.Expr
+	readName := ""
+	if call, isCall := value.(*ir.CallExpr); isCall {
+		helper := c.functions[call.Callee]
+		if helper == nil || !helper.Device || len(helper.Params) != 1 || len(call.Args) != 1 ||
+			len(helper.Body) != 1 || len(helper.Contracts) != 1 || helper.Contracts[0].Kind != "ensures" ||
+			c.check(helper.Name).Status != "proven" {
+			c.stop("expected a proven unconditional scale helper")
+		}
+		ret, returns := helper.Body[0].(*ir.ReturnStmt)
+		if !returns {
+			c.stop("expected a scale helper return")
+		}
+		input = call.Args[0]
+		readName = helper.Params[0].Name
+		value = ret.Value
+	}
+	product, ok := value.(*ir.BinaryExpr)
 	if !ok || product.Operator != "*" {
 		c.stop("expected pointwise multiplication")
 	}
-	read, ok := product.Left.(*ir.IndexExpr)
+	operand := product.Left
+	if input != nil {
+		if !named(operand, readName) {
+			c.stop("scale helper must multiply its input")
+		}
+		operand = input
+	}
+	read, ok := operand.(*ir.IndexExpr)
 	factor, literal := product.Right.(*ir.FloatLiteral)
 	if !ok || !sameLane(read) || !literal {
 		c.stop("unproved lane read or factor")

@@ -305,7 +305,12 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 	public := false
 	kernel := false
 	start := p.current()
-	if p.match(token.Kernel) {
+	// Contextual so existing variables named device remain valid.
+	device := p.check(token.Ident) && start.Lexeme == "device" && p.peek(1).Type == token.Func
+	if device {
+		p.advance()
+		p.advance()
+	} else if p.match(token.Kernel) {
 		kernel = true
 		if _, err := p.expect(token.Func); err != nil {
 			return nil, err
@@ -372,6 +377,7 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		Name:       name.Lexeme,
 		Public:     public,
 		Kernel:     kernel,
+		Device:     device,
 		Params:     params,
 		ReturnType: returnType,
 		Body:       body,

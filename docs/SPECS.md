@@ -803,9 +803,44 @@ Debug builds synchronize each launch and report the failing source location, ind
 A buffer assignment shares the allocation. Freeing it invalidates all aliases. The runtime rejects freeing
 a borrowed workspace or mounted tensor and writing to a mounted tensor.
 
-Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or normal function calls.
+Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or calls to host functions.
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
+
+### Device functions
+
+A kernel or another device function can call a package-local `device func`.
+Each call runs in the calling thread. Parameters pass by value and every
+path must return one value. Parameters and results can be numeric, boolean
+or enum values. The word `device` has special meaning only before `func`.
+
+```trux
+device func halve(x float) float
+  ensures result == x *0.5
+{
+  return x * 0.5
+}
+
+kernel func halfValues(i int, data gpu.Buffer[float])
+  ensures scales(data, 0.5)
+{
+  data[i] = halve(data[i])
+}
+```
+
+Device functions follow kernel restrictions. They cannot recurse, accept
+buffers, allocate memory, use `defer`, launch kernels or call host code.
+Host code cannot call or launch a device function. Keeping buffer indexing
+in the kernel lets the compiler track access to each lane.
+
+The verifier checks every helper's contract, including unused helpers.
+For `scales`, it recognizes a call with the current lane's value when
+the helper takes one parameter, has a single unconditional postcondition
+and directly returns its parameter multiplied by a float literal.
+The factor must match the kernel contract. A standalone launch must cover
+the full initialized buffer, and the host must synchronize before download
+or release. Other helper calls in kernel bodies can still fail verification
+when the verifier cannot match the operation. See the [complete example](https://github.com/thea1lab/trux/blob/main/examples/gpu_device.tx).
 
 ## Collections
 

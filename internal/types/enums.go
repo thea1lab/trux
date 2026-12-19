@@ -513,7 +513,8 @@ func (c *checker) checkKernelSwitchStmt(fn *ast.FuncDecl, locals *scope, stmt *a
 		}
 	}
 
-	if enumType, isEnum := targetType.(*ast.EnumType); isEnum && !hasDefault {
+	enumType, isEnum := targetType.(*ast.EnumType)
+	if isEnum && !hasDefault {
 		sig := c.info.Enums[enumType.TargetName()]
 		var missing []string
 		for i, name := range sig.Variants {
@@ -525,5 +526,9 @@ func (c *checker) checkKernelSwitchStmt(fn *ast.FuncDecl, locals *scope, stmt *a
 			return typeError(stmt.Start, "non-exhaustive switch on enum %s: missing %s", sig.DisplayName, strings.Join(missing, ", "))
 		}
 	}
+	// Device functions can return from an exhaustive switch.
+	_, trueCase := seenKeys[switchCaseKey{kind: "bool", boolV: true}]
+	_, falseCase := seenKeys[switchCaseKey{kind: "bool", boolV: false}]
+	c.info.ExhaustiveSwitches[stmt] = hasDefault || isEnum || (trueCase && falseCase)
 	return nil
 }

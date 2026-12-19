@@ -1,0 +1,29 @@
+package main
+
+import "gpu"
+
+device func halve(x float) float
+  ensures result == x *0.5
+{
+  return x * 0.5
+}
+
+kernel func halfValues(i int, data gpu.Buffer[float])
+  ensures scales(data, 0.5)
+{
+  data[i] = halve(data[i])
+}
+
+func main() int
+  ensures result == 0
+{
+  let input []float = make([]float, 257)
+  input[256] = 4.0
+  let device gpu.Buffer[float] = gpu.from(input)
+  gpu.launch1d(halfValues, 257, device)
+  gpu.sync()
+  gpu.to(device, input)
+  gpu.free(device)
+  print(input[256])
+  return 0
+}

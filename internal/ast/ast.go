@@ -96,6 +96,7 @@ type FuncDecl struct {
 	Name       string
 	Public     bool
 	Kernel     bool
+	Device     bool
 	Params     []Param
 	ReturnType Type
 	Body       Block

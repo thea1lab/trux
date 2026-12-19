@@ -79,7 +79,9 @@ kernel func paint(row int, col int, out gpu.Buffer[int], width int) {
 }
 ```
 
-Kernel code is restricted. It supports scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. It does not support strings, lists, host slices, allocation, `print`, IO, time calls, or normal function calls. The kernel builtins `exp(x)` and `sqrt(x)` each take a `float` and return a `float`.
+Kernel code is restricted. It supports scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. It does not support strings, lists, host slices, allocation, `print`, IO, time calls, or calls to host functions. The kernel builtins `exp(x)` and `sqrt(x)` preserve the input precision (`float` or `float32`).
+
+A [device function](SPECS.md#device-functions) runs in the calling GPU thread. It takes scalar arguments and returns one scalar, so the kernel keeps all buffer reads and writes visible to the access checker. The compiler emits CUDA `__device__` functions and rejects recursive calls. The verifier currently recognizes a helper that multiplies the current lane by a literal in a `scales` kernel.
 
 ## Launching
 

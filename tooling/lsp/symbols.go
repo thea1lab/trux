@@ -2057,6 +2057,8 @@ func functionSignature(fn *ast.FuncDecl) string {
 	prefix := "func"
 	if fn.Kernel {
 		prefix = "kernel func"
+	} else if fn.Device {
+		prefix = "device func"
 	} else if fn.Public {
 		prefix = "pub func"
 	}

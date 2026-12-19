@@ -2598,3 +2598,32 @@ func TestContractDiagnosticsAndFormat(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDeviceFunctionHover(t *testing.T) {
+	server := NewServer(bufio.NewReader(strings.NewReader("")), &bytes.Buffer{})
+	uri := "file:///tmp/device.tx"
+	src := `package main
+device func halve(x float) float { return x * 0.5 }
+kernel func scale(i int, a gpu.Buffer[float]) { a[i] = halve(a[i]) }
+func main() int { let device int = 0 return device }
+`
+	server.documents[uri] = src
+	result, err := server.handleHover(mustJSON(t, map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     positionOfAfter(t, src, "a[i] = ", "halve"),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hover, ok := result.(Hover)
+	if !ok || !strings.Contains(hover.Contents.Value, "device func halve(x float) float") {
+		t.Fatalf("hover = %#v", result)
+	}
+	result, err = server.handleHover(mustJSON(t, map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     positionOfAfter(t, src, "let ", "device"),
+	}))
+	if err != nil || result != nil {
+		t.Fatalf("variable interpreted as device declaration: %#v, %v", result, err)
+	}
+}

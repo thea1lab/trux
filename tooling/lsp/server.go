@@ -212,6 +212,15 @@ func (s *Server) handleHover(raw json.RawMessage) (any, error) {
 		return nil, nil
 	}
 
+	if word == "device" {
+		// The declaration modifier is also a legal variable name.
+		_, end, _ := wordBoundsAt(text, params.Position)
+		line := []rune(strings.Split(text, "\n")[params.Position.Line])
+		fields := strings.Fields(string(line[end:]))
+		if len(fields) == 0 || fields[0] != "func" {
+			return nil, nil
+		}
+	}
 	value, ok := hoverText[word]
 	if !ok {
 		return nil, nil
@@ -306,6 +315,9 @@ func prepareTestFile(program *ast.Program) error {
 	for _, fn := range program.Functions {
 		if !strings.HasPrefix(fn.Name, "test") {
 			continue
+		}
+		if fn.Device {
+			return fmt.Errorf("%s:%d:%d: test function %s must not be a device function", fn.NamePos.File, fn.NamePos.Line, fn.NamePos.Column, fn.Name)
 		}
 		if fn.Kernel {
 			return fmt.Errorf("%s:%d:%d: test function %s must not be a kernel", fn.NamePos.File, fn.NamePos.Line, fn.NamePos.Column, fn.Name)
@@ -504,6 +516,7 @@ func baseCompletionItems() []CompletionItem {
 		{Label: "type", Kind: completionKindKeyword, Detail: "struct type declaration"},
 		{Label: "struct", Kind: completionKindKeyword, Detail: "struct field list"},
 		{Label: "enum", Kind: completionKindKeyword, Detail: "enum variant list"},
+		{Label: "device", Kind: completionKindKeyword, Detail: "GPU device function declaration"},
 		{Label: "kernel", Kind: completionKindKeyword, Detail: "GPU kernel declaration"},
 		{Label: "func", Kind: completionKindKeyword, Detail: "function declaration"},
 		{Label: "return", Kind: completionKindKeyword, Detail: "return statement"},
@@ -793,6 +806,7 @@ var hoverText = map[string]string{
 	"type":     "`type Name struct { ... }` or `type Name enum { ... }` declares a named type.",
 	"struct":   "`struct { field T }` lists the fields of a struct type declaration.",
 	"enum":     "`enum { Variant ... }` lists the variants of an enum type declaration.",
+	"device":   "`device func name(params) T` declares a scalar helper for GPU kernels and device functions.",
 	"kernel":   "`kernel func name(params) { ... }` declares a GPU kernel.",
 	"func":     "`func name(params) type { ... }` declares a function.",
 	"return":   "`return expr, ...` exits the current function with one or more values.",

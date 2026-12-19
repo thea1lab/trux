@@ -87,7 +87,7 @@ func Check(input *ir.Program, limit int) Report {
 	return report
 }
 func checkLayout(input *ir.Program, limit, layout int) Report {
-	funcs := slices.Concat(input.Functions, input.Kernels)
+	funcs := slices.Concat(input.Functions, input.Devices, input.Kernels)
 	p := program{layout: layout, input: input, functions: make(map[string]*ir.Func, len(funcs)), results: make(map[string]*Result), limit: limit}
 	for _, f := range funcs {
 		p.functions[f.Name] = f

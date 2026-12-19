@@ -10,6 +10,26 @@ import (
 	semtypes "github.com/claudioscheer/trux/internal/types"
 )
 
+func emitDeviceSignature(out *bytes.Buffer, fn *ir.Func) error {
+	result, err := emitKernelType(fn.ReturnType)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "static __device__ %s %s(", result, mangleFunc(fn.Name))
+	for i, param := range fn.Params {
+		typ, err := emitKernelType(param.Type)
+		if err != nil {
+			return err
+		}
+		if i > 0 {
+			fmt.Fprint(out, ", ")
+		}
+		fmt.Fprintf(out, "%s %s", typ, mangleIdent(param.Name))
+	}
+	fmt.Fprint(out, ")")
+	return nil
+}
+
 func emitKernelSignature(out *bytes.Buffer, fn *ir.Func, prototype bool) error {
 	if prototype {
 		fmt.Fprintln(out, "template<bool trux_track = true>")
@@ -261,6 +281,18 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 	indent := strings.Repeat("    ", level)
 	emitLine(out, indent, stmtPos(stmt), opts.SourceRoot)
 	switch stmt := stmt.(type) {
+	case *ir.ExprStmt:
+		value, err := emitKernelExpr(stmt.Expr)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s(void)(%s);\n", indent, value)
+	case *ir.ReturnStmt:
+		value, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%sreturn %s;\n", indent, value)
 	case *ir.LetStmt:
 		typ, err := emitKernelType(stmt.Type)
 		if err != nil {
@@ -468,6 +500,16 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 
 func emitKernelExpr(expr ir.Expr) (string, error) {
 	switch expr := expr.(type) {
+	case *ir.CallExpr:
+		args := make([]string, len(expr.Args))
+		for i, arg := range expr.Args {
+			value, err := emitKernelExpr(arg)
+			if err != nil {
+				return "", err
+			}
+			args[i] = value
+		}
+		return mangleFunc(expr.Callee) + "(" + strings.Join(args, ", ") + ")", nil
 	case *ir.IdentExpr:
 		return mangleIdent(expr.Name), nil
 	case *ir.IntLiteral:

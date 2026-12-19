@@ -224,6 +224,22 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 		}
 	}
 	if len(program.Kernels) > 0 {
+		for _, fn := range program.Devices {
+			if err := emitDeviceSignature(&out, fn); err != nil {
+				return "", err
+			}
+			fmt.Fprintln(&out, ";")
+		}
+		for _, fn := range program.Devices {
+			if err := emitDeviceSignature(&out, fn); err != nil {
+				return "", err
+			}
+			fmt.Fprintln(&out, " {")
+			if err := emitKernelStmts(&out, fn.Body, 1, opts, &loopStack{}); err != nil {
+				return "", err
+			}
+			fmt.Fprintln(&out, "}")
+		}
 		for _, kernel := range program.Kernels {
 			if err := emitKernelPrototype(&out, kernel); err != nil {
 				return "", err

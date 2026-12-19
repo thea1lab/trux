@@ -375,6 +375,7 @@ type loopExit struct {
 
 type checker struct {
 	functions   map[string]*ast.FuncDecl
+	deviceState map[*ast.FuncDecl]uint8
 	constDecls  map[string]*ast.ConstDecl
 	consts      map[string]ConstValue
 	constState  map[string]int
@@ -633,7 +634,9 @@ func Check(program *ast.Program) (*Info, error) {
 				return nil, err
 			}
 		}
-		if fn.Kernel {
+		if fn.Device {
+			err = c.checkDevice(fn)
+		} else if fn.Kernel {
 			err = c.checkKernelFunc(fn)
 		} else {
 			err = c.checkFunction(fn)
@@ -810,7 +813,7 @@ func (c *checker) collectFunctions(program *ast.Program) error {
 		if fn.Kernel {
 			target = c.info.Kernels
 		}
-		if _, exists := target[fn.Name]; exists {
+		if _, exists := c.functions[fn.Name]; exists {
 			return typeError(fn.Pos, "duplicate function %q", fn.Name)
 		}
 		if !fn.Kernel {
@@ -820,12 +823,6 @@ func (c *checker) collectFunctions(program *ast.Program) error {
 			if err := c.validateReturnType(fn.Pos, fn.ReturnType); err != nil {
 				return err
 			}
-		}
-		if _, exists := c.info.Funcs[fn.Name]; exists {
-			return typeError(fn.Pos, "duplicate function %q", fn.Name)
-		}
-		if _, exists := c.info.Kernels[fn.Name]; exists {
-			return typeError(fn.Pos, "duplicate function %q", fn.Name)
 		}
 		for _, param := range fn.Params {
 			if err := c.validateType(param.Pos, param.Type); err != nil {
@@ -837,6 +834,18 @@ func (c *checker) collectFunctions(program *ast.Program) error {
 		}
 
 		c.functions[fn.Name] = fn
+		if fn.Device {
+			// Device helpers are neither host callbacks nor launch targets.
+			if !kernelLocalType(fn.ReturnType) {
+				return typeError(fn.Pos, "device function must return a scalar")
+			}
+			for _, param := range fn.Params {
+				if !kernelLocalType(param.Type) {
+					return typeError(param.Pos, "device parameter %q must be a scalar", param.Name)
+				}
+			}
+			continue
+		}
 		target[fn.Name] = FuncSig{
 			Name:       fn.Name,
 			Params:     fn.Params,
@@ -2021,7 +2030,20 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		}
 		return nil
 	case *ast.ReturnStmt:
-		return typeError(stmt.Start, "kernel functions cannot return values")
+		if !fn.Device {
+			return typeError(stmt.Start, "kernel functions cannot return values")
+		}
+		if len(stmt.Values) != 1 {
+			return typeError(stmt.Start, "device function must return one value")
+		}
+		got, err := c.checkKernelExpr(locals, stmt.Value)
+		if err != nil {
+			return err
+		}
+		if got = c.coerceNil(stmt.Value, got, fn.ReturnType); !ast.TypeEqual(got, fn.ReturnType) {
+			return typeError(stmt.Start, "device return has type %s, want %s", got, fn.ReturnType)
+		}
+		return nil
 	case *ast.DeferStmt:
 		return typeError(stmt.Start, "defer is not supported in GPU kernels")
 	case *ast.ExprStmt:
@@ -2143,6 +2165,9 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		c.setExpr(expr, buf.Elem, OriginOwned)
 		return buf.Elem, nil
 	case *ast.CallExpr:
+		if fn := c.functions[expr.TargetName()]; expr.Package == "" && fn != nil && fn.Device {
+			return c.checkDeviceCall(locals, expr, fn)
+		}
 		if expr.Package == "" && (expr.Callee == "exp" || expr.Callee == "sqrt") {
 			if len(expr.Args) != 1 {
 				return nil, typeError(expr.Start, "%s expects 1 argument, got %d", expr.Callee, len(expr.Args))
@@ -2859,6 +2884,9 @@ func (c *checker) checkCall(locals *scope, expr *ast.CallExpr, allowPrint bool) 
 	}
 	targetName := expr.TargetName()
 	displayName := expr.SourceName()
+	if fn := c.functions[targetName]; fn != nil && fn.Device {
+		return nil, typeError(expr.Start, "host cannot call device function %q", displayName)
+	}
 	sig, ok := c.info.Funcs[targetName]
 	if !ok {
 		if expr.Package == "" {

@@ -270,7 +270,10 @@ Keep explicit device buffers, transfers, synchronization and automatic local cle
 
 We added [`make bench-precision`](../cmd/trux/precision_test.go) and recorded [two GTX 1660 runs](../benchmarks/precision/README.md). The `float32` transformer generated about 11% more tokens per second and matched all 108 tokens, but 7,536 of 7,540 logits exceeded the original `1e-9` tolerance. CNN throughput varied between runs, with maximum relative error of `8.87e-7`. Both examples retain `float64`. The benchmark uses backend fixtures because the tensor contracts still require `float64`.
 
-- [ ] GPU-04. Add device functions for reusable kernel logic and reject host-only operations in those functions.
+- [x] GPU-04. Add device functions for reusable kernel logic and reject host-only operations in those functions.
+
+We added [`device func`](SPECS.md#device-functions) for scalar calculations inside kernels and other device functions. The [verified example](../examples/gpu_device.tx) scales 257 elements on the GTX 1660. The [tests](../cmd/trux/device_test.go) cover host restrictions, nested CUDA calls, helper contracts, launch coverage and synchronization. Kernel proofs currently recognize helpers for pointwise scaling.
+
 - [ ] GPU-05. Add reductions for sum, maximum and argmax. Test partial blocks and define how argmax resolves ties.
 - [ ] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
 - [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.

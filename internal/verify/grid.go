@@ -222,6 +222,18 @@ func (c *checker) setGrid(s scope, out int, next grid) {
 
 func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 	f := c.functions[t.KernelName]
+	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
+		factor := c.scaleKernel(f)
+		slot := c.gridSlot(s, t.Args[0], true)
+		g := s[slot].v.grid
+		if g.op == "uninitialized" || g.prefix != 0 || g.length() != c.dimension(s, t.Dims[0]) {
+			c.stop("scale launch must cover initialized storage exactly")
+		}
+		// Each launch creates a fresh version, even for equal input ranges.
+		s[slot].v.grid = &grid{op: "scale", w: g.length(), h: 1, elem: c.floatOp("*", g.elem, factor)}
+		s[slot].v.pending = true
+		return
+	}
 	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 7 && (tensorOp(f) == "$denseLayer" || tensorOp(f) == "$conv3Relu") && c.check(f.Name).Status == "proven" {
 		if tensorOp(f) == "$denseLayer" {
 			c.dense(s, t.Args, true, c.dimension(s, t.Dims[0]))
@@ -302,7 +314,7 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 	case *ir.MakeExpr:
 		tensor := false
 		for _, f := range c.input.Kernels {
-			if attentionOp(f) != "" || tensorOp(f) == "$denseLayer" || tensorOp(f) == "$conv3Relu" {
+			if (f.Injected == 1 && len(f.Params) == 2) || attentionOp(f) != "" || tensorOp(f) == "$denseLayer" || tensorOp(f) == "$conv3Relu" {
 				tensor = true
 				break
 			}

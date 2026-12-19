@@ -473,6 +473,9 @@ func validateBenchFunction(path string, fn *ast.FuncDecl, name string) error {
 }
 
 func validateHarnessFunction(path string, fn *ast.FuncDecl, name string, kind string) error {
+	if fn.Device {
+		return fmt.Errorf("%s:%d:%d: %s function %s must not be a device function", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
+	}
 	if fn.Kernel {
 		return fmt.Errorf("%s:%d:%d: %s function %s must not be a kernel", path, fn.NamePos.Line, fn.NamePos.Column, kind, name)
 	}

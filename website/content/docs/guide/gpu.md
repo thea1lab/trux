@@ -23,7 +23,7 @@ The program compares 250,000 output cells. Check for `mismatches 0` before compa
 
 ## Kernel proofs
 
-Every kernel needs an operation contract and every launch must establish its assumptions. [Supported operations](/docs/guide/contracts/#what-the-proof-covers) include matrix multiplication, Jacobi steps, image rotation, convolution, workspace scaling, RBF scores, dense layers and causal attention. The lower-level runtime checks described below provide additional diagnostics. Snippets that illustrate other kernels describe syntax only.
+Every kernel needs an operation contract and every launch must establish its assumptions. [Supported operations](/docs/guide/contracts/#what-the-proof-covers) include matrix multiplication, Jacobi steps, image rotation, convolution, pointwise scaling, RBF scores, dense layers and causal attention. The lower-level runtime checks described below provide additional diagnostics. Snippets that illustrate other kernels describe syntax only.
 
 ## The shape of a GPU program
 
@@ -70,7 +70,24 @@ once.
 - Parameters may be `int`, `float`, `bool`, or `gpu.Buffer[...]`, and cannot be `mut`.
 - Inside a kernel you can use `int`, `float`, and `bool` locals, arithmetic, comparisons, `&&`, `||`, `!`, `if`, `for`,
   `break`, `continue`, buffer indexing and element assignment, and the [coordinate helpers](#coordinate-helpers).
-- Kernels **cannot** use strings, arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call user-defined functions. The builtins `exp` and `sqrt` accept a `float`.
+- Kernels **cannot** use strings, arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call host functions. The builtins `exp` and `sqrt` accept `float` and `float32`.
+
+### Reusing a calculation in a kernel
+
+Use `device func` for a calculation that runs in the calling GPU thread.
+In this example, `halfValues` reads and writes the buffer and `halve` works
+on one value. The last element is in a partial block. The program prints `2`.
+
+{{< include "examples/gpu_device.tx" "trux" >}}
+
+A device function takes numeric, boolean or enum values and returns one
+value. It can call other device functions. Recursion and calls from host
+code are compile errors. Each helper needs a proven contract. The kernel
+verifier currently recognizes a direct multiplication by a constant in a
+single-argument helper for `scales`. More complex calculations may fail
+the kernel proof even when the helper's own contract passes.
+
+### Common kernel mistakes
 
 **Common mistakes.** Declaring a return type; the parser expects the body:
 
@@ -82,7 +99,7 @@ Returning a value:
 
 {{< include "website/outputs/errors/gpu_kernel_return_value.txt" "text" >}}
 
-Calling a function, including `print`:
+Calling a host function such as `print` fails inside a kernel.
 
 {{< include "examples/errors/gpu_kernel_call.tx" "trux" >}}
 
