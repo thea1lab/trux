@@ -21,8 +21,19 @@ import (
 )
 
 type compileOptions struct {
-	Debug    bool
-	DebugOut io.Writer
+	Debug         bool
+	DebugOut      io.Writer
+	ExplainMemory bool
+	ExplainGPU    bool
+	MemoryStats   bool
+	ExplainOut    io.Writer
+}
+
+type buildOptions struct {
+	ExplainMemory bool
+	ExplainGPU    bool
+	MemoryStats   bool
+	ExplainOut    io.Writer
 }
 
 type compileResult struct {
@@ -36,6 +47,7 @@ type compileResult struct {
 	UsesJSON          bool
 	UsesJWT           bool
 	Debug             bool
+	MemoryStats       bool
 }
 
 type runtimeHeader struct {
@@ -44,12 +56,13 @@ type runtimeHeader struct {
 }
 
 type generatedCompileOptions struct {
-	UsesCUDA   bool
-	UsesHTTP   bool
-	UsesSQLite bool
-	UsesJSON   bool
-	UsesJWT    bool
-	Debug      bool
+	UsesCUDA    bool
+	UsesHTTP    bool
+	UsesSQLite  bool
+	UsesJSON    bool
+	UsesJWT     bool
+	Debug       bool
+	MemoryStats bool
 }
 
 func compileFile(path string, opts compileOptions) (*compileResult, error) {
@@ -112,8 +125,16 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 		}
 	}
 
+	sourceRoot := filepath.Dir(loaded.EntryPath)
+	if opts.ExplainMemory && opts.ExplainOut != nil {
+		fmt.Fprint(opts.ExplainOut, ir.FormatMemoryReport(typedIR, sourceRoot))
+	}
+	if opts.ExplainGPU && opts.ExplainOut != nil {
+		fmt.Fprint(opts.ExplainOut, ir.FormatGPUReport(typedIR, sourceRoot))
+	}
+
 	cSource, err := codegenc.GenerateWithOptions(typedIR, codegenc.Options{
-		SourceRoot: filepath.Dir(loaded.EntryPath),
+		SourceRoot: sourceRoot,
 	})
 	if err != nil {
 		return nil, err
@@ -153,13 +174,26 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 		UsesJSON:          typedIR.UsesJSON,
 		UsesJWT:           typedIR.UsesJWT,
 		Debug:             opts.Debug,
+		MemoryStats:       opts.MemoryStats,
 	}, nil
 }
 
 func buildFile(sourcePath string, outputPath string) error {
-	result, err := compileFile(sourcePath, compileOptions{})
+	return buildFileWithOptions(sourcePath, outputPath, buildOptions{})
+}
+
+func buildFileWithOptions(sourcePath string, outputPath string, opts buildOptions) error {
+	result, err := compileFile(sourcePath, compileOptions{
+		ExplainMemory: opts.ExplainMemory,
+		ExplainGPU:    opts.ExplainGPU,
+		MemoryStats:   opts.MemoryStats,
+		ExplainOut:    opts.ExplainOut,
+	})
 	if err != nil {
 		return err
+	}
+	if outputPath == "" {
+		return nil
 	}
 
 	tmpDir, err := os.MkdirTemp("", "trux-build-*")
@@ -174,12 +208,13 @@ func buildFile(sourcePath string, outputPath string) error {
 	}
 
 	return compileGenerated(cPath, outputPath, generatedCompileOptions{
-		UsesCUDA:   result.UsesCUDA,
-		UsesHTTP:   result.UsesHTTP,
-		UsesSQLite: result.UsesSQLite,
-		UsesJSON:   result.UsesJSON,
-		UsesJWT:    result.UsesJWT,
-		Debug:      result.Debug,
+		UsesCUDA:    result.UsesCUDA,
+		UsesHTTP:    result.UsesHTTP,
+		UsesSQLite:  result.UsesSQLite,
+		UsesJSON:    result.UsesJSON,
+		UsesJWT:     result.UsesJWT,
+		Debug:       result.Debug,
+		MemoryStats: result.MemoryStats,
 	})
 }
 
@@ -252,6 +287,9 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 		} else {
 			args = append(args, "-O2", "-arch=native", "-use_fast_math", "--extra-device-vectorization", "-Xcompiler", "-O2,-march=native")
 		}
+		if opts.MemoryStats {
+			args = append(args, "-DTRUX_MEMORY_STATS=1")
+		}
 		if opts.UsesHTTP {
 			// nvcc rejects -pthread ("Unknown option '-pthread'" on CUDA 12).
 			// The host compiler accepts it through -Xcompiler.
@@ -287,6 +325,9 @@ func compileGenerated(sourcePath string, outputPath string, opts generatedCompil
 			args = appendJWTLinkArgs(args, prefix, true)
 		}
 	} else {
+		if opts.MemoryStats {
+			args = append(args, "-DTRUX_MEMORY_STATS=1")
+		}
 		if opts.UsesHTTP {
 			args = append(args, "-D_GNU_SOURCE", "-pthread", "-luring")
 		}
@@ -377,6 +418,10 @@ func appendJWTLinkArgs(args []string, prefix string, nvcc bool) []string {
 }
 
 func runExecutable(out io.Writer, in io.Reader, executablePath string) error {
+	return runExecutableWithErr(out, nil, in, executablePath)
+}
+
+func runExecutableWithErr(out io.Writer, errOut io.Writer, in io.Reader, executablePath string) error {
 	cmd := exec.Command(executablePath)
 	cmd.Stdout = out
 	if in == nil {
@@ -392,6 +437,9 @@ func runExecutable(out io.Writer, in io.Reader, executablePath string) error {
 			return fmt.Errorf("execute %s: %w", executablePath, err)
 		}
 		return fmt.Errorf("execute %s: %w\n%s", executablePath, err, msg)
+	}
+	if errOut != nil && stderr.Len() > 0 {
+		_, _ = errOut.Write(stderr.Bytes())
 	}
 
 	return nil

@@ -31,6 +31,7 @@ type Func struct {
 	AccessProofs []KernelAccessProof `json:",omitempty"`
 	TrackReason  string              `json:",omitempty"`
 	BufferWrites map[string]bool     `json:",omitempty"`
+	Memory       *FuncMemoryPlan     `json:"memory,omitempty"`
 	Name         string
 	Pos          token.Position
 	Kernel       bool
@@ -1106,6 +1107,7 @@ func Build(program *ast.Program, info *types.Info) (*Program, error) {
 		builder.used.note(&ast.TupleType{Types: []ast.Type{stdlib.JWTClaimsType, ast.ErrorType}})
 	}
 	out.UsedTypes = builder.used.list
+	AnalyzeMemory(out)
 	return out, nil
 }
 

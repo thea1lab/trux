@@ -6,7 +6,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var buildOutput string
+var (
+	buildOutput        string
+	buildExplainMemory bool
+	buildExplainGPU    bool
+	buildMemoryStats   bool
+)
 
 var buildCmd = &cobra.Command{
 	Use:          "build -o <output> <file.tx>",
@@ -14,14 +19,22 @@ var buildCmd = &cobra.Command{
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if buildOutput == "" {
+		if buildOutput == "" && !buildExplainMemory && !buildExplainGPU {
 			return fmt.Errorf("build requires -o <output>")
 		}
-		return buildFile(args[0], buildOutput)
+		return buildFileWithOptions(args[0], buildOutput, buildOptions{
+			ExplainMemory: buildExplainMemory,
+			ExplainGPU:    buildExplainGPU,
+			MemoryStats:   buildMemoryStats,
+			ExplainOut:    cmd.OutOrStdout(),
+		})
 	},
 }
 
 func init() {
 	buildCmd.Flags().StringVarP(&buildOutput, "output", "o", "", "output executable path")
+	buildCmd.Flags().BoolVar(&buildExplainMemory, "explain-memory", false, "print arena, copy, and loop-rewind decisions from IR analysis")
+	buildCmd.Flags().BoolVar(&buildExplainGPU, "explain-gpu", false, "print GPU kernel independence proofs and runtime guard conditions")
+	buildCmd.Flags().BoolVar(&buildMemoryStats, "memory-stats", false, "compile with runtime memory statistics reporting on exit")
 	rootCmd.AddCommand(buildCmd)
 }

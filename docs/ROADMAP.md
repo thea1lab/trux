@@ -187,11 +187,25 @@ The [affine index analyzer](../internal/ir/kernel.go#L501) now normalizes thread
 
 ### Phase 1. Make allocation decisions visible
 
-- [ ] COMP-01. Move ownership, escape and lifetime decisions out of [C generation](../internal/codegen/c/c.go) into a pass over typed IR. Test the allocation destination and rewind decision without inspecting generated C.
-- [ ] COMP-02. Separate C expression and collection emission from CUDA kernel and launch emission. Split arena, string, collection and GPU runtime code as those areas change.
-- [ ] COMP-03. Add allocation diagnostics, for example `trux build --explain-memory`. Show the source line, selected arena, reason for a copy and reason a loop cannot rewind.
-- [ ] COMP-04. Expose GPU-02 through a command such as `trux build --explain-gpu`.
-- [ ] COMP-05. Add runtime statistics, for example `trux run --memory-stats`. Report allocated bytes, peak usage, retained pool bytes and copies by arena.
+- [x] COMP-01. Move ownership, escape and lifetime decisions out of [C generation](../internal/codegen/c/c.go) into a pass over typed IR. Test the allocation destination and rewind decision without inspecting generated C.
+
+[`AnalyzeMemory`](../internal/ir/memory.go#L67) runs during `ir.Build` and attaches a `FuncMemoryPlan` (`NeedsFrame`, `DirectResultLocals`, per-loop rewind decisions with escape reasons, per-return copy/arena decisions, and per-store destination/durable arena decisions) to each host function. [C codegen](../internal/codegen/c/c.go) reads these decisions directly instead of recomputing escape analysis. Verified directly on IR without inspecting generated C in [memory_test.go](../internal/ir/memory_test.go).
+
+- [x] COMP-02. Separate C expression and collection emission from CUDA kernel and launch emission. Split arena, string, collection and GPU runtime code as those areas change.
+
+We split `internal/codegen/c` into [c.go](../internal/codegen/c/c.go), [expr.go](../internal/codegen/c/expr.go), [types.go](../internal/codegen/c/types.go), and [gpu.go](../internal/codegen/c/gpu.go), and split `internal/runtime/c` into [rt.go](../internal/runtime/c/rt.go), [rt_arena.go](../internal/runtime/c/rt_arena.go), [rt_strings.go](../internal/runtime/c/rt_strings.go), [rt_collections.go](../internal/runtime/c/rt_collections.go), [rt_io.go](../internal/runtime/c/rt_io.go), and [rt_gpu.go](../internal/runtime/c/rt_gpu.go) while keeping `runtimec.Source` as a single generated `trux_runtime.h` header.
+
+- [x] COMP-03. Add allocation diagnostics, for example `trux build --explain-memory`. Show the source line, selected arena, reason for a copy and reason a loop cannot rewind.
+
+Added `--explain-memory` to [`trux build`](../cmd/trux/build.go) (stdout; `-o` optional when inspecting diagnostics) and [`trux run`](../cmd/trux/run.go) (stderr), backed by [`ir.FormatMemoryReport`](../internal/ir/memory.go). Verified in [`TestBuildExplainMemoryAndGPUFlags`](../cmd/trux/explain_test.go).
+
+- [x] COMP-04. Expose GPU-02 through a command such as `trux build --explain-gpu`.
+
+Added `--explain-gpu` to [`trux build`](../cmd/trux/build.go) and [`trux run`](../cmd/trux/run.go), backed by [`ir.FormatGPUReport`](../internal/ir/memory.go) and `Func.ExplainSafety()`, reporting each kernel's proof/guards and every host launch site. Verified in [`TestBuildExplainMemoryAndGPUFlags`](../cmd/trux/explain_test.go).
+
+- [x] COMP-05. Add runtime statistics, for example `trux run --memory-stats`. Report allocated bytes, peak usage, retained pool bytes and copies by arena.
+
+Added `--memory-stats` to [`trux run`](../cmd/trux/run.go) and [`trux build`](../cmd/trux/build.go), compiling with `-DTRUX_MEMORY_STATS=1` (zero overhead when disabled). Runtime accounting in [rt.go](../internal/runtime/c/rt.go) and [rt_arena.go](../internal/runtime/c/rt_arena.go) reports allocated bytes, peak live bytes, chunk pool retention and reuse counts, and copy calls/bytes by arena (`durable`, `frame`, `result`) to stderr on exit. Verified in [`TestRunMemoryStatsReportsAllocationsPeakPoolAndCopies`](../cmd/trux/explain_test.go).
 
 ### Phase 2. Numeric types and everyday programs
 

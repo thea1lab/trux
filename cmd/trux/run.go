@@ -17,7 +17,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var runDebug bool
+var (
+	runDebug         bool
+	runExplainMemory bool
+	runExplainGPU    bool
+	runMemoryStats   bool
+)
 
 var runCmd = &cobra.Command{
 	Use:          "run <file.tx>",
@@ -26,18 +31,32 @@ var runCmd = &cobra.Command{
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runFileWithOptions(cmd.OutOrStdout(), args[0], runOptions{Debug: runDebug, Stdin: cmd.InOrStdin()})
+		return runFileWithOptions(cmd.OutOrStdout(), args[0], runOptions{
+			Debug:         runDebug,
+			ExplainMemory: runExplainMemory,
+			ExplainGPU:    runExplainGPU,
+			MemoryStats:   runMemoryStats,
+			ErrOut:        cmd.ErrOrStderr(),
+			Stdin:         cmd.InOrStdin(),
+		})
 	},
 }
 
 func init() {
 	runCmd.Flags().BoolVar(&runDebug, "debug", false, "write per-phase compiler output to tmp/trux-debug")
+	runCmd.Flags().BoolVar(&runExplainMemory, "explain-memory", false, "print arena, copy, and loop-rewind decisions to stderr")
+	runCmd.Flags().BoolVar(&runExplainGPU, "explain-gpu", false, "print GPU kernel independence proofs and runtime guard conditions to stderr")
+	runCmd.Flags().BoolVar(&runMemoryStats, "memory-stats", false, "print runtime arena allocation, peak, pool, and copy statistics to stderr on exit")
 	rootCmd.AddCommand(runCmd)
 }
 
 type runOptions struct {
-	Debug bool
-	Stdin io.Reader
+	Debug         bool
+	ExplainMemory bool
+	ExplainGPU    bool
+	MemoryStats   bool
+	ErrOut        io.Writer
+	Stdin         io.Reader
 }
 
 func runFile(out io.Writer, path string) error {
@@ -45,15 +64,30 @@ func runFile(out io.Writer, path string) error {
 }
 
 func runFileWithOptions(out io.Writer, path string, opts runOptions) error {
-	result, err := compileFile(path, compileOptions{Debug: opts.Debug, DebugOut: out})
+	explainOut := opts.ErrOut
+	if explainOut == nil {
+		explainOut = os.Stderr
+	}
+	result, err := compileFile(path, compileOptions{
+		Debug:         opts.Debug,
+		DebugOut:      out,
+		ExplainMemory: opts.ExplainMemory,
+		ExplainGPU:    opts.ExplainGPU,
+		MemoryStats:   opts.MemoryStats,
+		ExplainOut:    explainOut,
+	})
 	if err != nil {
 		return err
 	}
 
-	return runCompiledResult(out, opts.Stdin, result)
+	return runCompiledResultWithErr(out, opts.ErrOut, opts.Stdin, result)
 }
 
 func runCompiledResult(out io.Writer, in io.Reader, result *compileResult) error {
+	return runCompiledResultWithErr(out, nil, in, result)
+}
+
+func runCompiledResultWithErr(out io.Writer, errOut io.Writer, in io.Reader, result *compileResult) error {
 	tmpDir, err := os.MkdirTemp("", "trux-run-*")
 	if err != nil {
 		return fmt.Errorf("create run temp dir: %w", err)
@@ -66,17 +100,18 @@ func runCompiledResult(out io.Writer, in io.Reader, result *compileResult) error
 	}
 	executablePath := filepath.Join(tmpDir, "main")
 	if err := compileGenerated(cPath, executablePath, generatedCompileOptions{
-		UsesCUDA:   result.UsesCUDA,
-		UsesHTTP:   result.UsesHTTP,
-		UsesSQLite: result.UsesSQLite,
-		UsesJSON:   result.UsesJSON,
-		UsesJWT:    result.UsesJWT,
-		Debug:      result.Debug,
+		UsesCUDA:    result.UsesCUDA,
+		UsesHTTP:    result.UsesHTTP,
+		UsesSQLite:  result.UsesSQLite,
+		UsesJSON:    result.UsesJSON,
+		UsesJWT:     result.UsesJWT,
+		Debug:       result.Debug,
+		MemoryStats: result.MemoryStats,
 	}); err != nil {
 		return err
 	}
 
-	return runExecutable(out, in, executablePath)
+	return runExecutableWithErr(out, errOut, in, executablePath)
 }
 
 func formatSourceError(path string, src string, sources map[string]string, err error) error {

@@ -1,0 +1,525 @@
+package c
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+
+	"github.com/claudioscheer/trux/internal/ast"
+	"github.com/claudioscheer/trux/internal/ir"
+	semtypes "github.com/claudioscheer/trux/internal/types"
+)
+
+func emitKernelSignature(out *bytes.Buffer, fn *ir.Func, prototype bool) error {
+	if prototype {
+		fmt.Fprintln(out, "template<bool trux_track = true>")
+	} else {
+		fmt.Fprintln(out, "template<bool trux_track>")
+	}
+	fmt.Fprintf(out, "__global__ void %s(", mangleKernel(fn.Name))
+	sep := false
+	writeParam := func(typ string, name string) {
+		if sep {
+			fmt.Fprint(out, ", ")
+		}
+		sep = true
+		fmt.Fprintf(out, "%s %s", typ, name)
+	}
+	if fn.Injected >= 1 {
+		writeParam("int64_t", "trux_dim_x")
+	}
+	if fn.Injected == 2 {
+		writeParam("int64_t", "trux_dim_y")
+	}
+	for i, param := range fn.Params {
+		if i < fn.Injected {
+			continue
+		}
+		paramType, err := emitKernelType(param.Type)
+		if err != nil {
+			return err
+		}
+		writeParam(paramType, mangleIdent(param.Name))
+	}
+	fmt.Fprint(out, ")")
+	if prototype {
+		fmt.Fprintln(out, ";")
+	}
+	return nil
+}
+
+func emitKernelPrototype(out *bytes.Buffer, fn *ir.Func) error {
+	return emitKernelSignature(out, fn, true)
+}
+
+const (
+	gpuGlobalX = "((int64_t)blockIdx.x * blockDim.x + threadIdx.x)"
+	gpuGlobalY = "((int64_t)blockIdx.y * blockDim.y + threadIdx.y)"
+	gpuGlobalZ = "((int64_t)blockIdx.z * blockDim.z + threadIdx.z)"
+)
+
+func emitKernelFunc(out *bytes.Buffer, fn *ir.Func, opts Options) error {
+	emitLine(out, "", fn.Pos, opts.SourceRoot)
+	if err := emitKernelSignature(out, fn, false); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, " {")
+	bodyLevel := 1
+	if fn.Injected == 1 {
+		name := mangleIdent(fn.Params[0].Name)
+		fmt.Fprintf(out, "    int64_t %s = %s;\n", name, gpuGlobalX)
+		fmt.Fprintf(out, "    if (%s < trux_dim_x) {\n", name)
+		bodyLevel = 2
+	} else if fn.Injected == 2 {
+		row := mangleIdent(fn.Params[0].Name)
+		col := mangleIdent(fn.Params[1].Name)
+		fmt.Fprintf(out, "    int64_t %s = %s;\n", row, gpuGlobalY)
+		fmt.Fprintf(out, "    int64_t %s = %s;\n", col, gpuGlobalX)
+		fmt.Fprintf(out, "    if (%s < trux_dim_y && %s < trux_dim_x) {\n", row, col)
+		bodyLevel = 2
+	}
+	if err := emitKernelStmts(out, fn.Body, bodyLevel, opts, &loopStack{}); err != nil {
+		return err
+	}
+	if fn.Injected > 0 {
+		fmt.Fprintln(out, "    }")
+	}
+	fmt.Fprintln(out, "}")
+	return nil
+}
+
+func (e *funcEmitter) emitGPULaunchStmt(out *bytes.Buffer, stmt *ir.GPULaunchStmt, indent string) error {
+	dims := make([]emittedExpr, 0, len(stmt.Dims))
+	for _, dim := range stmt.Dims {
+		value, err := e.emitOrderedOperand(dim, e.scratch)
+		if err != nil {
+			return err
+		}
+		dims = append(dims, value)
+	}
+	args := make([]emittedExpr, 0, len(stmt.Args))
+	var kernel *ir.Func
+	for _, k := range e.program.Kernels {
+		if k.Name == stmt.KernelName {
+			kernel = k
+			break
+		}
+	}
+	var targets, buffers, guards []string
+	var bufferWrites []bool
+	for i, arg := range stmt.Args {
+		writes := kernel == nil || kernel.BufferWrites == nil || kernel.BufferWrites[kernel.Params[i+stmt.Axes].Name]
+		value, err := e.emitOrderedOperand(arg, e.scratch)
+		if err != nil {
+			return err
+		}
+		if _, buffer := arg.Type().(*ast.GPUBufferType); buffer {
+			// Use the same handle for access tracking and launch, even
+			// when the argument is a workspace lookup or function call.
+			if _, ident := arg.(*ir.IdentExpr); !ident {
+				tmp, err := e.newTemp(arg.Type(), value.value)
+				if err != nil {
+					return err
+				}
+				value.prelude = append(value.prelude, tmp.decl)
+				value.value = tmp.name
+			}
+			if writes {
+				targets = append(targets, value.value)
+			}
+			buffers = append(buffers, value.value)
+			bufferWrites = append(bufferWrites, writes)
+			value.value = fmt.Sprintf("rt_gpu_arg(%s, %t)", value.value, writes)
+		}
+		args = append(args, value)
+	}
+	dimValues := make([]string, 0, len(dims))
+	for _, dim := range dims {
+		e.writePrelude(out, indent, dim.prelude)
+		dimValues = append(dimValues, dim.value)
+	}
+	argValues := make([]string, 0, len(args))
+	for _, arg := range args {
+		e.writePrelude(out, indent, arg.prelude)
+		argValues = append(argValues, arg.value)
+	}
+	if kernel != nil && kernel.Independent {
+		paramArgs := make(map[string]string, len(argValues))
+		for i, param := range kernel.Params[stmt.Axes:] {
+			paramArgs[param.Name] = argValues[i]
+		}
+		seenGuards := make(map[string]bool)
+		addGuard := func(g string) {
+			if g != "" && !seenGuards[g] {
+				seenGuards[g] = true
+				guards = append(guards, g)
+			}
+		}
+		for _, proof := range kernel.AccessProofs {
+			if stmt.Axes == 1 {
+				if _, isConst := proof.RowStride.ConstValue(); !isConst {
+					strideVal, okVar := e.emitUniformGuardExpr(out, indent, proof.RowStride, paramArgs)
+					addGuard(okVar)
+					addGuard(fmt.Sprintf("(%s) != 0", strideVal))
+				}
+			} else if stmt.Axes == 2 {
+				rowVal, rowOk := e.emitUniformGuardExpr(out, indent, proof.RowStride, paramArgs)
+				colVal, colOk := e.emitUniformGuardExpr(out, indent, proof.ColStride, paramArgs)
+				addGuard(rowOk)
+				addGuard(colOk)
+				addGuard(fmt.Sprintf("rt_gpu_2d_independent(%s, %s, %s, %s)", rowVal, colVal, dimValues[1], dimValues[0]))
+			}
+		}
+		// All GPU handles describe whole buffers. Distinct base addresses
+		// prove that a writable buffer cannot alias any other buffer argument.
+		for i, a := range buffers {
+			for j, b := range buffers[:i] {
+				if bufferWrites[i] || bufferWrites[j] {
+					addGuard(fmt.Sprintf("(void*)%s.data != (void*)%s.data", a, b))
+				}
+			}
+		}
+	}
+	var launch string
+	switch stmt.Axes {
+	case 1:
+		launch = fmt.Sprintf("%s<<<dim3(rt_gpu_launch_dim(%s, 256), 1u, 1u), dim3(256u, 1u, 1u), 0, rt_gpu_launch_stream()>>>(%s)", mangleKernel(stmt.KernelName), dimValues[0], strings.Join(append([]string{dimValues[0]}, argValues...), ", "))
+	case 2:
+		launch = fmt.Sprintf("%s<<<dim3(rt_gpu_launch_dim(%s, 16), rt_gpu_launch_dim(%s, 16), 1u), dim3(16u, 16u, 1u), 0, rt_gpu_launch_stream()>>>(%s)", mangleKernel(stmt.KernelName), dimValues[0], dimValues[1], strings.Join(append([]string{dimValues[0], dimValues[1]}, argValues...), ", "))
+	default:
+		launch = fmt.Sprintf("%s<<<dim3(rt_gpu_launch_dim(%s, 1), rt_gpu_launch_dim(%s, 1), rt_gpu_launch_dim(%s, 1)), dim3(rt_gpu_launch_dim(%s, 1), rt_gpu_launch_dim(%s, 1), rt_gpu_launch_dim(%s, 1)), 0, rt_gpu_launch_stream()>>>(%s)", mangleKernel(stmt.KernelName), dimValues[0], dimValues[1], dimValues[2], dimValues[3], dimValues[4], dimValues[5], strings.Join(argValues, ", "))
+	}
+	fast := kernel != nil && kernel.Independent
+	if fast {
+		untracked := strings.Replace(launch, "<<<", "<false><<<", 1)
+		if len(guards) == 0 {
+			fmt.Fprintf(out, "%s%s;\n", indent, untracked)
+		} else {
+			fmt.Fprintf(out, "%sif (%s) {\n%s    %s;\n%s} else {\n", indent, strings.Join(guards, " && "), indent, untracked, indent)
+		}
+	}
+	if !fast || len(guards) > 0 {
+		prefix := indent
+		if fast {
+			prefix += "    "
+		}
+		for _, target := range targets {
+			fmt.Fprintf(out, "%srt_gpu_watch(%s);\n", prefix, target)
+		}
+		fmt.Fprintf(out, "%s%s;\n", prefix, launch)
+		if fast {
+			fmt.Fprintf(out, "%s}\n", indent)
+		}
+	}
+	fmt.Fprintf(out, "%srt_gpu_check_launch();\n", indent)
+	return nil
+}
+
+func emitKernelType(typ ast.Type) (string, error) {
+	switch typ := typ.(type) {
+	case ast.ScalarType:
+		return emitType(typ)
+	case *ast.GPUBufferType:
+		elem, err := emitType(typ.Elem)
+		if err != nil {
+			return "", err
+		}
+		return "rt_gpu_view<" + elem + ">", nil
+	default:
+		return "", fmt.Errorf("unsupported kernel type %s", typ)
+	}
+}
+
+type loopStack struct {
+	labels []string
+	next   int
+}
+
+func (s *loopStack) push() string {
+	label := fmt.Sprintf("trux_continue_%d", s.next)
+	s.next++
+	s.labels = append(s.labels, label)
+	return label
+}
+
+func (s *loopStack) pop() {
+	s.labels = s.labels[:len(s.labels)-1]
+}
+
+func emitKernelStmts(out *bytes.Buffer, stmts []ir.Stmt, level int, opts Options, loops *loopStack) error {
+	for _, stmt := range stmts {
+		if err := emitKernelStmt(out, stmt, level, opts, loops); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, loops *loopStack) error {
+	indent := strings.Repeat("    ", level)
+	emitLine(out, indent, stmtPos(stmt), opts.SourceRoot)
+	switch stmt := stmt.(type) {
+	case *ir.LetStmt:
+		typ, err := emitKernelType(stmt.Type)
+		if err != nil {
+			return err
+		}
+		value, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s%s %s = %s;\n", indent, typ, mangleIdent(stmt.Name), value)
+	case *ir.AssignStmt:
+		value, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s%s = %s;\n", indent, mangleIdent(stmt.Name), value)
+	case *ir.IndexAssignStmt:
+		target, err := emitKernelIndex(stmt.Target, true)
+		if err != nil {
+			return err
+		}
+		value, err := emitKernelExpr(stmt.Value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s%s = %s;\n", indent, target, value)
+	case *ir.IfStmt:
+		condition, err := emitKernelExpr(stmt.Condition)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%sif (%s) {\n", indent, trimParens(condition))
+		if err := emitKernelStmts(out, stmt.Then, level+1, opts, loops); err != nil {
+			return err
+		}
+		if len(stmt.Else) == 0 {
+			fmt.Fprintf(out, "%s}\n", indent)
+			break
+		}
+		fmt.Fprintf(out, "%s} else {\n", indent)
+		if err := emitKernelStmts(out, stmt.Else, level+1, opts, loops); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.ForStmt:
+		fmt.Fprintf(out, "%s{\n", indent)
+		if stmt.Init != nil {
+			if err := emitKernelStmt(out, stmt.Init, level+1, opts, loops); err != nil {
+				return err
+			}
+		}
+		if stmt.Condition == nil {
+			fmt.Fprintf(out, "%s    for (;;) {\n", indent)
+		} else {
+			condition, err := emitKernelExpr(stmt.Condition)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "%s    for (; %s;) {\n", indent, trimParens(condition))
+		}
+		label := loops.push()
+		if err := emitKernelStmts(out, stmt.Body, level+2, opts, loops); err != nil {
+			return err
+		}
+		if loopHasContinue(stmt.Body) {
+			fmt.Fprintf(out, "%s%s:\n", indent+"        ", label)
+			if stmt.Post == nil {
+				fmt.Fprintf(out, "%s(void)0;\n", indent+"        ")
+			}
+		}
+		if stmt.Post != nil {
+			if err := emitKernelStmt(out, stmt.Post, level+2, opts, loops); err != nil {
+				return err
+			}
+		}
+		loops.pop()
+		fmt.Fprintf(out, "%s    }\n", indent)
+		fmt.Fprintf(out, "%s}\n", indent)
+	case *ir.BreakStmt:
+		fmt.Fprintf(out, "%sbreak;\n", indent)
+	case *ir.ContinueStmt:
+		fmt.Fprintf(out, "%sgoto %s;\n", indent, loops.labels[len(loops.labels)-1])
+	default:
+		return fmt.Errorf("unsupported kernel statement %T", stmt)
+	}
+	return nil
+}
+
+func emitKernelExpr(expr ir.Expr) (string, error) {
+	switch expr := expr.(type) {
+	case *ir.IdentExpr:
+		return mangleIdent(expr.Name), nil
+	case *ir.IntLiteral:
+		return intLiteral(expr.Value), nil
+	case *ir.FloatLiteral:
+		return expr.Value, nil
+	case *ir.BoolLiteral:
+		if expr.Value {
+			return "true", nil
+		}
+		return "false", nil
+	case *ir.UnaryExpr:
+		operand, err := emitKernelExpr(expr.Operand)
+		if err != nil {
+			return "", err
+		}
+		return emitUnaryValue(expr.Operator, expr.Type(), operand), nil
+	case *ir.BinaryExpr:
+		left, err := emitKernelExpr(expr.Left)
+		if err != nil {
+			return "", err
+		}
+		right, err := emitKernelExpr(expr.Right)
+		if err != nil {
+			return "", err
+		}
+		if ast.TypeEqual(expr.Type(), ast.IntType) {
+			if helper, ok := checkedArithmeticHelper(expr.Operator); ok {
+				return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
+			}
+		}
+		return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
+	case *ir.IndexExpr:
+		return emitKernelIndex(expr, false)
+	case *ir.GPUCoordExpr:
+		return emitGPUCoord(expr.Kind)
+	case *ir.GPUExpExpr:
+		arg, err := emitKernelExpr(expr.Arg)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("exp(%s)", arg), nil
+	case *ir.GPUSqrtExpr:
+		arg, err := emitKernelExpr(expr.Arg)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("sqrt(%s)", arg), nil
+	default:
+		return "", fmt.Errorf("unsupported kernel expression %T", expr)
+	}
+}
+
+func emitKernelIndex(expr *ir.IndexExpr, write bool) (string, error) {
+	collection, err := emitKernelExpr(expr.Collection)
+	if err != nil {
+		return "", err
+	}
+	index, err := emitKernelExpr(expr.Index)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, %t)", collection, index, expr.Pos.Line, write), nil
+}
+
+func gpuNameCall(kind semtypes.GPUCallKind, name string, axis string) (string, error) {
+	switch kind {
+	case semtypes.GPUCallFloats:
+		return fmt.Sprintf("rt_gpu_floats(%s)", name), nil
+	case semtypes.GPUCallInts:
+		return fmt.Sprintf("rt_gpu_ints(%s)", name), nil
+	case semtypes.GPUCallBorrowFloat:
+		return fmt.Sprintf("rt_gpu_borrow_float(%s)", name), nil
+	case semtypes.GPUCallBorrowInt:
+		return fmt.Sprintf("rt_gpu_borrow_int(%s)", name), nil
+	case semtypes.GPUCallHostFloats:
+		return fmt.Sprintf("rt_gpu_host_floats(%s)", name), nil
+	case semtypes.GPUCallHostInts:
+		return fmt.Sprintf("rt_gpu_host_ints(%s)", name), nil
+	case semtypes.GPUCallScalar:
+		return fmt.Sprintf("rt_gpu_scalar(%s)", name), nil
+	case semtypes.GPUCallReady:
+		return fmt.Sprintf("rt_gpu_ready(%s)", name), nil
+	case semtypes.GPUCallDim:
+		return fmt.Sprintf("rt_gpu_dim(%s, %s)", name, axis), nil
+	default:
+		return "", fmt.Errorf("unsupported GPU name expression %s", kind)
+	}
+}
+
+func (e *funcEmitter) emitGPUName(expr *ir.GPUNameExpr) (emittedExpr, error) {
+	name, err := e.emitOrderedOperand(expr.Name, e.scratch)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	axis := emittedExpr{}
+	if expr.Axis != nil {
+		axis, err = e.emitOrderedOperand(expr.Axis, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+	}
+	call, err := gpuNameCall(expr.Kind, name.value, axis.value)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	return emittedExpr{prelude: joinPreludes(name, axis), value: call}, nil
+}
+
+func emitGPUCoord(kind semtypes.GPUCallKind) (string, error) {
+	switch kind {
+	case semtypes.GPUCallGlobalX:
+		return gpuGlobalX, nil
+	case semtypes.GPUCallGlobalY:
+		return gpuGlobalY, nil
+	case semtypes.GPUCallGlobalZ:
+		return gpuGlobalZ, nil
+	case semtypes.GPUCallThreadX:
+		return "((int64_t)threadIdx.x)", nil
+	case semtypes.GPUCallThreadY:
+		return "((int64_t)threadIdx.y)", nil
+	case semtypes.GPUCallThreadZ:
+		return "((int64_t)threadIdx.z)", nil
+	case semtypes.GPUCallBlockX:
+		return "((int64_t)blockIdx.x)", nil
+	case semtypes.GPUCallBlockY:
+		return "((int64_t)blockIdx.y)", nil
+	case semtypes.GPUCallBlockZ:
+		return "((int64_t)blockIdx.z)", nil
+	case semtypes.GPUCallBlockDimX:
+		return "((int64_t)blockDim.x)", nil
+	case semtypes.GPUCallBlockDimY:
+		return "((int64_t)blockDim.y)", nil
+	case semtypes.GPUCallBlockDimZ:
+		return "((int64_t)blockDim.z)", nil
+	default:
+		return "", fmt.Errorf("unsupported GPU coordinate %s", kind)
+	}
+}
+
+func gpuElemName(typ ast.Type) (string, error) {
+	switch {
+	case ast.TypeEqual(typ, ast.IntType):
+		return "int", nil
+	case ast.TypeEqual(typ, ast.FloatType):
+		return "float", nil
+	default:
+		return "", fmt.Errorf("unsupported gpu buffer element type %s", typ)
+	}
+}
+
+func (e *funcEmitter) emitUniformGuardExpr(out *bytes.Buffer, indent string, expr ir.UniformExpr, paramArgs map[string]string) (string, string) {
+	if c, isConst := expr.ConstValue(); isConst {
+		return intLiteral(fmt.Sprintf("%d", c)), ""
+	}
+	if name, isParam := expr.SingleParam(); isParam {
+		return paramArgs[name], ""
+	}
+	valName := fmt.Sprintf("trux_guard_val_%d", e.temp)
+	okName := fmt.Sprintf("trux_guard_ok_%d", e.temp)
+	e.temp++
+	fmt.Fprintf(out, "%sint64_t %s = 0;\n", indent, valName)
+	fmt.Fprintf(out, "%sbool %s = true;\n", indent, okName)
+	for _, term := range expr.Terms {
+		termName := fmt.Sprintf("trux_guard_term_%d", e.temp)
+		e.temp++
+		fmt.Fprintf(out, "%sint64_t %s = %s;\n", indent, termName, intLiteral(fmt.Sprintf("%d", term.Coeff)))
+		for _, v := range term.Vars {
+			fmt.Fprintf(out, "%s%s = %s && rt_gpu_i64_try_mul(%s, %s, &%s);\n", indent, okName, okName, termName, paramArgs[v], termName)
+		}
+		fmt.Fprintf(out, "%s%s = %s && rt_gpu_i64_try_add(%s, %s, &%s);\n", indent, okName, okName, valName, termName, valName)
+	}
+	return valName, okName
+}

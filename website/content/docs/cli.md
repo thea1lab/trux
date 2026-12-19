@@ -27,7 +27,7 @@ Every command accepts `-h` / `--help`. Errors are printed to stderr and make `tr
 ## `trux run`
 
 ```text
-trux run [--debug] <file.tx>
+trux run [--debug] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx>
 ```
 
 Compiles the program, builds it with the C (or CUDA) compiler in a temporary directory, runs it, and deletes the temporary
@@ -36,6 +36,9 @@ files. Standard input is forwarded to the program and its output is printed.
 | Flag | Description |
 | --- | --- |
 | `--debug` | Write every compiler phase to `tmp/trux-debug/<name>/` and build with `-O0`. CUDA builds wait after each launch and report the file, line, index and buffer length on an out-of-bounds access. |
+| `--explain-memory` | Print arena selection, copy reasons, and loop rewind decisions from IR analysis to stderr. |
+| `--explain-gpu` | Print GPU kernel independence proofs, runtime guard conditions, and launch summaries to stderr. |
+| `--memory-stats` | Compile with runtime memory accounting and print allocated bytes, peak live bytes, chunk pool retention/reuses, and copy counts by arena to stderr on exit. |
 
 If the program exits with a non-zero status, `trux run` prints `execute <path>: exit status N` along with the program's
 stderr, and exits with status `1`.
@@ -59,10 +62,18 @@ The directory is cleared each time. This is the quickest way to see what each co
 ## `trux build`
 
 ```text
-trux build -o <output> <file.tx>
+trux build [-o <output>] [--explain-memory] [--explain-gpu] [--memory-stats] <file.tx>
 ```
 
-Compiles the program to a native executable at `<output>`. The `-o` / `--output` flag is required.
+Compiles the program to a native executable at `<output>`. The `-o` / `--output` flag is required unless `--explain-memory`
+or `--explain-gpu` is passed to inspect compiler diagnostics without writing a binary.
+
+| Flag | Description |
+| --- | --- |
+| `-o`, `--output` | Output executable path. |
+| `--explain-memory` | Print arena selection, copy reasons, and loop rewind decisions to stdout. |
+| `--explain-gpu` | Print GPU kernel independence proofs, runtime guard conditions, and launch summaries to stdout. |
+| `--memory-stats` | Compile runtime memory statistics reporting into the output executable. |
 
 ## `trux emit-c`
 

@@ -1,0 +1,1667 @@
+package c
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/claudioscheer/trux/internal/ast"
+	"github.com/claudioscheer/trux/internal/ir"
+	semtypes "github.com/claudioscheer/trux/internal/types"
+)
+
+func (e *funcEmitter) emitLValue(expr ir.Expr, targetArena string) (emittedExpr, error) {
+	switch expr := expr.(type) {
+	case *ir.IdentExpr:
+		return emittedExpr{value: localValue(expr.Name, expr.Local)}, nil
+	case *ir.UnaryExpr:
+		if expr.Operator == "*" {
+			op, err := e.emitOrderedOperand(expr.Operand, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			elemCType, err := emitType(expr.Type())
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			val := fmt.Sprintf("(*((%s*)rt_check_not_null_at(%s, %s, %d, %d)))",
+				elemCType,
+				op.value,
+				cStringLiteral(sourcePath(expr.Pos.File, e.opts.SourceRoot)),
+				expr.Pos.Line,
+				expr.Pos.Column,
+			)
+			return emittedExpr{prelude: op.prelude, value: val}, nil
+		}
+	case *ir.FieldExpr:
+		if ptrType, ok := expr.Object.Type().(*ast.PointerType); ok {
+			obj, err := e.emitOrderedOperand(expr.Object, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			structCType, err := emitType(ptrType.Elem)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			val := fmt.Sprintf("(((%s*)rt_check_not_null_at(%s, %s, %d, %d))->%s)",
+				structCType,
+				obj.value,
+				cStringLiteral(sourcePath(expr.Pos.File, e.opts.SourceRoot)),
+				expr.Pos.Line,
+				expr.Pos.Column,
+				mangleIdent(expr.Field),
+			)
+			return emittedExpr{prelude: obj.prelude, value: val}, nil
+		}
+		obj, err := e.emitLValue(expr.Object, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: obj.prelude, value: fmt.Sprintf("(%s.%s)", obj.value, mangleIdent(expr.Field))}, nil
+	case *ir.IndexExpr:
+		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		index, err := e.emitOrderedOperand(expr.Index, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		addrFn, err := collectionHelper("addr", expr.Collection.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(collection, index), value: fmt.Sprintf("(*%s(%s, %s))", addrFn, collection.value, index.value)}, nil
+	}
+	return e.emitOrderedOperand(expr, targetArena)
+}
+
+func (e *funcEmitter) emitDefaultValue(typ ast.Type, targetArena string) (string, error) {
+	return emitDefaultValueForProgram(e.program, typ, targetArena)
+}
+
+func emitCondition(expr ir.Expr) (string, error) {
+	condition, err := emitExpr(expr, frameArena)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(condition, "(") && strings.HasSuffix(condition, ")") {
+		return condition[1 : len(condition)-1], nil
+	}
+	return condition, nil
+}
+
+func (e *funcEmitter) emitCondition(expr ir.Expr) (emittedExpr, error) {
+	condition, err := e.emitOrderedExpr(expr, e.scratch)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	condition.value = trimParens(condition.value)
+	return condition, nil
+}
+
+func (e *funcEmitter) emitAggregateOperand(expr ir.Expr, arena string) (emittedExpr, error) {
+	value, err := e.emitOrderedOperand(expr, arena)
+	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
+		value.value = "rt_gpu_store(" + value.value + ")"
+	}
+	return value, err
+}
+
+// Selecting a durable allocator only affects new allocations. An existing
+// local (or a literal containing one) can still point into the callee frame.
+// Copy it before publishing it through a pointer or a mutable parameter.
+func (e *funcEmitter) emitStoredOperand(expr ir.Expr, arena string) (emittedExpr, error) {
+	if _, ok := expr.Type().(*ast.GPUBufferType); ok {
+		return e.emitAggregateOperand(expr, arena)
+	}
+	if arena == e.scratch || !ir.NeedsDurableCopy(expr) {
+		return e.emitOrderedOperand(expr, arena)
+	}
+	if ir.AllocatesDirectlyInTargetArena(expr) {
+		return e.emitOrderedOperand(expr, arena)
+	}
+	value, err := e.emitOrderedOperand(expr, e.scratch)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	value.value, err = emitClone(expr.Type(), arena, value.value)
+	return value, err
+}
+
+func (e *funcEmitter) emitOrderedOperand(expr ir.Expr, targetArena string) (emittedExpr, error) {
+	value, err := e.emitOrderedExpr(expr, targetArena)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	if !exprHasSideEffect(expr) {
+		return value, nil
+	}
+
+	tmp, err := e.newTemp(expr.Type(), value.value)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	value.prelude = append(value.prelude, tmp.decl)
+	value.value = tmp.name
+	return value, nil
+}
+
+func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emittedExpr, error) {
+	switch expr := expr.(type) {
+	case *ir.ArrayLiteral:
+		values, err := e.emitOrderedValueArray(expr.Elements, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		ctor, err := collectionHelper("from_values", expr.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: values.prelude, value: fmt.Sprintf("%s(%s, %s, %d)", ctor, targetArena, values.value, len(expr.Elements))}, nil
+	case *ir.ListLiteral:
+		values, err := e.emitOrderedValueArray(expr.Elements, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		ctor, err := listHelper("from_values", expr.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: values.prelude, value: fmt.Sprintf("%s(%s, %s, %d)", ctor, targetArena, values.value, len(expr.Elements))}, nil
+	case *ir.StructLiteral:
+		st := expr.Type().(*ast.StructType)
+		cType, err := emitType(st)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		sig, ok := e.program.Structs[st.TargetName()]
+		if !ok {
+			return emittedExpr{}, fmt.Errorf("unknown struct %s", st.TargetName())
+		}
+		provided := make(map[string]string, len(expr.Fields))
+		var prelude []string
+		for _, f := range expr.Fields {
+			val, err := e.emitAggregateOperand(f.Value, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, val.prelude...)
+			provided[f.Name] = val.value
+		}
+		if len(sig.Fields) == 0 {
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("RT_LIT(%s, 0)", cType)}, nil
+		}
+		fieldVals := make([]string, 0, len(sig.Fields))
+		for _, declField := range sig.Fields {
+			if val, ok := provided[declField.Name]; ok {
+				fieldVals = append(fieldVals, val)
+			} else {
+				defVal, err := e.emitDefaultValue(declField.Type, targetArena)
+				if err != nil {
+					return emittedExpr{}, err
+				}
+				fieldVals = append(fieldVals, defVal)
+			}
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("RT_LIT(%s, %s)", cType, strings.Join(fieldVals, ", "))}, nil
+	case *ir.MapLiteral:
+		mt := expr.Type().(*ast.MapType)
+		mapName, err := mapRuntimeName(mt)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		tmp, err := e.newTemp(expr.Type(), fmt.Sprintf("rt_map_%s_new(%s, %d)", mapName, targetArena, len(expr.Entries)))
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		prelude := []string{tmp.decl}
+		for _, entry := range expr.Entries {
+			k, err := e.emitOrderedOperand(entry.Key, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			v, err := e.emitAggregateOperand(entry.Value, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, k.prelude...)
+			prelude = append(prelude, v.prelude...)
+			prelude = append(prelude, fmt.Sprintf("rt_map_%s_set(%s, %s, %s);", mapName, tmp.name, k.value, v.value))
+		}
+		return emittedExpr{prelude: prelude, value: tmp.name}, nil
+	case *ir.NewExpr:
+		elemCType, err := emitType(expr.ElemType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		defVal, err := e.emitDefaultValue(expr.ElemType, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		ptrName := fmt.Sprintf("trux_tmp_%d", e.temp)
+		e.temp++
+		prelude := []string{
+			fmt.Sprintf("%s* %s = (%s*)rt_arena_alloc(%s, sizeof(%s));", elemCType, ptrName, elemCType, targetArena, elemCType),
+			fmt.Sprintf("*%s = %s;", ptrName, defVal),
+		}
+		return emittedExpr{prelude: prelude, value: ptrName}, nil
+	case *ir.MakeExpr:
+		if mt, ok := expr.Type().(*ast.MapType); ok {
+			mapName, err := mapRuntimeName(mt)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			if expr.Len == nil {
+				return emittedExpr{value: fmt.Sprintf("rt_map_%s_new(%s, 0)", mapName, targetArena)}, nil
+			}
+			length, err := e.emitOrderedOperand(expr.Len, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: length.prelude, value: fmt.Sprintf("rt_map_%s_new(%s, %s)", mapName, targetArena, length.value)}, nil
+		}
+		length, err := e.emitOrderedOperand(expr.Len, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		makeFn, err := sliceMakeHelper(expr.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: length.prelude, value: fmt.Sprintf("%s(%s, %s)", makeFn, targetArena, length.value)}, nil
+	case *ir.CloneExpr:
+		value, err := e.emitOrderedOperand(expr.Value, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		cloned, err := emitClone(expr.Value.Type(), targetArena, value.value)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: value.prelude, value: cloned}, nil
+	case *ir.ReadFileExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_read_file(%s, %s)", targetArena, path.value)}, nil
+	case *ir.CreateDirExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_create_dir(%s, %s)", targetArena, path.value)}, nil
+	case *ir.RemoveExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_remove(%s, %s)", targetArena, path.value)}, nil
+	case *ir.ReadDirExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_read_dir(%s, %s)", targetArena, path.value)}, nil
+	case *ir.PathQueryExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		switch expr.Kind {
+		case semtypes.IOCallExists:
+			return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_exists(%s)", path.value)}, nil
+		case semtypes.IOCallIsFile:
+			return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_is_file(%s)", path.value)}, nil
+		case semtypes.IOCallIsDir:
+			return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_is_dir(%s)", path.value)}, nil
+		default:
+			return emittedExpr{}, fmt.Errorf("unsupported path query expression %s", expr.Kind)
+		}
+	case *ir.ErrorsNewExpr:
+		msgArena := e.scratch
+		if ir.ExprSafeForDirectTarget(expr.Message) {
+			msgArena = targetArena
+		}
+		msg, err := e.emitOrderedOperand(expr.Message, msgArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: msg.prelude, value: fmt.Sprintf("rt_error_new(%s, %s)", targetArena, msg.value)}, nil
+	case *ir.ErrorsMessageExpr:
+		errVal, err := e.emitOrderedOperand(expr.Err, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: errVal.prelude, value: fmt.Sprintf("rt_error_message(%s)", errVal.value)}, nil
+	case *ir.ReadCSVExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		columns, err := e.emitOrderedOperand(expr.Columns, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(path, columns), value: fmt.Sprintf("rt_read_csv(%s, %s, %s)", targetArena, path.value, columns.value)}, nil
+	case *ir.WriteFileExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		contents, err := e.emitOrderedOperand(expr.Contents, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(path, contents), value: fmt.Sprintf("rt_write_file(%s, %s, %s)", targetArena, path.value, contents.value)}, nil
+	case *ir.WriteCSVExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		cells, err := e.emitOrderedOperand(expr.Cells, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		columns, err := e.emitOrderedOperand(expr.Columns, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(path, cells, columns), value: fmt.Sprintf("rt_write_csv(%s, %s, %s, %s)", targetArena, path.value, cells.value, columns.value)}, nil
+	case *ir.WritePPMExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		pixels, err := e.emitOrderedOperand(expr.Pixels, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		width, err := e.emitOrderedOperand(expr.Width, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		height, err := e.emitOrderedOperand(expr.Height, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(path, pixels, width, height), value: fmt.Sprintf("rt_write_ppm(%s, %s, %s, %s, %s)", targetArena, path.value, pixels.value, width.value, height.value)}, nil
+	case *ir.ImageDimensionExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		switch expr.Kind {
+		case semtypes.IOCallImageWidth:
+			return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_image_width(%s)", path.value)}, nil
+		case semtypes.IOCallImageHeight:
+			return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_image_height(%s)", path.value)}, nil
+		default:
+			return emittedExpr{}, fmt.Errorf("unsupported image dimension expression %s", expr.Kind)
+		}
+	case *ir.ReadPPMExpr:
+		path, err := e.emitOrderedOperand(expr.Path, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: path.prelude, value: fmt.Sprintf("rt_read_ppm(%s, %s)", targetArena, path.value)}, nil
+	case *ir.HTTPRequestStringExpr:
+		request, err := e.emitOrderedOperand(expr.Request, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		switch expr.Kind {
+		case semtypes.HTTPCallMethod:
+			return emittedExpr{prelude: request.prelude, value: fmt.Sprintf("rt_http_method(%s, %s)", targetArena, request.value)}, nil
+		case semtypes.HTTPCallPath:
+			return emittedExpr{prelude: request.prelude, value: fmt.Sprintf("rt_http_path(%s, %s)", targetArena, request.value)}, nil
+		case semtypes.HTTPCallQuery:
+			return emittedExpr{prelude: request.prelude, value: fmt.Sprintf("rt_http_query(%s, %s)", targetArena, request.value)}, nil
+		case semtypes.HTTPCallBody:
+			return emittedExpr{prelude: request.prelude, value: fmt.Sprintf("rt_http_body(%s, %s)", targetArena, request.value)}, nil
+		case semtypes.HTTPCallHeader:
+			name, err := e.emitOrderedOperand(expr.Name, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: joinPreludes(request, name), value: fmt.Sprintf("rt_http_header(%s, %s, %s)", targetArena, request.value, name.value)}, nil
+		case semtypes.HTTPCallParam:
+			name, err := e.emitOrderedOperand(expr.Name, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: joinPreludes(request, name), value: fmt.Sprintf("rt_http_param(%s, %s, %s)", targetArena, request.value, name.value)}, nil
+		case semtypes.HTTPCallContext:
+			name, err := e.emitOrderedOperand(expr.Name, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: joinPreludes(request, name), value: fmt.Sprintf("rt_http_context(%s, %s, %s)", targetArena, request.value, name.value)}, nil
+		default:
+			return emittedExpr{}, fmt.Errorf("unsupported HTTP request string expression %s", expr.Kind)
+		}
+	case *ir.GPUAllocExpr:
+		e.gpuAllocation = true
+		length, err := e.emitOrderedOperand(expr.Len, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		buf := expr.Type().(*ast.GPUBufferType)
+		name, err := gpuElemName(buf.Elem)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: length.prelude, value: fmt.Sprintf("rt_gpu_alloc_%s(%s)", name, length.value)}, nil
+	case *ir.GPUNameExpr:
+		return e.emitGPUName(expr)
+	case *ir.GPUFromExpr:
+		e.gpuAllocation = true
+		host, err := e.emitOrderedOperand(expr.Host, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		buf := expr.Type().(*ast.GPUBufferType)
+		elem, err := gpuElemName(buf.Elem)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		tmp, err := e.newTemp(expr.Type(), fmt.Sprintf("rt_gpu_alloc_%s((int64_t)%s.len)", elem, host.value))
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		prelude := append(append([]string{}, host.prelude...), tmp.decl)
+		prelude = append(prelude, fmt.Sprintf("rt_gpu_copy_to_device_%s(%s, %s);", elem, host.value, tmp.name))
+		return emittedExpr{prelude: prelude, value: tmp.name}, nil
+	case *ir.CallExpr:
+		switch typ := expr.Type().(type) {
+		case *ast.GPUBufferType:
+			e.gpuAllocation = true
+		case *ast.TupleType:
+			for _, field := range typ.Types {
+				if _, ok := field.(*ast.GPUBufferType); ok {
+					e.gpuAllocation = true
+				}
+			}
+		}
+		args := make([]emittedExpr, 0, len(expr.Args)+1)
+		callResultArena := e.scratch
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		for _, arg := range expr.Args {
+			argArena := e.scratch
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := e.emitOrderedOperand(arg, argArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			args = append(args, emitArg)
+		}
+		values := []string{"trux_ctx", callResultArena}
+		var prelude []string
+		for _, arg := range args {
+			prelude = append(prelude, arg.prelude...)
+			values = append(values, arg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", mangleFunc(expr.Callee), strings.Join(values, ", "))}, nil
+	case *ir.SQLiteCallExpr:
+		args := make([]emittedExpr, 0, len(expr.Args))
+		callResultArena := e.scratch
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		for _, arg := range expr.Args {
+			argArena := e.scratch
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := e.emitOrderedOperand(arg, argArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			args = append(args, emitArg)
+		}
+		values := []string{callResultArena}
+		var prelude []string
+		for _, arg := range args {
+			prelude = append(prelude, arg.prelude...)
+			values = append(values, arg.value)
+		}
+		fnName := sqliteRuntimeFnName(expr.Kind)
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", fnName, strings.Join(values, ", "))}, nil
+	case *ir.JSONCallExpr:
+		callResultArena := e.scratch
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		var args []emittedExpr
+		for _, arg := range expr.Args {
+			argArena := e.scratch
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := e.emitOrderedOperand(arg, argArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			args = append(args, emitArg)
+		}
+		values := []string{callResultArena}
+		var prelude []string
+		for _, arg := range args {
+			prelude = append(prelude, arg.prelude...)
+			values = append(values, arg.value)
+		}
+		fnName := jsonRuntimeFnName(expr.Kind)
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", fnName, strings.Join(values, ", "))}, nil
+	case *ir.JWTCallExpr:
+		callResultArena := e.scratch
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		var jwtArgs []emittedExpr
+		for _, arg := range expr.Args {
+			argArena := e.scratch
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := e.emitOrderedOperand(arg, argArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			jwtArgs = append(jwtArgs, emitArg)
+		}
+		jwtValues := []string{callResultArena}
+		var jwtPrelude []string
+		for _, arg := range jwtArgs {
+			jwtPrelude = append(jwtPrelude, arg.prelude...)
+			jwtValues = append(jwtValues, arg.value)
+		}
+		return emittedExpr{prelude: jwtPrelude, value: fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtValues, ", "))}, nil
+	case *ir.StringsCallExpr:
+		callResultArena := e.scratch
+		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+			callResultArena = targetArena
+		}
+		values := []string{callResultArena}
+		var prelude []string
+		for _, arg := range expr.Args {
+			emitArg, err := e.emitOrderedOperand(arg, e.scratch)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			prelude = append(prelude, emitArg.prelude...)
+			values = append(values, emitArg.value)
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(values, ", "))}, nil
+	case *ir.MathCallExpr:
+		arg, err := e.emitOrderedOperand(expr.Arg, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: arg.prelude, value: fmt.Sprintf("%s(%s)", mathFuncName(expr.Kind), arg.value)}, nil
+	case *ir.UnaryExpr:
+		if expr.Operator == "&" {
+			if _, ok := expr.Operand.(*ir.StructLiteral); ok {
+				lit, err := e.emitOrderedExpr(expr.Operand, targetArena)
+				if err != nil {
+					return emittedExpr{}, err
+				}
+				elemCType, err := emitType(expr.Operand.Type())
+				if err != nil {
+					return emittedExpr{}, err
+				}
+				ptrName := fmt.Sprintf("trux_tmp_%d", e.temp)
+				e.temp++
+				prelude := append([]string{}, lit.prelude...)
+				prelude = append(prelude,
+					fmt.Sprintf("%s* %s = (%s*)rt_arena_alloc(%s, sizeof(%s));", elemCType, ptrName, elemCType, targetArena, elemCType),
+					fmt.Sprintf("*%s = %s;", ptrName, lit.value),
+				)
+				return emittedExpr{prelude: prelude, value: ptrName}, nil
+			}
+			lval, err := e.emitLValue(expr.Operand, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: lval.prelude, value: fmt.Sprintf("(&(%s))", lval.value)}, nil
+		}
+		if expr.Operator == "*" {
+			operand, err := e.emitOrderedOperand(expr.Operand, targetArena)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			elemCType, err := emitType(expr.Type())
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			val := fmt.Sprintf("(*((%s*)rt_check_not_null_at(%s, %s, %d, %d)))",
+				elemCType,
+				operand.value,
+				cStringLiteral(sourcePath(expr.Pos.File, e.opts.SourceRoot)),
+				expr.Pos.Line,
+				expr.Pos.Column,
+			)
+			return emittedExpr{prelude: operand.prelude, value: val}, nil
+		}
+		operand, err := e.emitOrderedOperand(expr.Operand, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: operand.prelude, value: emitUnaryValue(expr.Operator, expr.Type(), operand.value)}, nil
+	case *ir.FieldExpr:
+		obj, err := e.emitOrderedOperand(expr.Object, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		if ptrType, ok := expr.Object.Type().(*ast.PointerType); ok {
+			structCType, err := emitType(ptrType.Elem)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			val := fmt.Sprintf("(((%s*)rt_check_not_null_at(%s, %s, %d, %d))->%s)",
+				structCType,
+				obj.value,
+				cStringLiteral(sourcePath(expr.Pos.File, e.opts.SourceRoot)),
+				expr.Pos.Line,
+				expr.Pos.Column,
+				mangleIdent(expr.Field),
+			)
+			return emittedExpr{prelude: obj.prelude, value: val}, nil
+		}
+		return emittedExpr{prelude: obj.prelude, value: fmt.Sprintf("(%s.%s)", obj.value, mangleIdent(expr.Field))}, nil
+	case *ir.MapLookupExpr:
+		mVal, err := e.emitOrderedOperand(expr.Map, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		kVal, err := e.emitOrderedOperand(expr.Key, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		mapName, err := mapRuntimeName(expr.MapType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		valCType, err := emitType(expr.MapType.Value)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		tupleCType, err := emitType(expr.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		okName := fmt.Sprintf("trux_ok_%d", e.temp)
+		valName := fmt.Sprintf("trux_val_%d", e.temp)
+		tmpName := fmt.Sprintf("trux_tmp_%d", e.temp)
+		e.temp++
+		prelude := joinPreludes(mVal, kVal)
+		prelude = append(prelude,
+			fmt.Sprintf("bool %s = false;", okName),
+			fmt.Sprintf("%s %s = rt_map_%s_get_ok(%s, %s, &%s);", valCType, valName, mapName, mVal.value, kVal.value, okName),
+			fmt.Sprintf("%s %s = RT_LIT(%s, %s, %s);", tupleCType, tmpName, tupleCType, valName, okName),
+		)
+		return emittedExpr{prelude: prelude, value: tmpName}, nil
+	case *ir.KeysExpr:
+		mVal, err := e.emitOrderedOperand(expr.Map, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		mapName, err := mapRuntimeName(expr.MapType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: mVal.prelude, value: fmt.Sprintf("rt_map_%s_keys(%s, %s)", mapName, targetArena, mVal.value)}, nil
+	case *ir.ValuesExpr:
+		mVal, err := e.emitOrderedOperand(expr.Map, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		mapName, err := mapRuntimeName(expr.MapType)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: mVal.prelude, value: fmt.Sprintf("rt_map_%s_values(%s, %s)", mapName, targetArena, mVal.value)}, nil
+	case *ir.BinaryExpr:
+		if expr.Operator == "&&" || expr.Operator == "||" {
+			return e.emitShortCircuit(expr, targetArena)
+		}
+		left, err := e.emitOrderedOperand(expr.Left, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		right, err := e.emitOrderedOperand(expr.Right, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		value, err := emitBinaryExprValue(expr, targetArena, left.value, right.value)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(left, right), value: value}, nil
+	case *ir.LenExpr:
+		value, err := e.emitOrderedOperand(expr.Value, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		if ast.TypeEqual(expr.Value.Type(), ast.StringType) {
+			return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_checked_len_i64(%s.len)", value.value)}, nil
+		}
+		if _, ok := expr.Value.Type().(*ast.ListType); ok {
+			return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_checked_len_i64(%s->len)", value.value)}, nil
+		}
+		if mt, ok := expr.Value.Type().(*ast.MapType); ok {
+			mapName, err := mapRuntimeName(mt)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_map_%s_len(%s)", mapName, value.value)}, nil
+		}
+		return emittedExpr{prelude: value.prelude, value: fmt.Sprintf("rt_checked_len_i64(%s.len)", value.value)}, nil
+	case *ir.IndexExpr:
+		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		index, err := e.emitOrderedOperand(expr.Index, e.scratch)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		if ast.TypeEqual(expr.Collection.Type(), ast.StringType) {
+			return emittedExpr{prelude: joinPreludes(collection, index), value: fmt.Sprintf("rt_string_index(%s, %s)", collection.value, index.value)}, nil
+		}
+		getter, err := collectionHelper("get", expr.Collection.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: joinPreludes(collection, index), value: fmt.Sprintf("%s(%s, %s)", getter, collection.value, index.value)}, nil
+	case *ir.SliceExpr:
+		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		hasStart, start, err := e.emitOrderedOptionalBound(expr.Start)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		hasEnd, end, err := e.emitOrderedOptionalBound(expr.End)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		prelude := append([]string{}, collection.prelude...)
+		prelude = append(prelude, start.prelude...)
+		prelude = append(prelude, end.prelude...)
+		if ast.TypeEqual(expr.Collection.Type(), ast.StringType) {
+			return emittedExpr{prelude: prelude, value: fmt.Sprintf("rt_string_slice(%s, %s, %s, %s, %s)", collection.value, hasStart, start.value, hasEnd, end.value)}, nil
+		}
+		sliceFn, err := collectionHelper("slice", expr.Collection.Type())
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{prelude: prelude, value: fmt.Sprintf("%s(%s, %s, %s, %s, %s)", sliceFn, collection.value, hasStart, start.value, hasEnd, end.value)}, nil
+	default:
+		value, err := emitExpr(expr, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		return emittedExpr{value: value}, nil
+	}
+}
+
+type tempExpr struct {
+	name string
+	decl string
+}
+
+func (e *funcEmitter) emitShortCircuit(expr *ir.BinaryExpr, targetArena string) (emittedExpr, error) {
+	left, err := e.emitOrderedOperand(expr.Left, targetArena)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	right, err := e.emitOrderedOperand(expr.Right, targetArena)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	tmp, err := e.newTemp(ast.BoolType, left.value)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	cond := tmp.name
+	if expr.Operator == "||" {
+		cond = "!(" + tmp.name + ")"
+	}
+	prelude := append([]string{}, left.prelude...)
+	prelude = append(prelude, tmp.decl)
+	prelude = append(prelude, "if ("+cond+") {")
+	for _, line := range right.prelude {
+		prelude = append(prelude, "    "+line)
+	}
+	prelude = append(prelude, "    "+tmp.name+" = "+right.value+";")
+	prelude = append(prelude, "}")
+	return emittedExpr{prelude: prelude, value: tmp.name}, nil
+}
+
+func (e *funcEmitter) newTemp(typ ast.Type, value string) (tempExpr, error) {
+	cType, err := emitType(typ)
+	if err != nil {
+		return tempExpr{}, err
+	}
+	name := fmt.Sprintf("trux_tmp_%d", e.temp)
+	e.temp++
+	return tempExpr{
+		name: name,
+		decl: fmt.Sprintf("%s %s = %s;", cType, name, value),
+	}, nil
+}
+
+func joinPreludes(values ...emittedExpr) []string {
+	var prelude []string
+	for _, value := range values {
+		prelude = append(prelude, value.prelude...)
+	}
+	return prelude
+}
+
+func (e *funcEmitter) emitOrderedValueArray(elements []ir.Expr, targetArena string) (emittedExpr, error) {
+	if len(elements) == 0 {
+		return emittedExpr{value: "NULL"}, nil
+	}
+	elemType := elements[0].Type()
+	cType, err := emitType(elemType)
+	if err != nil {
+		return emittedExpr{}, err
+	}
+	values := make([]string, 0, len(elements))
+	var prelude []string
+	for _, elem := range elements {
+		value, err := e.emitAggregateOperand(elem, targetArena)
+		if err != nil {
+			return emittedExpr{}, err
+		}
+		prelude = append(prelude, value.prelude...)
+		values = append(values, value.value)
+	}
+	return emittedExpr{prelude: prelude, value: fmt.Sprintf("RT_ARRAY(%s, %d, %s)", cType, len(values), strings.Join(values, ", "))}, nil
+}
+
+func (e *funcEmitter) emitOrderedOptionalBound(expr ir.Expr) (string, emittedExpr, error) {
+	if expr == nil {
+		return "false", emittedExpr{value: "0"}, nil
+	}
+	value, err := e.emitOrderedOperand(expr, e.scratch)
+	if err != nil {
+		return "", emittedExpr{}, err
+	}
+	return "true", value, nil
+}
+
+func exprHasSideEffect(expr ir.Expr) bool {
+	switch expr := expr.(type) {
+	case *ir.ReadLineExpr, *ir.ReadIntExpr, *ir.ReadFloatExpr, *ir.ReadBoolExpr,
+		*ir.ReadFileExpr, *ir.ReadCSVExpr, *ir.ImageDimensionExpr, *ir.ReadPPMExpr,
+		*ir.TimeNowExpr, *ir.HTTPRequestStringExpr, *ir.GPUAllocExpr, *ir.GPUFromExpr, *ir.CallExpr, *ir.SQLiteCallExpr, *ir.JSONCallExpr, *ir.JWTCallExpr, *ir.StringsCallExpr,
+		*ir.ErrorsNewExpr, *ir.WriteFileExpr, *ir.WriteCSVExpr, *ir.WritePPMExpr,
+		*ir.CreateDirExpr, *ir.RemoveExpr, *ir.ReadDirExpr, *ir.PathQueryExpr, *ir.EnvExpr,
+		*ir.StructLiteral, *ir.MapLiteral, *ir.NewExpr, *ir.MapLookupExpr, *ir.KeysExpr, *ir.ValuesExpr:
+		return true
+	case *ir.MathCallExpr:
+		return exprHasSideEffect(expr.Arg)
+	case *ir.FieldExpr:
+		if _, isPtr := expr.Object.Type().(*ast.PointerType); isPtr {
+			return true
+		}
+		return exprHasSideEffect(expr.Object)
+	case *ir.ArrayLiteral:
+		for _, elem := range expr.Elements {
+			if exprHasSideEffect(elem) {
+				return true
+			}
+		}
+	case *ir.ListLiteral:
+		for _, elem := range expr.Elements {
+			if exprHasSideEffect(elem) {
+				return true
+			}
+		}
+	case *ir.MakeExpr:
+		return exprHasSideEffect(expr.Len)
+	case *ir.CloneExpr:
+		return exprHasSideEffect(expr.Value)
+	case *ir.UnaryExpr:
+		if expr.Operator == "*" || expr.Operator == "&" {
+			return true
+		}
+		return exprHasSideEffect(expr.Operand)
+	case *ir.BinaryExpr:
+		return exprHasSideEffect(expr.Left) || exprHasSideEffect(expr.Right)
+	case *ir.LenExpr:
+		return exprHasSideEffect(expr.Value)
+	case *ir.IndexExpr:
+		return exprHasSideEffect(expr.Collection) || exprHasSideEffect(expr.Index)
+	case *ir.SliceExpr:
+		return exprHasSideEffect(expr.Collection) || exprHasSideEffect(expr.Start) || exprHasSideEffect(expr.End)
+	}
+	return false
+}
+
+func emitExpr(expr ir.Expr, targetArena string) (string, error) {
+	switch expr := expr.(type) {
+	case *ir.IdentExpr:
+		return localValue(expr.Name, expr.Local), nil
+	case *ir.IntLiteral:
+		return intLiteral(expr.Value), nil
+	case *ir.FloatLiteral:
+		return expr.Value, nil
+	case *ir.StringLiteral:
+		return fmt.Sprintf("RT_LIT(rt_string, (const uint8_t*)%s, %d)", cStringLiteral(expr.Value), len(expr.Value)), nil
+	case *ir.BoolLiteral:
+		if expr.Value {
+			return "true", nil
+		}
+		return "false", nil
+	case *ir.NilLiteral:
+		return "NULL", nil
+	case *ir.ArrayLiteral:
+		arrayType, ok := expr.Type().(*ast.ArrayType)
+		if !ok {
+			return "", fmt.Errorf("array literal has non-array type %s", expr.Type())
+		}
+		values, err := emitValueArray(arrayType.Elem, expr.Elements, targetArena)
+		if err != nil {
+			return "", err
+		}
+		ctor, err := collectionHelper("from_values", expr.Type())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s, %d)", ctor, targetArena, values, len(expr.Elements)), nil
+	case *ir.ListLiteral:
+		listType, ok := expr.Type().(*ast.ListType)
+		if !ok {
+			return "", fmt.Errorf("list literal has non-list type %s", expr.Type())
+		}
+		values, err := emitValueArray(listType.Elem, expr.Elements, targetArena)
+		if err != nil {
+			return "", err
+		}
+		ctor, err := listHelper("from_values", expr.Type())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s, %d)", ctor, targetArena, values, len(expr.Elements)), nil
+	case *ir.MakeExpr:
+		length, err := emitExpr(expr.Len, frameArena)
+		if err != nil {
+			return "", err
+		}
+		makeFn, err := sliceMakeHelper(expr.Type())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s)", makeFn, targetArena, length), nil
+	case *ir.CloneExpr:
+		value, err := emitExpr(expr.Value, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return emitClone(expr.Value.Type(), targetArena, value)
+	case *ir.ReadLineExpr:
+		return fmt.Sprintf("rt_read_line(%s)", targetArena), nil
+	case *ir.ReadIntExpr:
+		return fmt.Sprintf("rt_read_int(%s)", targetArena), nil
+	case *ir.ReadFloatExpr:
+		return fmt.Sprintf("rt_read_float(%s)", targetArena), nil
+	case *ir.ReadBoolExpr:
+		return fmt.Sprintf("rt_read_bool(%s)", targetArena), nil
+	case *ir.ReadFileExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_read_file(%s, %s)", targetArena, path), nil
+	case *ir.CreateDirExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_create_dir(%s, %s)", targetArena, path), nil
+	case *ir.RemoveExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_remove(%s, %s)", targetArena, path), nil
+	case *ir.ReadDirExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_read_dir(%s, %s)", targetArena, path), nil
+	case *ir.EnvExpr:
+		mapName, err := mapRuntimeName(&ast.MapType{Key: ast.StringType, Value: ast.StringType})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_map_%s_clone(%s, trux_env_snapshot)", mapName, targetArena), nil
+	case *ir.PathQueryExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		switch expr.Kind {
+		case semtypes.IOCallExists:
+			return fmt.Sprintf("rt_exists(%s)", path), nil
+		case semtypes.IOCallIsFile:
+			return fmt.Sprintf("rt_is_file(%s)", path), nil
+		case semtypes.IOCallIsDir:
+			return fmt.Sprintf("rt_is_dir(%s)", path), nil
+		default:
+			return "", fmt.Errorf("unsupported path query expression %s", expr.Kind)
+		}
+	case *ir.ErrorsNewExpr:
+		msg, err := emitExpr(expr.Message, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_error_new(%s, %s)", targetArena, msg), nil
+	case *ir.ErrorsMessageExpr:
+		errVal, err := emitExpr(expr.Err, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_error_message(%s)", errVal), nil
+	case *ir.ReadCSVExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		columns, err := emitExpr(expr.Columns, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_read_csv(%s, %s, %s)", targetArena, path, columns), nil
+	case *ir.WriteFileExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		contents, err := emitExpr(expr.Contents, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_write_file(%s, %s, %s)", targetArena, path, contents), nil
+	case *ir.WriteCSVExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		cells, err := emitExpr(expr.Cells, frameArena)
+		if err != nil {
+			return "", err
+		}
+		columns, err := emitExpr(expr.Columns, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_write_csv(%s, %s, %s, %s)", targetArena, path, cells, columns), nil
+	case *ir.WritePPMExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		pixels, err := emitExpr(expr.Pixels, frameArena)
+		if err != nil {
+			return "", err
+		}
+		width, err := emitExpr(expr.Width, frameArena)
+		if err != nil {
+			return "", err
+		}
+		height, err := emitExpr(expr.Height, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_write_ppm(%s, %s, %s, %s, %s)", targetArena, path, pixels, width, height), nil
+	case *ir.ImageDimensionExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		switch expr.Kind {
+		case semtypes.IOCallImageWidth:
+			return fmt.Sprintf("rt_image_width(%s)", path), nil
+		case semtypes.IOCallImageHeight:
+			return fmt.Sprintf("rt_image_height(%s)", path), nil
+		default:
+			return "", fmt.Errorf("unsupported image dimension expression %s", expr.Kind)
+		}
+	case *ir.ReadPPMExpr:
+		path, err := emitExpr(expr.Path, frameArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_read_ppm(%s, %s)", targetArena, path), nil
+	case *ir.TimeNowExpr:
+		switch expr.Kind {
+		case semtypes.IOCallTimeNowUnixMillis:
+			return "rt_time_now_unix_millis()", nil
+		case semtypes.IOCallTimeMonotonicNanos:
+			return "rt_time_monotonic_nanos()", nil
+		default:
+			return "", fmt.Errorf("unsupported time expression %s", expr.Kind)
+		}
+	case *ir.HTTPRequestStringExpr:
+		request, err := emitExpr(expr.Request, frameArena)
+		if err != nil {
+			return "", err
+		}
+		switch expr.Kind {
+		case semtypes.HTTPCallMethod:
+			return fmt.Sprintf("rt_http_method(%s, %s)", targetArena, request), nil
+		case semtypes.HTTPCallPath:
+			return fmt.Sprintf("rt_http_path(%s, %s)", targetArena, request), nil
+		case semtypes.HTTPCallQuery:
+			return fmt.Sprintf("rt_http_query(%s, %s)", targetArena, request), nil
+		case semtypes.HTTPCallBody:
+			return fmt.Sprintf("rt_http_body(%s, %s)", targetArena, request), nil
+		case semtypes.HTTPCallHeader:
+			name, err := emitExpr(expr.Name, frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_http_header(%s, %s, %s)", targetArena, request, name), nil
+		case semtypes.HTTPCallParam:
+			name, err := emitExpr(expr.Name, frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_http_param(%s, %s, %s)", targetArena, request, name), nil
+		case semtypes.HTTPCallContext:
+			name, err := emitExpr(expr.Name, frameArena)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("rt_http_context(%s, %s, %s)", targetArena, request, name), nil
+		default:
+			return "", fmt.Errorf("unsupported HTTP request string expression %s", expr.Kind)
+		}
+	case *ir.GPUAllocExpr:
+		length, err := emitExpr(expr.Len, frameArena)
+		if err != nil {
+			return "", err
+		}
+		buf := expr.Type().(*ast.GPUBufferType)
+		name, err := gpuElemName(buf.Elem)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("rt_gpu_alloc_%s(%s)", name, length), nil
+	case *ir.GPUNameExpr:
+		name, err := emitExpr(expr.Name, frameArena)
+		if err != nil {
+			return "", err
+		}
+		axis := ""
+		if expr.Axis != nil {
+			axis, err = emitExpr(expr.Axis, frameArena)
+			if err != nil {
+				return "", err
+			}
+		}
+		return gpuNameCall(expr.Kind, name, axis)
+	case *ir.GPUFromExpr:
+		return "", fmt.Errorf("gpu.from must be emitted in statement order")
+	case *ir.GPUCoordExpr:
+		return emitGPUCoord(expr.Kind)
+	case *ir.CallExpr:
+		args := make([]string, 0, len(expr.Args)+1)
+		callResultArena := frameArena
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		args = append(args, "trux_ctx", callResultArena)
+		for _, arg := range expr.Args {
+			argArena := frameArena
+			if isDynamicType(expr.Type()) && ast.TypeEqual(arg.Type(), ast.StringType) {
+				argArena = callResultArena
+			}
+			emitArg, err := emitExpr(arg, argArena)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", mangleFunc(expr.Callee), strings.Join(args, ", ")), nil
+	case *ir.SQLiteCallExpr:
+		callResultArena := frameArena
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		args := []string{callResultArena}
+		for _, arg := range expr.Args {
+			argArena := frameArena
+			if isDynamicType(expr.Type()) && ast.TypeEqual(arg.Type(), ast.StringType) {
+				argArena = callResultArena
+			}
+			emitArg, err := emitExpr(arg, argArena)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, emitArg)
+		}
+		fnName := sqliteRuntimeFnName(expr.Kind)
+		return fmt.Sprintf("%s(%s)", fnName, strings.Join(args, ", ")), nil
+	case *ir.JSONCallExpr:
+		callResultArena := frameArena
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		args := []string{callResultArena}
+		for _, arg := range expr.Args {
+			argArena := frameArena
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := emitExpr(arg, argArena)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, emitArg)
+		}
+		fnName := jsonRuntimeFnName(expr.Kind)
+		return fmt.Sprintf("%s(%s)", fnName, strings.Join(args, ", ")), nil
+	case *ir.JWTCallExpr:
+		callResultArena := frameArena
+		if isDynamicType(expr.Type()) {
+			callResultArena = targetArena
+		}
+		jwtArgs := []string{callResultArena}
+		for _, arg := range expr.Args {
+			argArena := frameArena
+			if isDynamicType(expr.Type()) && isDynamicType(arg.Type()) {
+				argArena = callResultArena
+			}
+			emitArg, err := emitExpr(arg, argArena)
+			if err != nil {
+				return "", err
+			}
+			jwtArgs = append(jwtArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", jwtRuntimeFnName(expr.Kind), strings.Join(jwtArgs, ", ")), nil
+	case *ir.StringsCallExpr:
+		callResultArena := frameArena
+		if expr.Kind == semtypes.StringsCallBuilder || expr.Kind == semtypes.StringsCallBuild {
+			callResultArena = targetArena
+		}
+		strArgs := []string{callResultArena}
+		for _, arg := range expr.Args {
+			emitArg, err := emitExpr(arg, frameArena)
+			if err != nil {
+				return "", err
+			}
+			strArgs = append(strArgs, emitArg)
+		}
+		return fmt.Sprintf("%s(%s)", stringsRuntimeFnName(expr.Kind), strings.Join(strArgs, ", ")), nil
+	case *ir.MathCallExpr:
+		arg, err := emitExpr(expr.Arg, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s)", mathFuncName(expr.Kind), arg), nil
+	case *ir.UnaryExpr:
+		operand, err := emitExpr(expr.Operand, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return emitUnaryValue(expr.Operator, expr.Type(), operand), nil
+	case *ir.BinaryExpr:
+		left, err := emitExpr(expr.Left, targetArena)
+		if err != nil {
+			return "", err
+		}
+		right, err := emitExpr(expr.Right, targetArena)
+		if err != nil {
+			return "", err
+		}
+		return emitBinaryExprValue(expr, targetArena, left, right)
+	case *ir.LenExpr:
+		value, err := emitExpr(expr.Value, frameArena)
+		if err != nil {
+			return "", err
+		}
+		if ast.TypeEqual(expr.Value.Type(), ast.StringType) {
+			return fmt.Sprintf("rt_checked_len_i64(%s.len)", value), nil
+		}
+		if _, ok := expr.Value.Type().(*ast.ListType); ok {
+			return fmt.Sprintf("rt_checked_len_i64(%s->len)", value), nil
+		}
+		return fmt.Sprintf("rt_checked_len_i64(%s.len)", value), nil
+	case *ir.IndexExpr:
+		collection, err := emitExpr(expr.Collection, targetArena)
+		if err != nil {
+			return "", err
+		}
+		index, err := emitExpr(expr.Index, frameArena)
+		if err != nil {
+			return "", err
+		}
+		if ast.TypeEqual(expr.Collection.Type(), ast.StringType) {
+			return fmt.Sprintf("rt_string_index(%s, %s)", collection, index), nil
+		}
+		getter, err := collectionHelper("get", expr.Collection.Type())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s)", getter, collection, index), nil
+	case *ir.SliceExpr:
+		collection, err := emitExpr(expr.Collection, targetArena)
+		if err != nil {
+			return "", err
+		}
+		hasStart, start, err := emitOptionalBound(expr.Start)
+		if err != nil {
+			return "", err
+		}
+		hasEnd, end, err := emitOptionalBound(expr.End)
+		if err != nil {
+			return "", err
+		}
+		if ast.TypeEqual(expr.Collection.Type(), ast.StringType) {
+			return fmt.Sprintf("rt_string_slice(%s, %s, %s, %s, %s)", collection, hasStart, start, hasEnd, end), nil
+		}
+		sliceFn, err := collectionHelper("slice", expr.Collection.Type())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s(%s, %s, %s, %s, %s)", sliceFn, collection, hasStart, start, hasEnd, end), nil
+	default:
+		return "", fmt.Errorf("unsupported IR expression %T", expr)
+	}
+}
+
+func emitUnaryValue(operator string, typ ast.Type, operand string) string {
+	switch operator {
+	case "!":
+		return fmt.Sprintf("!(%s)", operand)
+	case "-":
+		if ast.TypeEqual(typ, ast.IntType) {
+			return fmt.Sprintf("rt_sub_i64(0, %s)", operand)
+		}
+		return fmt.Sprintf("-(%s)", operand)
+	default:
+		return fmt.Sprintf("(%s%s)", operator, operand)
+	}
+}
+
+func emitBinaryExprValue(expr *ir.BinaryExpr, targetArena string, left string, right string) (string, error) {
+	if expr.Operator == "in" {
+		return fmt.Sprintf("rt_string_contains(%s, %s)", left, right), nil
+	}
+	if expr.Operator == "+" && ast.TypeEqual(expr.Left.Type(), ast.StringType) {
+		return fmt.Sprintf("rt_string_concat(%s, %s, %s)", targetArena, left, right), nil
+	}
+	if ast.TypeEqual(expr.Left.Type(), ast.StringType) && (expr.Operator == "==" || expr.Operator == "!=") {
+		equal := fmt.Sprintf("rt_string_equal(%s, %s)", left, right)
+		if expr.Operator == "!=" {
+			return fmt.Sprintf("!%s", equal), nil
+		}
+		return equal, nil
+	}
+	if ast.TypeEqual(expr.Type(), ast.IntType) {
+		if helper, ok := checkedArithmeticHelper(expr.Operator); ok {
+			return fmt.Sprintf("%s(%s, %s)", helper, left, right), nil
+		}
+	}
+	return fmt.Sprintf("(%s %s %s)", left, expr.Operator, right), nil
+}
+
+func emitValueArray(elemType ast.Type, elements []ir.Expr, targetArena string) (string, error) {
+	if len(elements) == 0 {
+		return "NULL", nil
+	}
+	cType, err := emitType(elemType)
+	if err != nil {
+		return "", err
+	}
+	values := make([]string, 0, len(elements))
+	for _, elem := range elements {
+		value, err := emitExpr(elem, targetArena)
+		if err != nil {
+			return "", err
+		}
+		values = append(values, value)
+	}
+	return fmt.Sprintf("RT_ARRAY(%s, %d, %s)", cType, len(values), strings.Join(values, ", ")), nil
+}
+
+func emitOptionalBound(expr ir.Expr) (string, string, error) {
+	if expr == nil {
+		return "false", "0", nil
+	}
+	value, err := emitExpr(expr, frameArena)
+	if err != nil {
+		return "", "", err
+	}
+	return "true", value, nil
+}
+
+func mathFuncName(kind semtypes.MathCallKind) string {
+	switch kind {
+	case semtypes.MathCallExp:
+		return "exp"
+	case semtypes.MathCallSqrt:
+		return "sqrt"
+	default:
+		return ""
+	}
+}
+
+func trimParens(value string) string {
+	if strings.HasPrefix(value, "(") && strings.HasSuffix(value, ")") {
+		return value[1 : len(value)-1]
+	}
+	return value
+}
+
+func checkedArithmeticHelper(operator string) (string, bool) {
+	switch operator {
+	case "+":
+		return "rt_add_i64", true
+	case "-":
+		return "rt_sub_i64", true
+	case "*":
+		return "rt_mul_i64", true
+	case "/":
+		return "rt_div_i64", true
+	case "%":
+		return "rt_rem_i64", true
+	default:
+		return "", false
+	}
+}
+
+func sqliteRuntimeFnName(kind semtypes.SQLiteCallKind) string {
+	switch kind {
+	case semtypes.SQLiteCallOpen:
+		return "rt_sqlite_open"
+	case semtypes.SQLiteCallOpenThreadLocal:
+		return "rt_sqlite_open_thread_local"
+	case semtypes.SQLiteCallClose:
+		return "rt_sqlite_close"
+	case semtypes.SQLiteCallExec:
+		return "rt_sqlite_exec"
+	case semtypes.SQLiteCallQuery:
+		return "rt_sqlite_query"
+	case semtypes.SQLiteCallLastInsertRowID:
+		return "rt_sqlite_last_insert_rowid"
+	case semtypes.SQLiteCallChanges:
+		return "rt_sqlite_changes"
+	case semtypes.SQLiteCallTotalChanges:
+		return "rt_sqlite_total_changes"
+	case semtypes.SQLiteCallBegin:
+		return "rt_sqlite_begin"
+	case semtypes.SQLiteCallCommit:
+		return "rt_sqlite_commit"
+	case semtypes.SQLiteCallRollback:
+		return "rt_sqlite_rollback"
+	case semtypes.SQLiteCallPrepare:
+		return "rt_sqlite_prepare"
+	case semtypes.SQLiteCallStep:
+		return "rt_sqlite_step"
+	case semtypes.SQLiteCallReset:
+		return "rt_sqlite_reset"
+	case semtypes.SQLiteCallClearBindings:
+		return "rt_sqlite_clear_bindings"
+	case semtypes.SQLiteCallFinalize:
+		return "rt_sqlite_finalize"
+	case semtypes.SQLiteCallBindInt:
+		return "rt_sqlite_bind_int"
+	case semtypes.SQLiteCallBindFloat:
+		return "rt_sqlite_bind_float"
+	case semtypes.SQLiteCallBindText:
+		return "rt_sqlite_bind_text"
+	case semtypes.SQLiteCallBindNull:
+		return "rt_sqlite_bind_null"
+	case semtypes.SQLiteCallBindIndex:
+		return "rt_sqlite_bind_index"
+	case semtypes.SQLiteCallColumnCount:
+		return "rt_sqlite_column_count"
+	case semtypes.SQLiteCallColumnName:
+		return "rt_sqlite_column_name"
+	case semtypes.SQLiteCallColumnIndex:
+		return "rt_sqlite_column_index"
+	case semtypes.SQLiteCallColumnType:
+		return "rt_sqlite_column_type"
+	case semtypes.SQLiteCallColumnInt:
+		return "rt_sqlite_column_int"
+	case semtypes.SQLiteCallColumnFloat:
+		return "rt_sqlite_column_float"
+	case semtypes.SQLiteCallColumnText:
+		return "rt_sqlite_column_text"
+	case semtypes.SQLiteCallColumnIsNull:
+		return "rt_sqlite_column_is_null"
+	default:
+		panic("unknown sqlite call kind: " + string(kind))
+	}
+}
+
+func isOpaqueRuntimeStruct(name string) bool {
+	return name == "trux_json_doc" || name == "trux_json_val" || name == "trux_json_mut_doc" || name == "trux_json_mut_val" || name == "trux_jwt_claims"
+}
+
+func jwtRuntimeFnName(kind semtypes.JWTCallKind) string {
+	switch kind {
+	case semtypes.JWTCallSign:
+		return "rt_jwt_sign"
+	case semtypes.JWTCallVerify:
+		return "rt_jwt_verify"
+	case semtypes.JWTCallGetString:
+		return "rt_jwt_get_string"
+	case semtypes.JWTCallGetInt:
+		return "rt_jwt_get_int"
+	case semtypes.JWTCallGetBool:
+		return "rt_jwt_get_bool"
+	case semtypes.JWTCallGetFloat:
+		return "rt_jwt_get_float"
+	default:
+		panic("unknown jwt call kind: " + string(kind))
+	}
+}
+
+func jsonRuntimeFnName(kind semtypes.JSONCallKind) string {
+	switch kind {
+	case semtypes.JSONCallParse:
+		return "rt_json_parse"
+	case semtypes.JSONCallRoot:
+		return "rt_json_root"
+	case semtypes.JSONCallGet:
+		return "rt_json_get"
+	case semtypes.JSONCallAt:
+		return "rt_json_at"
+	case semtypes.JSONCallLen:
+		return "rt_json_len"
+	case semtypes.JSONCallIsObject:
+		return "rt_json_is_object"
+	case semtypes.JSONCallIsArray:
+		return "rt_json_is_array"
+	case semtypes.JSONCallIsString:
+		return "rt_json_is_string"
+	case semtypes.JSONCallIsInt:
+		return "rt_json_is_int"
+	case semtypes.JSONCallIsFloat:
+		return "rt_json_is_float"
+	case semtypes.JSONCallIsBool:
+		return "rt_json_is_bool"
+	case semtypes.JSONCallIsNull:
+		return "rt_json_is_null"
+	case semtypes.JSONCallGetString:
+		return "rt_json_get_string"
+	case semtypes.JSONCallGetInt:
+		return "rt_json_get_int"
+	case semtypes.JSONCallGetFloat:
+		return "rt_json_get_float"
+	case semtypes.JSONCallGetBool:
+		return "rt_json_get_bool"
+	case semtypes.JSONCallFieldString:
+		return "rt_json_field_string"
+	case semtypes.JSONCallFieldInt:
+		return "rt_json_field_int"
+	case semtypes.JSONCallFieldFloat:
+		return "rt_json_field_float"
+	case semtypes.JSONCallFieldBool:
+		return "rt_json_field_bool"
+	case semtypes.JSONCallDecodeMap:
+		return "rt_json_decode_map"
+	case semtypes.JSONCallEncodeMap:
+		return "rt_json_encode_map"
+	case semtypes.JSONCallStringify:
+		return "rt_json_stringify"
+	case semtypes.JSONCallValid:
+		return "rt_json_valid"
+	case semtypes.JSONCallNewDoc:
+		return "rt_json_new_doc"
+	case semtypes.JSONCallNewObject:
+		return "rt_json_new_object"
+	case semtypes.JSONCallNewArray:
+		return "rt_json_new_array"
+	case semtypes.JSONCallSetRoot:
+		return "rt_json_set_root"
+	case semtypes.JSONCallAddString:
+		return "rt_json_add_string"
+	case semtypes.JSONCallAddInt:
+		return "rt_json_add_int"
+	case semtypes.JSONCallAddFloat:
+		return "rt_json_add_float"
+	case semtypes.JSONCallAddBool:
+		return "rt_json_add_bool"
+	case semtypes.JSONCallAddNull:
+		return "rt_json_add_null"
+	case semtypes.JSONCallAddVal:
+		return "rt_json_add_val"
+	case semtypes.JSONCallAppendVal:
+		return "rt_json_append_val"
+	case semtypes.JSONCallWrite:
+		return "rt_json_write"
+	default:
+		panic("unknown json call kind: " + string(kind))
+	}
+}
+
+func stringsRuntimeFnName(kind semtypes.StringsCallKind) string {
+	switch kind {
+	case semtypes.StringsCallBuilder:
+		return "rt_string_builder_new"
+	case semtypes.StringsCallAppend:
+		return "rt_string_builder_append"
+	case semtypes.StringsCallBuild:
+		return "rt_string_builder_build"
+	case semtypes.StringsCallLen:
+		return "rt_string_builder_len"
+	case semtypes.StringsCallReset:
+		return "rt_string_builder_reset"
+	default:
+		panic("unknown strings call kind: " + string(kind))
+	}
+}
