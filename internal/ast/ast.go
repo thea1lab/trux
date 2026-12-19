@@ -10,8 +10,26 @@ import (
 type Program struct {
 	PackageName string
 	Imports     []*ImportDecl
+	Consts      []*ConstDecl
 	Structs     []*StructDecl
 	Functions   []*FuncDecl
+}
+
+type ConstDecl struct {
+	Pos          token.Position
+	NamePos      token.Position
+	Name         string
+	InternalName string
+	Public       bool
+	Type         Type
+	Value        Expression
+}
+
+func (c *ConstDecl) TargetName() string {
+	if c.InternalName != "" {
+		return c.InternalName
+	}
+	return c.Name
 }
 
 type ImportDecl struct {
@@ -288,6 +306,18 @@ func (s *LetStmt) Pos() token.Position { return s.Start }
 
 func (*LetStmt) statementNode() {}
 
+type ConstStmt struct {
+	Start   token.Position
+	NamePos token.Position
+	Name    string
+	Type    Type
+	Value   Expression
+}
+
+func (s *ConstStmt) Pos() token.Position { return s.Start }
+
+func (*ConstStmt) statementNode() {}
+
 type ReturnStmt struct {
 	Start  token.Position
 	Value  Expression
@@ -397,9 +427,10 @@ type Expression interface {
 }
 
 type IdentExpr struct {
-	Start   token.Position
-	Package string
-	Name    string
+	Start         token.Position
+	Package       string
+	Name          string
+	ResolvedConst string
 }
 
 func (e *IdentExpr) SourceName() string {
@@ -533,6 +564,7 @@ type FieldExpr struct {
 	Object        Expression
 	Field         string
 	ResolvedIdent string
+	ResolvedConst string
 }
 
 func (e *FieldExpr) Pos() token.Position { return e.Start }

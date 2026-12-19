@@ -3,6 +3,8 @@ package ir
 import (
 	"fmt"
 	"maps"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -1278,7 +1280,9 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Body = append(out.Body, irStmt)
+		if irStmt != nil {
+			out.Body = append(out.Body, irStmt)
+		}
 	}
 
 	if fn.Kernel {
@@ -1328,6 +1332,8 @@ func markAddressTaken(operand Expr) {
 
 func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 	switch stmt := stmt.(type) {
+	case *ast.ConstStmt:
+		return nil, nil
 	case *ast.LetStmt:
 		for _, binding := range stmt.Bindings {
 			if binding.Type != nil {
@@ -1344,20 +1350,37 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		if b.accesses != nil {
 			b.accesses.define(stmt.Name, value)
 		}
+		stmtType := stmt.Type
+		if stmtType == nil && len(stmt.Bindings) <= 1 && stmt.Name != "_" {
+			stmtType = value.Type()
+			b.used.note(stmtType)
+		}
+		tuple, isTuple := value.Type().(*ast.TupleType)
 		var bindings []LetBinding
-		for _, binding := range stmt.Bindings {
+		for i, binding := range stmt.Bindings {
+			bType := binding.Type
+			if bType == nil {
+				if isTuple && i < len(tuple.Types) {
+					bType = tuple.Types[i]
+				} else if len(stmt.Bindings) == 1 && binding.Name != "_" {
+					bType = stmtType
+				}
+			}
+			if bType != nil {
+				b.used.note(bType)
+			}
 			bindings = append(bindings, LetBinding{
 				Local: b.declare(binding.Name, binding.Pos),
 				Pos:   binding.Pos,
 				Name:  binding.Name,
-				Type:  binding.Type,
+				Type:  bType,
 			})
 		}
 		return &LetStmt{
 			Local:    b.locals[stmt.Name],
 			Name:     stmt.Name,
 			Pos:      stmt.Start,
-			Type:     stmt.Type,
+			Type:     stmtType,
 			Bindings: bindings,
 			Value:    value,
 		}, nil
@@ -1686,6 +1709,10 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 }
 
 func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
+	if cv, ok := b.info.ConstExprs[expr]; ok {
+		b.used.note(cv.Type)
+		return buildConstLiteral(cv), nil
+	}
 	typ, ok := b.info.ExprTypes[expr]
 	if !ok {
 		return nil, fmt.Errorf("missing type for AST expression %T", expr)
@@ -2102,10 +2129,68 @@ func (b builder) buildStmts(stmts []ast.Statement) ([]Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, irStmt)
+		if irStmt != nil {
+			out = append(out, irStmt)
+		}
 	}
 
 	return out, nil
+}
+
+func buildConstLiteral(cv types.ConstValue) Expr {
+	switch {
+	case ast.TypeEqual(cv.Type, ast.IntType):
+		return &IntLiteral{Value: strconv.FormatInt(cv.Int, 10), Typ: ast.IntType, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.Int32Type):
+		return &IntLiteral{Value: strconv.FormatInt(int64(cv.Int32), 10), Typ: ast.Int32Type, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.Uint8Type):
+		return &IntLiteral{Value: strconv.FormatUint(uint64(cv.Uint8), 10), Typ: ast.Uint8Type, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.Uint32Type):
+		return &IntLiteral{Value: strconv.FormatUint(uint64(cv.Uint32), 10), Typ: ast.Uint32Type, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.FloatType):
+		return &FloatLiteral{Value: formatConstFloat64(cv.Float), Typ: ast.FloatType, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.Float32Type):
+		return &FloatLiteral{Value: formatConstFloat32(cv.Float32), Typ: ast.Float32Type, Origin: types.OriginOwned}
+	case ast.TypeEqual(cv.Type, ast.BoolType):
+		return &BoolLiteral{Value: cv.Bool, Typ: ast.BoolType, Origin: types.OriginOwned}
+	default:
+		return &StringLiteral{Value: cv.String, Typ: ast.StringType, Origin: types.OriginOwned}
+	}
+}
+
+func formatConstFloat64(v float64) string {
+	if math.IsNaN(v) {
+		return "((double)NAN)"
+	}
+	if math.IsInf(v, 1) {
+		return "((double)INFINITY)"
+	}
+	if math.IsInf(v, -1) {
+		return "(-((double)INFINITY))"
+	}
+	s := strconv.FormatFloat(v, 'g', -1, 64)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return s
+}
+
+func formatConstFloat32(v float32) string {
+	f := float64(v)
+	if math.IsNaN(f) {
+		return "((float)NAN)"
+	}
+	if math.IsInf(f, 1) {
+		return "((float)INFINITY)"
+	}
+	if math.IsInf(f, -1) {
+		return "(-((float)INFINITY))"
+	}
+	s := strconv.FormatFloat(f, 'g', -1, 32)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return s
 }
 
 func (b builder) buildExprs(exprs []ast.Expression) ([]Expr, error) {

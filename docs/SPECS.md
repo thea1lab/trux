@@ -151,11 +151,25 @@ A writable pointer must not gain access to borrowed storage through a later assi
 To append a borrowed collection to a list or store it by index, use `clone` to make an independent copy.
 The checker also requires a copy for these stores when it cannot establish mutable ownership.
 
-Variables use `let` and require explicit types:
+Variables use `let` with either an explicit type or local type inference:
 
 ```trux
 let x int = 10
+let y = 20
+let v, ok = counts["a"]
 ```
+
+When a `let` declaration omits its type, the compiler infers it from the initializer while keeping all numeric conversions explicit. Initializers whose type cannot be inferred (`nil` and `gpu.alloc(n)`) require an explicit type.
+
+Compile-time constants use `const` at package level (with optional `pub` for cross-package export, accessed as `pkg.name`) or inside functions, blocks, and GPU kernels:
+
+```trux
+pub const maxItems = 100
+const scale float32 = 0.5
+const doubled = maxItems * 2
+```
+
+Constants support `int`/`int64`, `int32`, `uint8`, `uint32`, `float`/`float64`, `float32`, `bool`, and `string` (numeric and `bool` inside GPU kernels). Constant expressions are evaluated and range-checked at compile time, cannot be reassigned, and cannot have their address taken.
 
 Assignment updates an existing variable and must preserve its type:
 

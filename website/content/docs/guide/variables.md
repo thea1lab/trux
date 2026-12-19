@@ -1,31 +1,56 @@
 ---
-title: "Variables"
-description: "Declaring variables with let, assigning to them, and where they are visible."
+title: "Variables and constants"
+description: "Declaring variables with let, type inference, compile-time constants with const, assigning to variables, and scope."
 icon: "data_object"
 weight: 300
 ---
 
 ## Declaring with `let`
 
-**What it is.** `let name type = value` creates a variable with a written type and a starting value.
+**What it is.** `let name type = value` or `let name = value` creates a variable with a starting value. The type can be
+written explicitly or inferred from the right-hand side.
 
-**Why.** An explicit type and a required initial value mean there is never an uninitialized variable, and the type of
-every name is visible where it is declared.
+**Why.** Requiring an initial value ensures there is never an uninitialized variable, while local type inference removes
+repetitive type annotations without introducing implicit numeric conversions.
 
 **How to use it.**
 
 ```trux
-let total int = 0
-let label string = "score"
-let values list[int] = list[int]{1, 2, 3}
-let counts map[string]int = map[string]int{"a": 1}
-let hits int, found bool = counts["a"]
-let text string, err error = io.readFile("input.txt")
-let value int, _ = getPair()
+let total = 0
+let label = "score"
+let step float32 = 0.25
+let values = list[int]{1, 2, 3}
+let counts = map[string]int{"a": 1}
+let hits, found = counts["a"]
+let text, err = io.readFile("input.txt")
+let value, _ = getPair()
 ```
 
-The value's type must match the declared type exactly. Functions returning multiple values, or a comma-ok map lookup
-(`m[key]`), can be unpacked with comma-separated `let` declarations or discarded with the blank identifier `_`.
+When a type is written, the value's type must match it (untyped numeric literals adapt to `int32`, `uint8`, `uint32`,
+or `float32`). Ambiguous initializers such as `nil` and `gpu.alloc(n)` always require an explicit type. Functions
+returning multiple values, or a comma-ok map lookup (`m[key]`), can be unpacked with comma-separated `let` declarations
+or discarded with the blank identifier `_`.
+
+## Constants with `const`
+
+**What it is.** `const name [type] = expr` declares a compile-time constant at package level or inside a function,
+block, or GPU kernel. Prefix a package-level constant with `pub` (`pub const name = expr`) to export it to importing
+files as `pkg.name`.
+
+**Why.** Constants name fixed values and compile-time expressions without allocating storage at runtime, and they work
+identically on the host and inside GPU kernels.
+
+**How to use it.**
+
+```trux
+pub const maxItems = 100
+const scale float32 = 0.5
+const greeting = "hello " + "trux"
+```
+
+Constants support `int`/`int64`, `int32`, `uint8`, `uint32`, `float`/`float64`, `float32`, `bool`, and `string`
+(numeric and `bool` in GPU kernels). Overflow, division by zero, out-of-range shifts, and out-of-range conversions in
+constant expressions are caught at compile time. Constants cannot be reassigned or addressed with `&`.
 
 **Common mistakes.** Declaring the same name twice in one block:
 

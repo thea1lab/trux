@@ -37,6 +37,8 @@ type Info struct {
 	Funcs         map[string]FuncSig
 	Kernels       map[string]FuncSig
 	Structs       map[string]StructSig
+	Consts        map[string]ConstValue
+	ConstExprs    map[ast.Expression]ConstValue
 	Locals        map[*ast.FuncDecl]map[string]ast.Type
 	ExprTypes     map[ast.Expression]ast.Type
 	ExprOrigins   map[ast.Expression]Origin
@@ -335,6 +337,9 @@ type loopExit struct {
 
 type checker struct {
 	functions   map[string]*ast.FuncDecl
+	constDecls  map[string]*ast.ConstDecl
+	consts      map[string]ConstValue
+	constState  map[string]int
 	summaries   map[string][][]resultSource
 	calls       map[*ast.CallExpr][]localInfo
 	exits       [][]resultSource
@@ -352,6 +357,8 @@ type localInfo struct {
 	addressed map[string]bool
 	typ       ast.Type
 	origin    Origin
+	isConst   bool
+	constVal  ConstValue
 }
 
 type scope struct {
@@ -486,14 +493,19 @@ func (s *scope) assign(name string, local localInfo) bool {
 
 func Check(program *ast.Program) (*Info, error) {
 	c := &checker{
-		functions: make(map[string]*ast.FuncDecl),
-		summaries: make(map[string][][]resultSource),
-		calls:     make(map[*ast.CallExpr][]localInfo),
+		functions:  make(map[string]*ast.FuncDecl),
+		constDecls: map[string]*ast.ConstDecl{},
+		consts:     map[string]ConstValue{},
+		constState: map[string]int{},
+		summaries:  make(map[string][][]resultSource),
+		calls:      make(map[*ast.CallExpr][]localInfo),
 		info: &Info{
 			TupleCopies:   make(map[*ast.ReturnStmt][]bool),
 			Funcs:         map[string]FuncSig{},
 			Kernels:       map[string]FuncSig{},
 			Structs:       map[string]StructSig{},
+			Consts:        map[string]ConstValue{},
+			ConstExprs:    map[ast.Expression]ConstValue{},
 			Locals:        map[*ast.FuncDecl]map[string]ast.Type{},
 			ExprTypes:     map[ast.Expression]ast.Type{},
 			ExprOrigins:   map[ast.Expression]Origin{},
@@ -538,6 +550,9 @@ func Check(program *ast.Program) (*Info, error) {
 	}
 
 	if err := c.collectStructs(program); err != nil {
+		return nil, err
+	}
+	if err := c.collectConsts(program); err != nil {
 		return nil, err
 	}
 	if err := c.collectFunctions(program); err != nil {
@@ -1122,27 +1137,71 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		if _, exists := locals.locals[stmt.Name]; exists {
 			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
 		}
-		if err := c.validateType(stmt.Start, stmt.Type); err != nil {
-			return err
+		if stmt.Type != nil {
+			if err := c.validateType(stmt.Start, stmt.Type); err != nil {
+				return err
+			}
+		} else if _, isNil := stmt.Value.(*ast.NilLiteral); isNil {
+			return typeError(stmt.Value.Pos(), "cannot infer type of nil; specify an explicit type")
 		}
 
 		valueType, err := c.checkLetValue(locals, stmt.Type, stmt.Value)
 		if err != nil {
 			return err
 		}
-		valueType = c.coerceNil(stmt.Value, valueType, stmt.Type)
-		if !ast.TypeEqual(valueType, stmt.Type) {
-			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, stmt.Type)
+		declaredType := stmt.Type
+		if declaredType == nil {
+			if _, isTuple := valueType.(*ast.TupleType); isTuple {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to single variable %q", valueType, stmt.Name)
+			}
+			declaredType = valueType
+		} else {
+			valueType = c.coerceNil(stmt.Value, valueType, declaredType)
+			if !ast.TypeEqual(valueType, declaredType) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, declaredType)
+			}
 		}
 
 		if _, exists := c.info.Locals[fn][stmt.Name]; !exists {
-			c.info.Locals[fn][stmt.Name] = stmt.Type
+			c.info.Locals[fn][stmt.Name] = declaredType
 		}
 		locals.locals[stmt.Name] = localInfo{
-			typ:    stmt.Type,
+			typ:    declaredType,
 			origin: c.exprOrigin(stmt.Value),
 			fields: c.fieldsOf(locals, stmt.Value),
 			source: c.sourceOf(locals, stmt.Value),
+		}
+		return nil
+	case *ast.ConstStmt:
+		if stmt.Name == "_" {
+			return typeError(stmt.Start, "cannot declare constant named _")
+		}
+		if _, exists := locals.locals[stmt.Name]; exists {
+			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
+		}
+		if stmt.Type != nil {
+			if err := c.validateType(stmt.Start, stmt.Type); err != nil {
+				return err
+			}
+			if !isConstType(stmt.Type) {
+				return typeError(stmt.Start, "constant %q has unsupported type %s", stmt.Name, stmt.Type)
+			}
+		}
+		val, err := c.evalConstExpr(locals, stmt.Value, stmt.Type)
+		if err != nil {
+			return err
+		}
+		if stmt.Type != nil && !ast.TypeEqual(val.Type, stmt.Type) {
+			return typeError(stmt.Value.Pos(), "cannot assign %s to constant %q of type %s", val.Type, stmt.Name, stmt.Type)
+		}
+		if !isConstType(val.Type) {
+			return typeError(stmt.Start, "constant %q has unsupported type %s", stmt.Name, val.Type)
+		}
+		locals.locals[stmt.Name] = localInfo{
+			typ:      val.Type,
+			origin:   OriginOwned,
+			isConst:  true,
+			constVal: val,
 		}
 		return nil
 	case *ast.AssignStmt:
@@ -1165,7 +1224,13 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 				}
 				local, ok := locals.lookup(target.Name)
 				if !ok {
+					if _, isTopConst := c.consts[target.Name]; isTopConst {
+						return typeError(target.Pos, "cannot assign to constant %q", target.Name)
+					}
 					return typeError(target.Pos, "undefined variable %q", target.Name)
+				}
+				if local.isConst {
+					return typeError(target.Pos, "cannot assign to constant %q", target.Name)
 				}
 				if !ast.TypeEqual(elemType, local.typ) {
 					return typeError(target.Pos, "cannot assign %s to %s", elemType, local.typ)
@@ -1185,7 +1250,13 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		}
 		local, ok := locals.lookup(stmt.Name)
 		if !ok {
+			if _, isTopConst := c.consts[stmt.Name]; isTopConst {
+				return typeError(stmt.Start, "cannot assign to constant %q", stmt.Name)
+			}
 			return typeError(stmt.Start, "undefined variable %q", stmt.Name)
+		}
+		if local.isConst {
+			return typeError(stmt.Start, "cannot assign to constant %q", stmt.Name)
 		}
 		valueType, err := c.checkExpr(locals, stmt.Value, false)
 		if err != nil {
@@ -1492,24 +1563,65 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if _, exists := locals.locals[stmt.Name]; exists {
 			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
 		}
-		if !kernelLocalType(stmt.Type) {
+		if stmt.Type != nil && !kernelLocalType(stmt.Type) {
 			return typeError(stmt.Start, "kernel local %q has unsupported type %s", stmt.Name, stmt.Type)
 		}
 		valueType, err := c.checkKernelExpr(locals, stmt.Value)
 		if err != nil {
 			return err
 		}
-		valueType = c.coerceNil(stmt.Value, valueType, stmt.Type)
-		if !ast.TypeEqual(valueType, stmt.Type) {
-			return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, stmt.Type)
+		declaredType := stmt.Type
+		if declaredType == nil {
+			if !kernelLocalType(valueType) {
+				return typeError(stmt.Start, "kernel local %q has unsupported type %s", stmt.Name, valueType)
+			}
+			declaredType = valueType
+		} else {
+			valueType = c.coerceNil(stmt.Value, valueType, declaredType)
+			if !ast.TypeEqual(valueType, declaredType) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s", valueType, declaredType)
+			}
 		}
-		c.info.Locals[fn][stmt.Name] = stmt.Type
-		locals.locals[stmt.Name] = localInfo{typ: stmt.Type, origin: OriginOwned}
+		c.info.Locals[fn][stmt.Name] = declaredType
+		locals.locals[stmt.Name] = localInfo{typ: declaredType, origin: OriginOwned}
+		return nil
+	case *ast.ConstStmt:
+		if stmt.Name == "_" {
+			return typeError(stmt.Start, "cannot declare constant named _")
+		}
+		if _, exists := locals.locals[stmt.Name]; exists {
+			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
+		}
+		if stmt.Type != nil && !kernelLocalType(stmt.Type) {
+			return typeError(stmt.Start, "kernel constant %q has unsupported type %s", stmt.Name, stmt.Type)
+		}
+		val, err := c.evalConstExpr(locals, stmt.Value, stmt.Type)
+		if err != nil {
+			return err
+		}
+		if stmt.Type != nil && !ast.TypeEqual(val.Type, stmt.Type) {
+			return typeError(stmt.Value.Pos(), "cannot assign %s to constant %q of type %s", val.Type, stmt.Name, stmt.Type)
+		}
+		if !kernelLocalType(val.Type) {
+			return typeError(stmt.Start, "kernel constant %q has unsupported type %s", stmt.Name, val.Type)
+		}
+		locals.locals[stmt.Name] = localInfo{
+			typ:      val.Type,
+			origin:   OriginOwned,
+			isConst:  true,
+			constVal: val,
+		}
 		return nil
 	case *ast.AssignStmt:
 		local, ok := locals.lookup(stmt.Name)
 		if !ok {
+			if _, isTopConst := c.consts[stmt.Name]; isTopConst {
+				return typeError(stmt.Start, "cannot assign to constant %q", stmt.Name)
+			}
 			return typeError(stmt.Start, "undefined variable %q", stmt.Name)
+		}
+		if local.isConst {
+			return typeError(stmt.Start, "cannot assign to constant %q", stmt.Name)
 		}
 		if _, isBuffer := local.typ.(*ast.GPUBufferType); isBuffer {
 			return typeError(stmt.Start, "cannot assign gpu.Buffer variable %q", stmt.Name)
@@ -1641,12 +1753,34 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 	case *ast.NilLiteral:
 		return nil, typeError(expr.Pos(), "nil is not supported in kernels")
 	case *ast.IdentExpr:
-		local, ok := locals.lookup(expr.Name)
-		if !ok {
-			return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
+		if local, ok := locals.lookup(expr.Name); ok {
+			if local.isConst {
+				c.info.ConstExprs[expr] = local.constVal
+			}
+			c.setExpr(expr, local.typ, local.origin)
+			return local.typ, nil
 		}
-		c.setExpr(expr, local.typ, local.origin)
-		return local.typ, nil
+		if val, ok := c.lookupConst(nil, expr); ok {
+			if !kernelLocalType(val.Type) {
+				return nil, typeError(expr.Start, "kernel constant %q has unsupported type %s", expr.Name, val.Type)
+			}
+			c.info.ConstExprs[expr] = val
+			c.setExpr(expr, val.Type, OriginOwned)
+			return val.Type, nil
+		}
+		return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
+	case *ast.FieldExpr:
+		if expr.ResolvedConst != "" {
+			if val, ok := c.consts[expr.ResolvedConst]; ok {
+				if !kernelLocalType(val.Type) {
+					return nil, typeError(expr.Start, "kernel constant %q has unsupported type %s", expr.Field, val.Type)
+				}
+				c.info.ConstExprs[expr] = val
+				c.setExpr(expr, val.Type, OriginOwned)
+				return val.Type, nil
+			}
+		}
+		return nil, typeError(expr.Pos(), "unsupported kernel expression %T", expr)
 	case *ast.ConvertExpr:
 		valType, err := c.checkKernelExpr(locals, expr.Value)
 		if err != nil {
@@ -1743,6 +1877,9 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 
 func (c *checker) checkLetValue(locals *scope, declared ast.Type, value ast.Expression) (ast.Type, error) {
 	if call, ok := value.(*ast.CallExpr); ok && call.Package == "gpu" && call.Callee == "alloc" {
+		if declared == nil {
+			return nil, typeError(call.Start, "gpu.alloc requires an explicit gpu.Buffer type")
+		}
 		buf, ok := declared.(*ast.GPUBufferType)
 		if !ok {
 			return nil, typeError(call.Start, "gpu.alloc result must be assigned to gpu.Buffer, got %s", declared)
@@ -1952,13 +2089,33 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 		c.setExpr(expr, expr.Type, OriginScratch)
 		return expr.Type, nil
 	case *ast.IdentExpr:
-		local, ok := locals.lookup(expr.Name)
-		if !ok {
-			return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
+		if local, ok := locals.lookup(expr.Name); ok {
+			if local.isConst {
+				c.info.ConstExprs[expr] = local.constVal
+			}
+			c.setExpr(expr, local.typ, local.origin)
+			return local.typ, nil
 		}
-		c.setExpr(expr, local.typ, local.origin)
-		return local.typ, nil
+		if val, ok := c.lookupConst(nil, expr); ok {
+			c.info.ConstExprs[expr] = val
+			c.setExpr(expr, val.Type, OriginOwned)
+			return val.Type, nil
+		}
+		return nil, typeError(expr.Start, "undefined variable %q", expr.Name)
 	case *ast.FieldExpr:
+		if expr.ResolvedConst != "" {
+			shadowed := false
+			if ident, ok := expr.Object.(*ast.IdentExpr); ok {
+				_, shadowed = locals.lookup(ident.Name)
+			}
+			if !shadowed {
+				if val, ok := c.consts[expr.ResolvedConst]; ok {
+					c.info.ConstExprs[expr] = val
+					c.setExpr(expr, val.Type, OriginOwned)
+					return val.Type, nil
+				}
+			}
+		}
 		objType, err := c.checkExpr(locals, expr.Object, false)
 		if err != nil {
 			return nil, err
@@ -2020,6 +2177,9 @@ func (c *checker) checkExpr(locals *scope, expr ast.Expression, allowPrint bool)
 			c.setExpr(expr, ptr.Elem, c.exprOrigin(expr.Operand))
 			return ptr.Elem, nil
 		case "&":
+			if _, isConstExpr := c.info.ConstExprs[expr.Operand]; isConstExpr {
+				return nil, typeError(expr.Operand.Pos(), "cannot take address of constant")
+			}
 			_, isStructLit := expr.Operand.(*ast.StructLiteral)
 			if !isStructLit && !c.isAddressable(expr.Operand) {
 				return nil, typeError(expr.Operand.Pos(), "cannot take address of non-addressable expression")

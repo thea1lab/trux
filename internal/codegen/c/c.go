@@ -51,6 +51,9 @@ func uint32Literal(value string) string {
 }
 
 func float32Literal(value string) string {
+	if strings.HasPrefix(value, "(") {
+		return value
+	}
 	return value + "f"
 }
 

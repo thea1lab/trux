@@ -64,6 +64,13 @@ type structInfo struct {
 	public       bool
 }
 
+type constInfo struct {
+	unit         *fileUnit
+	decl         *ast.ConstDecl
+	internalName string
+	public       bool
+}
+
 type packageKey struct {
 	dir  string
 	name string
@@ -74,11 +81,15 @@ type resolutionContext struct {
 	packageFuncs   map[packageKey]map[string]*functionInfo
 	structs        map[*fileUnit]map[string]*structInfo
 	packageStructs map[packageKey]map[string]*structInfo
+	consts         map[*fileUnit]map[string]*constInfo
+	packageConsts  map[packageKey]map[string]*constInfo
 	directImports  map[*fileUnit]map[string]importSet
 	privateDecls   map[string][]*functionInfo
 	publicDecls    map[string][]*functionInfo
 	privateStructs map[string][]*structInfo
 	publicStructs  map[string][]*structInfo
+	privateConsts  map[string][]*constInfo
+	publicConsts   map[string][]*constInfo
 }
 
 type importSet struct {
@@ -132,6 +143,7 @@ func load(entryPath string, sources map[string]string, includeTestEntries bool) 
 	program := &ast.Program{PackageName: entry.program.PackageName}
 	for _, unit := range l.order {
 		program.Imports = append(program.Imports, unit.program.Imports...)
+		program.Consts = append(program.Consts, unit.program.Consts...)
 		program.Structs = append(program.Structs, unit.program.Structs...)
 		program.Functions = append(program.Functions, unit.program.Functions...)
 	}
@@ -373,24 +385,64 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 		packageFuncs:   map[packageKey]map[string]*functionInfo{},
 		structs:        map[*fileUnit]map[string]*structInfo{},
 		packageStructs: map[packageKey]map[string]*structInfo{},
+		consts:         map[*fileUnit]map[string]*constInfo{},
+		packageConsts:  map[packageKey]map[string]*constInfo{},
 		directImports:  map[*fileUnit]map[string]importSet{},
 		privateDecls:   map[string][]*functionInfo{},
 		publicDecls:    map[string][]*functionInfo{},
 		privateStructs: map[string][]*structInfo{},
 		publicStructs:  map[string][]*structInfo{},
+		privateConsts:  map[string][]*constInfo{},
+		publicConsts:   map[string][]*constInfo{},
 	}
 
 	for _, unit := range l.order {
 		seenInFile := map[string]*ast.FuncDecl{}
 		seenStructsInFile := map[string]*ast.StructDecl{}
+		seenConstsInFile := map[string]*ast.ConstDecl{}
 		ctx.funcs[unit] = map[string]*functionInfo{}
 		ctx.structs[unit] = map[string]*structInfo{}
+		ctx.consts[unit] = map[string]*constInfo{}
 		key := unit.packageKey()
 		if ctx.packageFuncs[key] == nil {
 			ctx.packageFuncs[key] = map[string]*functionInfo{}
 		}
 		if ctx.packageStructs[key] == nil {
 			ctx.packageStructs[key] = map[string]*structInfo{}
+		}
+		if ctx.packageConsts[key] == nil {
+			ctx.packageConsts[key] = map[string]*constInfo{}
+		}
+
+		for _, cDecl := range unit.program.Consts {
+			if strings.HasPrefix(cDecl.Name, internalPrefix) {
+				return l.errorInUnit(unit, cDecl.Pos, "constant name %q uses reserved compiler prefix %q", cDecl.Name, internalPrefix)
+			}
+			if previous := seenConstsInFile[cDecl.Name]; previous != nil {
+				return l.errorInUnit(unit, cDecl.Pos, "duplicate constant %q in %s", cDecl.Name, unit.path)
+			}
+			seenConstsInFile[cDecl.Name] = cDecl
+
+			internalName := cDecl.Name
+			if needsHygiene {
+				internalName = fmt.Sprintf("%smod_%d_%s", internalPrefix, unit.index, cDecl.Name)
+			}
+			info := &constInfo{
+				unit:         unit,
+				decl:         cDecl,
+				internalName: internalName,
+				public:       cDecl.Public,
+			}
+			ctx.consts[unit][cDecl.Name] = info
+			if previous := ctx.packageConsts[key][cDecl.Name]; previous != nil {
+				return l.errorInUnit(unit, cDecl.Pos, "package %q defines constant %q in both %s and %s", key.name, cDecl.Name, previous.decl.Pos.File, info.decl.Pos.File)
+			}
+			ctx.packageConsts[key][cDecl.Name] = info
+			if cDecl.Public {
+				ctx.publicConsts[cDecl.Name] = append(ctx.publicConsts[cDecl.Name], info)
+			} else {
+				ctx.privateConsts[cDecl.Name] = append(ctx.privateConsts[cDecl.Name], info)
+			}
 		}
 
 		for _, st := range unit.program.Structs {
@@ -495,6 +547,19 @@ func (l *loader) validateAndMerge(entry *fileUnit) error {
 	}
 
 	for _, unit := range l.order {
+		for _, cDecl := range unit.program.Consts {
+			if cDecl.Type != nil {
+				if err := l.rewriteType(unit, cDecl.Pos, cDecl.Type, ctx); err != nil {
+					return err
+				}
+			}
+			if err := l.rewriteExprCalls(unit, cDecl.Value, ctx); err != nil {
+				return err
+			}
+			if info := ctx.consts[unit][cDecl.Name]; info != nil && info.internalName != cDecl.Name {
+				cDecl.InternalName = info.internalName
+			}
+		}
 		for _, st := range unit.program.Structs {
 			for i := range st.Fields {
 				if err := l.rewriteType(unit, st.Fields[i].Pos, st.Fields[i].Type, ctx); err != nil {
@@ -535,6 +600,7 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 
 	seen := map[string]*functionInfo{}
 	seenStructs := map[string]*structInfo{}
+	seenConsts := map[string]*constInfo{}
 	seenPackages := map[packageKey]struct{}{}
 	for _, ref := range set.refs {
 		key := ref.unit.packageKey()
@@ -559,6 +625,15 @@ func (l *loader) validateDirectImportSet(unit *fileUnit, packageName string, set
 				return l.errorInUnit(unit, ref.decl.Pos, "package %q exports struct %q from both %s and %s", packageName, name, previous.decl.Pos.File, info.decl.Pos.File)
 			}
 			seenStructs[name] = info
+		}
+		for name, info := range ctx.packageConsts[key] {
+			if !info.public {
+				continue
+			}
+			if previous := seenConsts[name]; previous != nil {
+				return l.errorInUnit(unit, ref.decl.Pos, "package %q exports constant %q from both %s and %s", packageName, name, previous.decl.Pos.File, info.decl.Pos.File)
+			}
+			seenConsts[name] = info
 		}
 	}
 
@@ -736,6 +811,13 @@ func (l *loader) rewriteStmtCalls(unit *fileUnit, stmt ast.Statement, ctx resolu
 			}
 		}
 		return l.rewriteExprCalls(unit, stmt.Value, ctx)
+	case *ast.ConstStmt:
+		if stmt.Type != nil {
+			if err := l.rewriteType(unit, stmt.Start, stmt.Type, ctx); err != nil {
+				return err
+			}
+		}
+		return l.rewriteExprCalls(unit, stmt.Value, ctx)
 	case *ast.ReturnStmt:
 		values := stmt.Values
 		if len(values) == 0 && stmt.Value != nil {
@@ -853,6 +935,24 @@ func (l *loader) rewriteExprCalls(unit *fileUnit, expr ast.Expression, ctx resol
 						return nil
 					}
 				}
+				var privateConst *constInfo
+				for _, ref := range set.refs {
+					info := ctx.packageConsts[ref.unit.packageKey()][expr.Field]
+					if info == nil {
+						continue
+					}
+					if !info.public {
+						if privateConst == nil {
+							privateConst = info
+						}
+						continue
+					}
+					expr.ResolvedConst = info.internalName
+					return nil
+				}
+				if privateConst != nil {
+					return l.errorInUnit(unit, expr.Start, "cannot use private constant %q from %s; it is declared in %s", ident.Name+"."+expr.Field, unit.path, privateConst.decl.Pos.File)
+				}
 				return l.errorInUnit(unit, expr.Start, "undefined or unexported member %q in package %q", expr.Field, ident.Name)
 			}
 		}
@@ -928,6 +1028,14 @@ func (l *loader) rewriteExprCalls(unit *fileUnit, expr ast.Expression, ctx resol
 				}
 			}
 			return l.errorInUnit(unit, expr.Start, "undefined or unexported member %q in package %q", expr.Name, expr.Package)
+		}
+		if info := ctx.consts[unit][expr.Name]; info != nil {
+			expr.ResolvedConst = info.internalName
+			return nil
+		}
+		if info := ctx.packageConsts[unit.packageKey()][expr.Name]; info != nil {
+			expr.ResolvedConst = info.internalName
+			return nil
 		}
 		if info := ctx.funcs[unit][expr.Name]; info != nil {
 			expr.Name = info.internalName

@@ -20,7 +20,15 @@ func (c *checker) checkFunction(fn *ast.FuncDecl) error {
 	if c.info.Locals[fn] != nil {
 		return nil
 	}
-	child := &checker{info: c.info, functions: c.functions, summaries: c.summaries, calls: c.calls}
+	child := &checker{
+		info:       c.info,
+		functions:  c.functions,
+		constDecls: c.constDecls,
+		consts:     c.consts,
+		constState: c.constState,
+		summaries:  c.summaries,
+		calls:      c.calls,
+	}
 	if err := child.checkFunc(fn); err != nil {
 		return err
 	}

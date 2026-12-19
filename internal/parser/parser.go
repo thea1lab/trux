@@ -74,6 +74,14 @@ func (p *Parser) parseProgram() (*ast.Program, error) {
 		if p.check(token.Import) {
 			return nil, p.errorf(p.current(), "imports must appear after package and before functions")
 		}
+		if p.check(token.Const) || (p.check(token.Pub) && p.peek(1).Type == token.Const) {
+			cDecl, err := p.parseConstDecl()
+			if err != nil {
+				return nil, err
+			}
+			program.Consts = append(program.Consts, cDecl)
+			continue
+		}
 		if p.check(token.TypeKw) || (p.check(token.Pub) && p.peek(1).Type == token.TypeKw) {
 			st, err := p.parseStructDecl()
 			if err != nil {
@@ -90,6 +98,54 @@ func (p *Parser) parseProgram() (*ast.Program, error) {
 	}
 
 	return program, nil
+}
+
+func (p *Parser) parseConstDecl() (*ast.ConstDecl, error) {
+	public := false
+	start := p.current()
+	if p.match(token.Pub) {
+		public = true
+		if _, err := p.expect(token.Const); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		start, err = p.expect(token.Const)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	name, err := p.expect(token.Ident)
+	if err != nil {
+		return nil, err
+	}
+
+	var typ ast.Type
+	if !p.check(token.Assign) {
+		typ, err = p.parseType()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err := p.expect(token.Assign); err != nil {
+		return nil, err
+	}
+
+	value, err := p.parseExpression(0)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.ConstDecl{
+		Pos:     start.Pos,
+		NamePos: name.Pos,
+		Name:    name.Lexeme,
+		Public:  public,
+		Type:    typ,
+		Value:   value,
+	}, nil
 }
 
 func (p *Parser) parseStructDecl() (*ast.StructDecl, error) {
@@ -431,6 +487,8 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 	switch {
 	case p.check(token.Let):
 		return p.parseLetStmt()
+	case p.check(token.Const):
+		return p.parseConstStmt()
 	case p.check(token.Return):
 		return p.parseReturnStmt()
 	case p.check(token.If):
@@ -476,7 +534,7 @@ func (p *Parser) parseLetStmt() (ast.Statement, error) {
 		}
 
 		var typ ast.Type
-		if name.Lexeme == "_" && (p.check(token.Comma) || p.check(token.Assign)) {
+		if p.check(token.Comma) || p.check(token.Assign) {
 			typ = nil
 		} else {
 			typ, err = p.parseType()
@@ -513,6 +571,43 @@ func (p *Parser) parseLetStmt() (ast.Statement, error) {
 		Type:     first.Type,
 		Bindings: bindings,
 		Value:    value,
+	}, nil
+}
+
+func (p *Parser) parseConstStmt() (ast.Statement, error) {
+	start, err := p.expect(token.Const)
+	if err != nil {
+		return nil, err
+	}
+
+	name, err := p.expect(token.Ident)
+	if err != nil {
+		return nil, err
+	}
+
+	var typ ast.Type
+	if !p.check(token.Assign) {
+		typ, err = p.parseType()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err := p.expect(token.Assign); err != nil {
+		return nil, err
+	}
+
+	value, err := p.parseExpression(0)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.ConstStmt{
+		Start:   start.Pos,
+		NamePos: name.Pos,
+		Name:    name.Lexeme,
+		Type:    typ,
+		Value:   value,
 	}, nil
 }
 

@@ -18,6 +18,7 @@ const (
 	Func       Type = "FUNC"
 	Return     Type = "RETURN"
 	Let        Type = "LET"
+	Const      Type = "CONST"
 	Mut        Type = "MUT"
 	If         Type = "IF"
 	Else       Type = "ELSE"
@@ -100,6 +101,7 @@ var keywords = map[string]Type{
 	"func":     Func,
 	"return":   Return,
 	"let":      Let,
+	"const":    Const,
 	"mut":      Mut,
 	"if":       If,
 	"else":     Else,
