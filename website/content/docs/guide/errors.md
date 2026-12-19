@@ -70,6 +70,19 @@ let _, err error = divide(10, 0)
 
 Standard library file and IO operations (`io.readFile`, `io.writeFile`, `csv.read`, `csv.write`, `image.readPpm`, `image.writePpm`) all return `error` values.
 
+## Returning errors with try
+
+Use `try` when the caller should handle the error. In this example,
+`score` can fail while converting the input to an integer or while
+checking that the score is nonnegative.
+
+{{< include "examples/try.tx" "trux" >}}
+
+Both paths print the deferred message before the caller sees the result.
+On failure, `score` returns zero and the original error. Use an explicit
+`if err != nil` when you want to recover, add context or choose a different
+fallback. See the [return rules](/docs/design-notes/specs/#propagating-an-error).
+
 ## Runtime errors {#runtime-errors}
 
 The verifier rejects possible arithmetic traps, out-of-bounds access and failed assertions before native execution. The examples below show the current compiler diagnostics. Runtime checks remain in generated code.

@@ -249,7 +249,7 @@ func (c *checker) run() {
 		env = append(env, binding{p.Name, c.domain(p.Type, i+1)})
 	}
 	_, recordResult := c.fn.ReturnType.(*ast.StructType)
-	if _, ptr := c.fn.ReturnType.(*ast.PointerType); !ptr && !recordResult && !collectionType(c.fn.ReturnType) {
+	if _, ptr := c.fn.ReturnType.(*ast.PointerType); !ptr && !recordResult && !errorPair(c.fn.ReturnType) && !collectionType(c.fn.ReturnType) {
 		c.domain(c.fn.ReturnType, 0)
 	}
 	hasPre := false
@@ -589,14 +589,15 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			c.Pos = t.Pos
 			var v value
 			if tup, ok := c.fn.ReturnType.(*ast.TupleType); ok {
-				if len(tup.Types) != 2 || !intList(tup.Types[0]) || !intList(tup.Types[1]) {
-					c.stop("expected a pair of integer lists")
+				lists := len(tup.Types) == 2 && intList(tup.Types[0]) && intList(tup.Types[1])
+				if !lists && !errorPair(tup) {
+					c.stop("expected a pair of integer lists or a scalar and error")
 				}
 				if len(t.Values) == 2 {
 					v.pair = &[2]value{}
 					for i, e := range t.Values {
 						v.pair[i] = c.eval(s, e)
-						v.pair[i].listHandle = true
+						v.pair[i].listHandle = lists
 					}
 				} else if call, ok := t.Value.(*ir.CallExpr); ok {
 					v = c.call(s, call)

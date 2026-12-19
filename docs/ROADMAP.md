@@ -340,7 +340,10 @@ The [C adapter interface](SPECS.md#native-c-adapters) passes scalars by value an
 
 [Function values](SPECS.md#function-values) let one [score counter](../examples/callbacks.tx) apply two grading policies. [Tests](../cmd/trux/callback_test.go) cover imported functions, deferred calls, signature mismatches and callback preconditions.
 
-- [ ] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.
+- [x] APP-05. Simplify error propagation while preserving explicit error handling and deferred cleanup.
+
+[Explicit propagation](SPECS.md#propagating-an-error) handles both fallible values and error-only calls. The [score example](../examples/try.tx) verifies its failure result. [Tests](../cmd/trux/try_test.go) check early returns, cleanup order and invalid contracts.
+
 - [ ] APP-06. Define package manifests, dependency resolution and recursive directory packages.
 - [ ] APP-07. Add separate compilation and test incremental rebuilds across packages.
 

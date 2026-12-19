@@ -588,6 +588,24 @@ errors.message(err error) string
 - `errors.new(msg)` allocates a new error value with the given message.
 - `errors.message(err)` returns the error message string (or `""` if `nil`).
 
+### Propagating an error
+
+Use `let n = try read()` when the call returns a value and an error.
+Use `try validate(n)` when the call returns only an error. Each form
+evaluates the call once. Success continues with the next statement.
+
+A non-nil error returns immediately from the enclosing function. For an
+`error` result the function returns that error. For `(T, error)` it returns
+the zero value of `T` and the same error. The zero value is 0 for a number,
+`false` for a boolean and `""` for a string. Other return shapes require
+an explicit error check. All active defers run in reverse order.
+
+Propagation is a statement or a single binding initializer. It cannot
+appear inside an expression or a loop header. The parser expands it into
+an ordinary binding, conditional and return before verification.
+Contracts can compare errors with `nil` and refer to both parts of a pair
+as `result0` and `result1`.
+
 ### Multiple Return Values
 
 Functions can return multiple values using parenthesized return types in their signature:

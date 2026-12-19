@@ -71,6 +71,8 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 	var typ ast.Type
 	var err error
 	switch e := expr.(type) {
+	case *ast.NilLiteral:
+		typ = ast.ErrorType
 	case *ast.StringLiteral:
 		typ = ast.StringType
 	case *ast.FloatLiteral:
@@ -413,8 +415,8 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 	_, seq := ast.ElementType(typ)
 	_, dict := typ.(*ast.MapType)
 	_, enumTyp := typ.(*ast.EnumType)
-	if typ != ast.FloatType && typ != ast.IntType && typ != ast.BoolType && typ != ast.StringType && !enumTyp && !(depth > 0 && (ptr || seq || dict)) {
-		return nil, typeError(expr.Pos(), "contracts support int, float, bool, string, and enum, got %s", typ)
+	if typ != ast.ErrorType && typ != ast.FloatType && typ != ast.IntType && typ != ast.BoolType && typ != ast.StringType && !enumTyp && !(depth > 0 && (ptr || seq || dict)) {
+		return nil, typeError(expr.Pos(), "contracts support int, float, bool, string, error, and enum, got %s", typ)
 	}
 	c.setExpr(expr, typ, OriginOwned)
 	return typ, nil

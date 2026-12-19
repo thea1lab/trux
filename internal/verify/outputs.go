@@ -11,7 +11,7 @@ import (
 // For several simultaneous outputs require disjoint slots and fixed
 // collection lengths. Unsupported input state stays opaque until overwritten.
 func fixedOutputs(f *ir.Func) bool {
-	if _, ok := f.ReturnType.(*ast.TupleType); ok {
+	if _, ok := f.ReturnType.(*ast.TupleType); ok && !errorPair(f.ReturnType) {
 		return true
 	}
 	for i, p := range f.Params {

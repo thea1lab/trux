@@ -392,6 +392,15 @@ func (c *checker) popList(s scope, x *ir.PopExpr) value {
 	return removed
 }
 
+func errorPair(t ast.Type) bool {
+	pair, ok := t.(*ast.TupleType)
+	if !ok || len(pair.Types) != 2 || pair.Types[1] != ast.ErrorType {
+		return false
+	}
+	t = pair.Types[0]
+	return ast.IsNumericType(t) || t == ast.BoolType || t == ast.StringType
+}
+
 func needsBody(f *ir.Func) bool {
 	if _, tuple := f.ReturnType.(*ast.TupleType); tuple {
 		return true
@@ -410,7 +419,7 @@ func needsBody(f *ir.Func) bool {
 			return true
 		}
 	}
-	return collectionType(f.ReturnType) || f.ReturnType == ast.StringType
+	return collectionType(f.ReturnType) || f.ReturnType == ast.StringType || f.ReturnType == ast.ErrorType
 }
 
 // After the general proof, re-evaluate pure callees with the caller's
@@ -431,6 +440,10 @@ func (c *checker) specialize(f *ir.Func, args scope) value {
 	c.fieldID = inner.fieldID + len(f.Params)
 	result := inner.returns[0]
 	for _, v := range inner.returns[1:] {
+		if errorPair(f.ReturnType) && result.pair != nil && v.pair != nil {
+			result.pair = &[2]value{join(result.pair[0], v.pair[0]), join(result.pair[1], v.pair[1])}
+			continue
+		}
 		if result.pair != nil || result.ref != nil || result.heap || result.mem != nil || result.dict != nil {
 			c.stop("multiple collection returns")
 		}

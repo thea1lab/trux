@@ -371,6 +371,7 @@ type Statement interface {
 }
 
 type LetBinding struct {
+	Synthetic bool `json:",omitempty"`
 	Pos  token.Position
 	Name string
 	Type Type

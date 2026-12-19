@@ -362,7 +362,7 @@ func addLetBindings(locals map[string]localDefinition, stmt *ast.LetStmt, uri st
 
 func addBindings(locals map[string]localDefinition, bindings []ast.LetBinding, uri string) {
 	for _, binding := range bindings {
-		if binding.Name == "_" {
+		if binding.Synthetic || binding.Name == "_" {
 			continue
 		}
 		locals[binding.Name] = localDefinition{Name: binding.Name, URI: uri, Pos: binding.Pos, Type: binding.Type}

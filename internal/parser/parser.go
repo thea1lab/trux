@@ -20,6 +20,8 @@ func (e *ParseError) Error() string {
 }
 
 type Parser struct {
+	returnType ast.Type
+	tryNames map[string]bool
 	typeParams        map[string]bool
 	tokens            []token.Token
 	pos               int
@@ -420,6 +422,7 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 		}
 		contracts = append(contracts, ast.Contract{Pos: keyword.Pos, Kind: keyword.Lexeme, Condition: cond})
 	}
+	p.returnType = returnType
 	body, err := p.parseBlock()
 	if err != nil {
 		return nil, err
@@ -642,11 +645,11 @@ func (p *Parser) parseBlock() (ast.Block, error) {
 
 	block := ast.Block{Start: start.Pos}
 	for !p.check(token.RBrace) && !p.check(token.EOF) {
-		stmt, err := p.parseStatement()
+		stmts, err := p.parseStatements()
 		if err != nil {
 			return ast.Block{}, err
 		}
-		block.Statements = append(block.Statements, stmt)
+		block.Statements = append(block.Statements, stmts...)
 	}
 
 	end, err := p.expect(token.RBrace)
@@ -660,8 +663,6 @@ func (p *Parser) parseBlock() (ast.Block, error) {
 
 func (p *Parser) parseStatement() (ast.Statement, error) {
 	switch {
-	case p.check(token.Let):
-		return p.parseLetStmt()
 	case p.check(token.Const):
 		return p.parseConstStmt()
 	case p.check(token.Return):
@@ -758,11 +759,11 @@ func (p *Parser) parseSwitchStmt() (ast.Statement, error) {
 			}
 			body := ast.Block{Start: colon.Pos}
 			for !p.check(token.Case) && !p.check(token.Default) && !p.check(token.RBrace) && !p.check(token.EOF) {
-				stmt, err := p.parseStatement()
+				stmts, err := p.parseStatements()
 				if err != nil {
 					return nil, err
 				}
-				body.Statements = append(body.Statements, stmt)
+				body.Statements = append(body.Statements, stmts...)
 			}
 			body.End = p.current().Pos
 			cases = append(cases, ast.SwitchCase{
@@ -778,11 +779,11 @@ func (p *Parser) parseSwitchStmt() (ast.Statement, error) {
 			}
 			body := ast.Block{Start: colon.Pos}
 			for !p.check(token.Case) && !p.check(token.Default) && !p.check(token.RBrace) && !p.check(token.EOF) {
-				stmt, err := p.parseStatement()
+				stmts, err := p.parseStatements()
 				if err != nil {
 					return nil, err
 				}
-				body.Statements = append(body.Statements, stmt)
+				body.Statements = append(body.Statements, stmts...)
 			}
 			body.End = p.current().Pos
 			cases = append(cases, ast.SwitchCase{
@@ -806,7 +807,7 @@ func (p *Parser) parseSwitchStmt() (ast.Statement, error) {
 	}, nil
 }
 
-func (p *Parser) parseLetStmt() (ast.Statement, error) {
+func (p *Parser) parseLetStmt(propagate *token.Token) (ast.Statement, error) {
 	start, err := p.expect(token.Let)
 	if err != nil {
 		return nil, err
@@ -844,6 +845,9 @@ func (p *Parser) parseLetStmt() (ast.Statement, error) {
 		return nil, err
 	}
 
+	if propagate != nil && p.isTry() {
+		*propagate = p.advance()
+	}
 	value, err := p.parseExpression(0)
 	if err != nil {
 		return nil, err
@@ -1161,7 +1165,7 @@ func (p *Parser) parseForInitStmt() (ast.Statement, error) {
 		return nil, nil
 	}
 	if p.check(token.Let) {
-		return p.parseLetStmt()
+		return p.parseLetStmt(nil)
 	}
 	return p.parseAssignOrExprStmt()
 }

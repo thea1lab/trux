@@ -1,0 +1,36 @@
+package main
+
+import "errors"
+import "strconv"
+
+func validate(n int) error
+  ensures (result == nil) == (n >= 0)
+{
+  if n < 0 {
+    return errors.new("negative score")
+  }
+  return nil
+}
+
+func score(text string) (int, error)
+  ensures result1 == nil || result0 == 0
+{
+  defer print("finished ", text)
+  let n int = try strconv.parseInt(text)
+  try validate(n)
+  return n, nil
+}
+
+func main() int
+  ensures result == 0
+{
+  let n, err = score("75")
+  if err == nil {
+    print(n)
+  }
+  let _, invalid = score("-1")
+  if invalid != nil {
+    print(invalid)
+  }
+  return 0
+}
