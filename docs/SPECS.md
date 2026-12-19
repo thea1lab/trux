@@ -386,6 +386,7 @@ let
 assignment
 indexed assignment
 return
+defer call(...)
 if / else if / else
 switch / case / default
 for
@@ -468,6 +469,17 @@ Missing-case rules:
 - **Non-enum switches (`int`, `int32`, `uint8`, `uint32`, `bool`, `string`)** do not require `default:`. If no case matches and there is no `default:`, control continues after the `switch`.
 - Duplicate constant case values and duplicate `default:` clauses are compile-time errors.
 - Exhaustive switches (any `switch` with `default:`, an enum `switch` covering all variants, or a `bool` `switch` covering both `true` and `false`) satisfy return-path analysis when every branch returns.
+
+### Deferred cleanup (`defer`)
+
+`defer call(args...)` schedules a function, builtin, or standard library call to run when the enclosing host function returns. `defer` requires a call expression and is not permitted inside GPU kernels. Any return value (including `error` or tuples) from a deferred call is discarded.
+
+Execution and ordering rules:
+
+- **Argument evaluation:** Arguments to `defer` are evaluated immediately when the `defer` statement executes and stored in the function frame. Later mutations to local variables do not alter captured argument values.
+- **LIFO ordering:** Registered deferred calls run in strict last-in, first-out (LIFO) order when the enclosing function returns. Only `defer` statements actually reached on the taken control-flow path run. If a `defer` executes inside a loop, each executed iteration registers an entry and all entries run in LIFO order when the function returns.
+- **Early returns and error values:** When any `return` statement executes (including early returns and functions returning a non-nil `error`), Trux first evaluates the return expression(s) and copies returned dynamic values into the caller's result arena, then runs all registered deferred calls in LIFO order while the function's frame arena is still live, and finally releases the function frame and returns the saved result.
+- **Fatal runtime traps:** Runtime errors (`assert` failure, out-of-bounds access, integer overflow) terminate the process immediately via `rt_runtime_fail` without running deferred calls.
 
 `print` supports one or more scalar arguments:
 

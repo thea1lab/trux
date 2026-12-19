@@ -207,6 +207,14 @@ type ContinueStmt struct {
 
 func (*ContinueStmt) stmtNode() {}
 
+type DeferStmt struct {
+	Pos    token.Position
+	Args   []Expr
+	Action Stmt
+}
+
+func (*DeferStmt) stmtNode() {}
+
 type PrintStmt struct {
 	Args  []Expr
 	Pos   token.Position
@@ -451,6 +459,19 @@ func (e *IdentExpr) Type() ast.Type { return e.Typ }
 func (e *IdentExpr) Ownership() types.Origin { return e.Origin }
 
 func (*IdentExpr) exprNode() {}
+
+type DeferArgExpr struct {
+	DeferID int `json:",omitempty"`
+	Index   int
+	Typ     ast.Type
+	Origin  types.Origin
+}
+
+func (e *DeferArgExpr) Type() ast.Type { return e.Typ }
+
+func (e *DeferArgExpr) Ownership() types.Origin { return e.Origin }
+
+func (*DeferArgExpr) exprNode() {}
 
 type IntLiteral struct {
 	Value  string
@@ -1696,6 +1717,16 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 		return &BreakStmt{Pos: stmt.Pos()}, nil
 	case *ast.ContinueStmt:
 		return &ContinueStmt{Pos: stmt.Pos()}, nil
+	case *ast.DeferStmt:
+		action, err := b.buildStmt(&ast.ExprStmt{Expr: stmt.Call})
+		if err != nil {
+			return nil, err
+		}
+		args, err := extractDeferArgs(action)
+		if err != nil {
+			return nil, err
+		}
+		return &DeferStmt{Pos: stmt.Pos(), Args: args, Action: action}, nil
 	case *ast.ExprStmt:
 		if call, ok := stmt.Expr.(*ast.CallExpr); ok {
 			if _, ok := b.info.AssertCalls[call]; ok {

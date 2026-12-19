@@ -249,6 +249,8 @@ func TestMemoryBackedges(t *testing.T) {
 		{"enum switch multi case", "type Color enum { Red, Green, Blue }\nfunc warm(c Color) bool ensures result==(c==Color.Red || c==Color.Blue) {switch c { case Color.Red, Color.Blue: return true case Color.Green: return false }}", ""},
 		{"int switch default", "func classify(x int) int ensures result>=0 && result<=2 {switch x { case 0, 1: return 1 case 2: return 2 default: return 0 }}", ""},
 		{"int switch falloff disproven", "func bad(x int) int ensures result==1 {let out = 0 switch x { case 1: out = 1 } return out}", "ensures"},
+		{"defer lifo and arg capture", "func rec(mut log list[int], early bool) int requires len(log)==0 ensures result==0 {let v=10 defer append(log,v) v=20 if early {return 0} defer append(log,v) return 0}\nfunc f() int ensures result==30 {let a=list[int]{} let _=rec(a,false) assert(len(a)==2 && a[0]==20 && a[1]==10, \"lifo\") return a[0]+a[1]}", ""},
+		{"defer early return skips later", "func rec(mut log list[int], early bool) int requires len(log)==0 ensures result==0 {defer append(log,1) if early {return 0} defer append(log,2) return 0}\nfunc f() int ensures result==1 {let a=list[int]{} let _=rec(a,true) assert(len(a)==1 && a[0]==1, \"early\") return a[0]}", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := Check(fixture(t, tc.src), DefaultLimit)

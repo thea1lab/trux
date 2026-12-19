@@ -179,6 +179,8 @@ func (c *checker) normalizeStmtTypes(stmt ast.Statement) {
 		c.normalizeBlockTypes(s.Body.Statements)
 	case *ast.ExprStmt:
 		c.normalizeExprTypes(s.Expr)
+	case *ast.DeferStmt:
+		c.normalizeExprTypes(s.Call)
 	}
 }
 

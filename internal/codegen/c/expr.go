@@ -1010,6 +1010,8 @@ func emitExpr(expr ir.Expr, targetArena string) (string, error) {
 	switch expr := expr.(type) {
 	case *ir.IdentExpr:
 		return localValue(expr.Name, expr.Local), nil
+	case *ir.DeferArgExpr:
+		return fmt.Sprintf("trux_dn->args.d%d.a%d", expr.DeferID, expr.Index), nil
 	case *ir.IntLiteral:
 		return emitTypedIntLiteral(expr.Type(), expr.Value), nil
 	case *ir.FloatLiteral:

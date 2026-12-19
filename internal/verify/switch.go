@@ -32,7 +32,9 @@ func (c *checker) execSwitch(s scope, t *ir.SwitchStmt) bool {
 	covered := map[int64]bool{}
 
 	remLive := true
+	baseDefers := slices.Clone(c.defers)
 	var exits []scope
+	var exitDefers [][]deferredEntry
 	var defaultCase *ir.SwitchCase
 
 	for idx := range t.Cases {
@@ -50,8 +52,10 @@ func (c *checker) execSwitch(s scope, t *ir.SwitchStmt) bool {
 			takeYes, takeNo := c.assume(yes, eq, true), c.assume(no, eq, false)
 			if takeYes {
 				c.Pos = sc.Pos
+				c.defers = slices.Clone(baseDefers)
 				if c.block(yes, sc.Body) {
 					exits = append(exits, slices.Clone(yes[:len(s)]))
+					exitDefers = append(exitDefers, slices.Clone(c.defers))
 				}
 			}
 			rem = no
@@ -88,20 +92,25 @@ func (c *checker) execSwitch(s scope, t *ir.SwitchStmt) bool {
 	if defaultCase != nil {
 		if remLive {
 			c.Pos = defaultCase.Pos
+			c.defers = slices.Clone(baseDefers)
 			if c.block(rem, defaultCase.Body) {
 				exits = append(exits, slices.Clone(rem[:len(s)]))
+				exitDefers = append(exitDefers, slices.Clone(c.defers))
 			}
 		}
 	} else if remLive {
 		exits = append(exits, slices.Clone(rem[:len(s)]))
+		exitDefers = append(exitDefers, slices.Clone(baseDefers))
 	}
 
 	if len(exits) == 0 {
+		c.defers = baseDefers
 		return false
 	}
 	copy(s, exits[0])
 	for _, ex := range exits[1:] {
 		c.merge(s, slices.Clone(s), ex)
 	}
+	c.mergeDefers(baseDefers, exitDefers)
 	return true
 }

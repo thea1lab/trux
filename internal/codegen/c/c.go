@@ -69,6 +69,7 @@ type funcEmitter struct {
 	marks         int
 	scratch       string
 	memory        *ir.FuncMemoryPlan
+	deferIDs      map[*ir.DeferStmt]int
 }
 
 func (e *funcEmitter) pushLoop() string {
@@ -299,12 +300,19 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 		scratch = frameArena
 	}
 	fmt.Fprintf(out, "    %s trux_return_value;\n", returnType)
+	var defers []*ir.DeferStmt
+	deferIDs := map[*ir.DeferStmt]int{}
+	collectDefers(fn.Body, &defers, deferIDs)
+	if err := emitDeferPrologue(out, defers); err != nil {
+		return err
+	}
 	emitter := &funcEmitter{
-		program: program,
-		opts:    opts,
-		fn:      fn,
-		scratch: scratch,
-		memory:  plan,
+		program:  program,
+		opts:     opts,
+		fn:       fn,
+		scratch:  scratch,
+		memory:   plan,
+		deferIDs: deferIDs,
 	}
 	var body bytes.Buffer
 	for _, stmt := range fn.Body {
@@ -322,6 +330,9 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 	fmt.Fprint(out, emitted)
 	fmt.Fprintln(out, "    rt_runtime_fail(\"missing return\");")
 	fmt.Fprintln(out, "trux_return:")
+	if err := emitter.emitDeferCleanup(out, defers, opts); err != nil {
+		return err
+	}
 	if needsFrame {
 		fmt.Fprintln(out, "    rt_arena_deinit(&trux_frame);")
 	}
@@ -1089,6 +1100,10 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		fmt.Fprintf(out, "%sbreak;\n", indent)
 	case *ir.ContinueStmt:
 		fmt.Fprintf(out, "%sgoto %s;\n", indent, e.loops[len(e.loops)-1])
+	case *ir.DeferStmt:
+		if err := e.emitDeferPush(out, stmt, indent); err != nil {
+			return err
+		}
 	case *ir.PrintStmt:
 		if len(stmt.Args) != len(stmt.Types) {
 			return fmt.Errorf("print arg/type count mismatch")
@@ -1548,6 +1563,8 @@ func stmtPos(stmt ir.Stmt) token.Position {
 	case *ir.BreakStmt:
 		return stmt.Pos
 	case *ir.ContinueStmt:
+		return stmt.Pos
+	case *ir.DeferStmt:
 		return stmt.Pos
 	case *ir.PrintStmt:
 		return stmt.Pos

@@ -25,6 +25,7 @@ const (
 	For         Type = "FOR"
 	Break       Type = "BREAK"
 	Continue    Type = "CONTINUE"
+	Defer       Type = "DEFER"
 	IntType     Type = "INT_TYPE"
 	Int64Type   Type = "INT64_TYPE"
 	Int32Type   Type = "INT32_TYPE"
@@ -122,6 +123,7 @@ var keywords = map[string]Type{
 	"for":      For,
 	"break":    Break,
 	"continue": Continue,
+	"defer":    Defer,
 	"int":      IntType,
 	"int64":    Int64Type,
 	"int32":    Int32Type,

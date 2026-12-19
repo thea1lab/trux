@@ -403,6 +403,15 @@ func (s *ContinueStmt) Pos() token.Position { return s.Start }
 
 func (*ContinueStmt) statementNode() {}
 
+type DeferStmt struct {
+	Start token.Position
+	Call  *CallExpr
+}
+
+func (s *DeferStmt) Pos() token.Position { return s.Start }
+
+func (*DeferStmt) statementNode() {}
+
 type AssignTarget struct {
 	Pos  token.Position
 	Name string

@@ -1599,6 +1599,11 @@ func (c *checker) checkStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement)
 		c.noteLoopJump(true)
 		c.reachesEnd = false
 		return nil
+	case *ast.DeferStmt:
+		if _, err := c.checkExpr(locals, stmt.Call, true); err != nil {
+			return err
+		}
+		return nil
 	case *ast.ExprStmt:
 		typ, err := c.checkExpr(locals, stmt.Expr, true)
 		if err != nil {
@@ -1975,6 +1980,8 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		return nil
 	case *ast.ReturnStmt:
 		return typeError(stmt.Start, "kernel functions cannot return values")
+	case *ast.DeferStmt:
+		return typeError(stmt.Start, "defer is not supported in GPU kernels")
 	case *ast.ExprStmt:
 		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "gpu" && (call.Callee == "sync" || call.Callee == "free" || call.Callee == "launch") {
 			return typeError(stmt.Pos(), "gpu.%s cannot be used inside a kernel", call.Callee)

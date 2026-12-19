@@ -166,6 +166,8 @@ func analyzeFuncMemory(program *Program, fn *Func) *FuncMemoryPlan {
 				for _, sc := range s.Cases {
 					walk(sc.Body)
 				}
+			case *DeferStmt:
+				walk([]Stmt{s.Action})
 			case *ReturnStmt:
 				exprs := ReturnExprs(s)
 				decs := make([]ReturnMemoryDecision, 0, len(exprs))
@@ -825,6 +827,11 @@ func localEligibleForResultArena(name string, rest []Stmt) bool {
 				}
 			case *ForRangeStmt:
 				walk(s.Body)
+			case *DeferStmt:
+				// Conservative: if a function uses defer, keep direct-result
+				// locals in the frame so defers cannot observe released data.
+				ok = false
+				return
 			}
 		}
 	}
@@ -913,6 +920,8 @@ func stmtNeedsFrame(stmt Stmt) bool {
 		return exprNeedsFrame(stmt.Iterable) || stmtsNeedFrame(stmt.Body)
 	case *BreakStmt, *ContinueStmt, *GPUSyncStmt:
 		return false
+	case *DeferStmt:
+		return true
 	case *PrintStmt:
 		for _, arg := range stmt.Args {
 			if exprNeedsFrame(arg) {
@@ -1268,6 +1277,8 @@ func stmtPublishReason(program *Program, stmt Stmt, declared map[*BlockLocal]boo
 			return reason
 		}
 		return exprPublishReason(program, stmt.Capacity, declared, tainted)
+	case *DeferStmt:
+		return "loop registers deferred cleanup in the function frame"
 	case *IfStmt:
 		if reason := exprPublishReason(program, stmt.Condition, declared, tainted); reason != "" {
 			return reason

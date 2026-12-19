@@ -979,6 +979,8 @@ func (l *loader) rewriteStmtCalls(unit *fileUnit, stmt ast.Statement, ctx resolu
 			}
 		}
 		return nil
+	case *ast.DeferStmt:
+		return l.rewriteExprCalls(unit, stmt.Call, ctx)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			if err := l.rewriteStmtCalls(unit, stmt.Init, ctx); err != nil {

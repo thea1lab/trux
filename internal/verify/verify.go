@@ -147,6 +147,8 @@ type checker struct {
 	inlined    bool
 	proved     map[int64]int64
 	returns    []value
+	defers     []deferredEntry
+	deferVals  []value
 	*program
 	fn *ir.Func
 	*Result
@@ -387,21 +389,33 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 		case *ir.IfStmt:
 			c.Pos = t.Pos
 			c.charge(len(s))
+			baseDefers := slices.Clone(c.defers)
 			yes, no := slices.Clone(s), slices.Clone(s)
 			takeYes, takeNo := c.assume(yes, t.Condition, true), c.assume(no, t.Condition, false)
+			c.defers = slices.Clone(baseDefers)
 			thenLive := takeYes && c.block(yes, t.Then)
+			thenDefers := slices.Clone(c.defers)
 			c.Pos = t.Pos
+			c.defers = slices.Clone(baseDefers)
 			elseLive := takeNo && c.block(no, t.Else)
+			elseDefers := slices.Clone(c.defers)
 			switch {
 			case !thenLive && !elseLive:
+				c.defers = baseDefers
 				return false
 			case !thenLive:
 				copy(s, no)
+				c.defers = elseDefers
 			case !elseLive:
 				copy(s, yes)
+				c.defers = thenDefers
 			default:
 				c.merge(s, yes, no)
+				c.mergeDefers(baseDefers, [][]deferredEntry{thenDefers, elseDefers})
 			}
+		case *ir.DeferStmt:
+			c.Pos = t.Pos
+			c.pushDefer(s, t)
 		case *ir.SwitchStmt:
 			c.Pos = t.Pos
 			c.charge(len(s))
@@ -562,6 +576,7 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			} else {
 				v = c.returned(s, t.Value)
 			}
+			c.runDefers(s)
 			c.callbackReturn(s, v)
 			c.released(s, 0)
 			if v.mem != nil && v.mem.borrowed && !c.returnsView(s, t.Value, v.mem) {
@@ -799,6 +814,11 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 			c.stop("unknown binding " + x.Name)
 		}
 		return s[i].v
+	case *ir.DeferArgExpr:
+		if x.Index < 0 || x.Index >= len(c.deferVals) {
+			c.stop("unknown deferred argument")
+		}
+		return c.deferVals[x.Index]
 	case *ir.UnaryExpr:
 		if x.Operator == "*" {
 			if obj := c.nodeValue(s, x.Operand); obj != nil {

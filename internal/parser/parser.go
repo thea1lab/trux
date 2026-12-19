@@ -586,6 +586,8 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 		return p.parseBreakStmt()
 	case p.check(token.Continue):
 		return p.parseContinueStmt()
+	case p.check(token.Defer):
+		return p.parseDeferStmt()
 	default:
 		return p.parseAssignOrExprStmt()
 	}
@@ -605,6 +607,25 @@ func (p *Parser) parseContinueStmt() (ast.Statement, error) {
 		return nil, err
 	}
 	return &ast.ContinueStmt{Start: start.Pos}, nil
+}
+
+func (p *Parser) parseDeferStmt() (ast.Statement, error) {
+	start, err := p.expect(token.Defer)
+	if err != nil {
+		return nil, err
+	}
+	expr, err := p.parseExpression(0)
+	if err != nil {
+		return nil, err
+	}
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return nil, &ParseError{Pos: expr.Pos(), Msg: "defer requires a function call"}
+	}
+	return &ast.DeferStmt{
+		Start: start.Pos,
+		Call:  call,
+	}, nil
 }
 
 func (p *Parser) parseSwitchStmt() (ast.Statement, error) {
