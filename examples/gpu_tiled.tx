@@ -1,0 +1,76 @@
+package main
+
+import "gpu"
+
+// All 256 lanes stage one element of each tile. Even a lane outside
+// the output can supply a valid input for another lane in its block.
+kernel func tiled(row int, col int, a gpu.Buffer[int], b gpu.Buffer[int], out gpu.Buffer[int], n int)
+  ensures matmul(a, b, out, n)
+{
+  let left [256]int = gpu.shared()
+  let right [256]int = gpu.shared()
+  let x int = gpu.threadX()
+  let y int = gpu.threadY()
+  let lane int = y * 16 + x
+  let sum int = 0
+  for let tile in (n + 15) / 16 {
+    let ac int = tile * 16 + x
+    let br int = tile * 16 + y
+    left[lane] = 0
+    right[lane] = 0
+    if row < n && ac < n {
+      left[lane] = a[row * n + ac]
+    }
+    if br < n && col < n {
+      right[lane] = b[br * n + col]
+    }
+    gpu.barrier()
+    for let k in 16 {
+      sum = sum + left[y * 16 + k] * right[k * 16 + x]
+    }
+    gpu.barrier()
+  }
+  if row < n && col < n {
+    out[row * n + col] = sum
+  }
+}
+
+func main() int
+  ensures result == 0
+{
+  let n int = 35
+  let total int = n * n
+  let a []int = make([]int, total)
+  let b []int = make([]int, total)
+  let expected []int = make([]int, total)
+  let actual []int = make([]int, total)
+  for let row int = 0; row < n; row = row + 1 {
+    for let col int = 0; col < n; col = col + 1 {
+      a[row * n + col] = row + col + 1
+      b[row * n + col] = row * 2 + col + 3
+    }
+  }
+  for let row int = 0; row < n; row = row + 1 {
+    for let col int = 0; col < n; col = col + 1 {
+      let sum int = 0
+      for let k int = 0; k < n; k = k + 1 {
+        sum = sum + a[row * n + k] * b[k * n + col]
+      }
+      expected[row * n + col] = sum
+    }
+  }
+  let dA gpu.Buffer[int] = gpu.from(a)
+  let dB gpu.Buffer[int] = gpu.from(b)
+  let dOut gpu.Buffer[int] = gpu.alloc(total)
+  gpu.launch2d(tiled, n, n, dA, dB, dOut, n)
+  gpu.sync()
+  gpu.to(dOut, actual)
+  for let i int = 0; i < total; i = i + 1 {
+    assert(expected[i] == actual[i], "tiled matrix mismatch")
+  }
+  gpu.free(dA)
+  gpu.free(dB)
+  gpu.free(dOut)
+  print("checked ", total, " cells")
+  return 0
+}

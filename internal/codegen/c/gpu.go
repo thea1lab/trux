@@ -88,20 +88,24 @@ func emitKernelFunc(out *bytes.Buffer, fn *ir.Func, opts Options) error {
 	if fn.Injected == 1 {
 		name := mangleIdent(fn.Params[0].Name)
 		fmt.Fprintf(out, "    int64_t %s = %s;\n", name, gpuGlobalX)
-		fmt.Fprintf(out, "    if (%s < trux_dim_x) {\n", name)
-		bodyLevel = 2
+		if !fn.Cooperative {
+			fmt.Fprintf(out, "    if (%s < trux_dim_x) {\n", name)
+			bodyLevel = 2
+		}
 	} else if fn.Injected == 2 {
 		row := mangleIdent(fn.Params[0].Name)
 		col := mangleIdent(fn.Params[1].Name)
 		fmt.Fprintf(out, "    int64_t %s = %s;\n", row, gpuGlobalY)
 		fmt.Fprintf(out, "    int64_t %s = %s;\n", col, gpuGlobalX)
-		fmt.Fprintf(out, "    if (%s < trux_dim_y && %s < trux_dim_x) {\n", row, col)
-		bodyLevel = 2
+		if !fn.Cooperative {
+			fmt.Fprintf(out, "    if (%s < trux_dim_y && %s < trux_dim_x) {\n", row, col)
+			bodyLevel = 2
+		}
 	}
 	if err := emitKernelStmts(out, fn.Body, bodyLevel, opts, &loopStack{}); err != nil {
 		return err
 	}
-	if fn.Injected > 0 {
+	if bodyLevel == 2 {
 		fmt.Fprintln(out, "    }")
 	}
 	fmt.Fprintln(out, "}")
@@ -281,6 +285,14 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 	indent := strings.Repeat("    ", level)
 	emitLine(out, indent, stmtPos(stmt), opts.SourceRoot)
 	switch stmt := stmt.(type) {
+	case *ir.GPUBarrierStmt:
+		fmt.Fprintf(out, "%s__syncthreads();\n", indent)
+	case *ir.GPUSharedStmt:
+		elem, err := emitKernelType(stmt.Type.Elem)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s__shared__ %s %s[%d];\n", indent, elem, mangleIdent(stmt.Name), stmt.Type.Length)
 	case *ir.ExprStmt:
 		value, err := emitKernelExpr(stmt.Expr)
 		if err != nil {
@@ -335,6 +347,10 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 			loops.next++
 			readAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, false)", bufVal, idxName, stmt.Target.Pos.Line)
 			writeAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, true)", bufVal, idxName, stmt.Target.Pos.Line)
+			if _, shared := stmt.Target.Collection.Type().(*ast.ArrayType); shared {
+				readAccess = fmt.Sprintf("rt_gpu_shared_at(%s, %s)", bufVal, idxName)
+				writeAccess = readAccess
+			}
 			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, "", readAccess, value)
 			if err != nil {
 				return err
@@ -586,6 +602,9 @@ func emitKernelIndex(expr *ir.IndexExpr, write bool) (string, error) {
 	index, err := emitKernelExpr(expr.Index)
 	if err != nil {
 		return "", err
+	}
+	if _, shared := expr.Collection.Type().(*ast.ArrayType); shared {
+		return fmt.Sprintf("rt_gpu_shared_at(%s, %s)", collection, index), nil
 	}
 	return fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, %t)", collection, index, expr.Pos.Line, write), nil
 }

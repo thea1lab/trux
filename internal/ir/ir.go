@@ -55,6 +55,7 @@ type Func struct {
 	Pos          token.Position
 	Kernel       bool
 	Device       bool
+	Cooperative  bool
 	Injected     int
 	Params       []Param
 	ReturnType   ast.Type
@@ -302,6 +303,20 @@ type GPUFreeStmt struct {
 }
 
 func (*GPUFreeStmt) stmtNode() {}
+
+type GPUSharedStmt struct {
+	Pos  token.Position
+	Name string
+	Type *ast.ArrayType
+}
+
+func (*GPUSharedStmt) stmtNode() {}
+
+type GPUBarrierStmt struct {
+	Pos token.Position
+}
+
+func (*GPUBarrierStmt) stmtNode() {}
 
 type GPUSyncStmt struct {
 	Pos token.Position
@@ -1569,6 +1584,9 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 	}
 
 	if fn.Kernel {
+		if err := checkBlockProtocol(out, b.accesses.changed); err != nil {
+			return nil, err
+		}
 		b.accesses.analyze(out)
 	}
 	return out, nil
@@ -1618,6 +1636,9 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 	case *ast.ConstStmt:
 		return nil, nil
 	case *ast.LetStmt:
+		if call, ok := stmt.Value.(*ast.CallExpr); ok && b.info.GPUCalls[call].Kind == types.GPUCallShared {
+			return &GPUSharedStmt{Pos: stmt.Pos(), Name: stmt.Name, Type: stmt.Type.(*ast.ArrayType)}, nil
+		}
 		for _, binding := range stmt.Bindings {
 			if binding.Type != nil {
 				b.used.note(binding.Type)
@@ -1706,7 +1727,7 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			Value:    value,
 		}, nil
 	case *ast.IndexAssignStmt:
-		if b.bufferWrites != nil {
+		if _, global := b.info.ExprTypes[stmt.Target.Collection].(*ast.GPUBufferType); global && b.bufferWrites != nil {
 			// Kernels have no local buffer aliases or calls to other kernels.
 			ident, ok := stmt.Target.Collection.(*ast.IdentExpr)
 			if !ok {
@@ -2055,6 +2076,8 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				switch gpuSig.Kind {
 				case types.GPUCallCopyToDevice, types.GPUCallCopyToHost:
 					return &GPUCopyStmt{Kind: gpuSig.Kind, Pos: stmt.Pos(), First: args[0], Second: args[1]}, nil
+				case types.GPUCallBarrier:
+					return &GPUBarrierStmt{Pos: stmt.Pos()}, nil
 				case types.GPUCallFree:
 					return &GPUFreeStmt{Pos: stmt.Pos(), Buffer: args[0]}, nil
 				case types.GPUCallSync:
@@ -2452,7 +2475,7 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		if mt, ok := b.info.MapLookups[expr]; ok {
 			return &MapLookupExpr{Map: collection, Key: index, MapType: mt, Typ: typ, Origin: origin}, nil
 		}
-		if b.accesses != nil {
+		if _, global := collection.Type().(*ast.GPUBufferType); global && b.accesses != nil {
 			id, ok := collection.(*IdentExpr)
 			if !ok {
 				return nil, fmt.Errorf("unsupported kernel buffer %T", collection)

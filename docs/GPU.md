@@ -67,7 +67,7 @@ Multi-step kernels should keep the device buffers and launch again, instead of c
 
 ## Kernels
 
-Kernels are declared with `kernel func` and do not return values. For `gpu.launch1d`, the first parameter is the element index. For `gpu.launch2d`, the first parameter is the row and the second is the column. Threads outside the launch extents do nothing, so the body does not repeat that check.
+Kernels are declared with `kernel func` and do not return values. For `gpu.launch1d`, the first parameter is the element index. For `gpu.launch2d`, the first parameter is the row and the second is the column. Threads outside the launch extents skip the body unless the kernel uses [block barriers](SPECS.md#shared-memory-and-block-barriers). With barriers, all lanes participate and the kernel guards its global accesses.
 
 ```trux
 kernel func fill(i int, out gpu.Buffer[int]) {

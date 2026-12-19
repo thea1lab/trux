@@ -84,7 +84,7 @@ once.
 - Parameters may be `int`, `float`, `bool`, or `gpu.Buffer[...]`, and cannot be `mut`.
 - Inside a kernel you can use `int`, `float`, and `bool` locals, arithmetic, comparisons, `&&`, `||`, `!`, `if`, `for`,
   `break`, `continue`, buffer indexing and element assignment, and the [coordinate helpers](#coordinate-helpers).
-- Kernels **cannot** use strings, arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call host functions. The builtins `exp` and `sqrt` accept `float` and `float32`.
+- Kernels **cannot** use strings, ordinary arrays, slices, lists, `make`, `print`, `assert`, `io`, `time`, or call host functions. The builtins `exp` and `sqrt` accept `float` and `float32`.
 
 ### Reusing a calculation in a kernel
 
@@ -100,6 +100,22 @@ code are compile errors. Each helper needs a proven contract. The kernel
 verifier currently recognizes a direct multiplication by a constant in a
 single-argument helper for `scales`. More complex calculations may fail
 the kernel proof even when the helper's own contract passes.
+
+### Sharing a tile across threads
+
+`gpu.launch2d` runs blocks of 16 by 16 threads. The example below multiplies
+two 35 by 35 matrices. The last block in each direction has only three
+valid output rows or columns. Even a thread with no output can load an
+input its neighbors need.
+
+{{< include "examples/gpu_tiled.tx:5:36" "trux" >}}
+
+Each thread fills its own slot in both shared arrays. The first barrier
+lets every thread read the complete tile. The second keeps faster threads
+from overwriting it while others are still reading. Put the bounds checks
+around global memory accesses so all threads reach both barriers.
+
+Run `trux run examples/gpu_tiled.tx` to compare all 1,225 cells with the CPU.
 
 ### Common kernel mistakes
 
@@ -159,7 +175,7 @@ gpu.free(a)
 gpu.free(out)
 ```
 
-- Host slices must be `[]int` or `[]float`, matching the buffer's element type. Pass an array as `xs[:]`.
+- Host slices must match the buffer's numeric element type. Pass an array as `xs[:]`.
 - `gpu.alloc` must be the value of a `let` with an explicit `gpu.Buffer[...]` type.
 - Host code cannot index a buffer or take its `len`.
 - Use `gpu.free` to release memory early. Assigning a buffer to another variable shares the allocation.
@@ -230,7 +246,7 @@ after every step; copy once at the end.
 | Call | Threads | Coordinates |
 | --- | --- | --- |
 | `gpu.launch1d(kernel, n, args...)` | `n`, in blocks of 256 | first parameter receives `0` .. `n-1`; threads past `n` do nothing |
-| `gpu.launch2d(kernel, width, height, args...)` | `width` x `height`, in 16 x 16 blocks | first two parameters receive **row** (`0` .. `height-1`) and **col** (`0` .. `width-1`); threads outside do nothing |
+| `gpu.launch2d(kernel, width, height, args...)` | `width` x `height`, in 16 x 16 blocks | first two parameters receive **row** (`0` .. `height-1`) and **col** (`0` .. `width-1`); threads outside skip kernels without barriers |
 | `gpu.launch(kernel, gridX, gridY, gridZ, blockX, blockY, blockZ, args...)` | exactly the grid and block you give | choose which threads do work using the [coordinate helpers](#coordinate-helpers) |
 
 Use positive launch dimensions. Skip the launch for empty input. Trux rejects dimensions that overflow

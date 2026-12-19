@@ -790,7 +790,7 @@ gpu.to(device, host)
 gpu.free(device)
 ```
 
-Kernels are declared with `kernel func` and do not return values. `gpu.launch1d` fills the first parameter with the element index. `gpu.launch2d` fills the first parameter with the row and the second with the column. Threads outside the extents do nothing.
+Kernels are declared with `kernel func` and do not return values. `gpu.launch1d` fills the first parameter with the element index. `gpu.launch2d` fills the first parameter with the row and the second with the column. Threads outside the extents skip the body unless it contains a block barrier.
 
 ```trux
 kernel func fill(i int, out gpu.Buffer[int]) {
@@ -806,6 +806,26 @@ a borrowed workspace or mounted tensor and writing to a mounted tensor.
 Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or calls to host functions.
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
+
+### Shared memory and block barriers
+
+`let tile [256]int = gpu.shared()` declares a fixed numeric array at kernel
+scope. Each block gets its own uninitialized storage. Shared arrays have
+checked indices, cannot be reassigned or passed to functions, and together
+may use up to 48 KiB per block, including alignment padding.
+
+`gpu.barrier()` waits for all threads in the block and makes their earlier
+writes visible to the block. Use it at kernel scope or directly inside a
+top-level integer range whose bound depends only on constants and immutable
+integer launch arguments. Kernels with barriers cannot use `break` or
+`continue`. Every physical thread executes the body, including threads
+outside the logical extents. Guard global loads and stores explicitly.
+
+The [tiled matrix example](https://github.com/thea1lab/trux/blob/main/examples/gpu_tiled.tx)
+shows the layout the verifier recognizes for integer `matmul`. It checks
+one writer per shared slot, zero padding, the barrier before tile reads,
+the barrier before reuse and the final guarded store. Other shared-memory
+protocols require their own proofs.
 
 ### GPU reductions
 

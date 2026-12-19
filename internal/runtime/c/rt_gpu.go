@@ -301,6 +301,11 @@ static __device__ __forceinline__ bool rt_gpu_claim(rt_gpu_access* cell, bool wr
     return !(atomicCAS(cell, old, shared) & writer);
 }
 
+template<typename T, size_t N> __device__ static T& rt_gpu_shared_at(T (&data)[N], int64_t index) {
+    if ((uint64_t)index >= N) asm("trap;");
+    return data[index];
+}
+
 template<typename T> struct rt_gpu_view {
     T* data;
     size_t len;

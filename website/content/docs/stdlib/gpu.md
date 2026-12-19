@@ -63,6 +63,16 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 `T` can be any of the numeric types above, and host and device element types must match. The first argument of a launch must be the name of
 a `kernel func`, and the remaining arguments must match the kernel's (remaining) parameters exactly.
 
+## Block operations
+
+| Kernel syntax | Effect |
+| --- | --- |
+| `let tile [N]T = gpu.shared()` | Reserve a fixed array of numeric elements per block. Initialize each slot before reading it. |
+| `gpu.barrier()` | Wait for all threads in the block and make prior writes visible to them. |
+
+All lanes run the body of a kernel with barriers. Guard accesses at partial
+blocks as in the [tiled example](/docs/guide/gpu/#sharing-a-tile-across-threads).
+
 ## Coordinate helpers
 
 All coordinate helpers return `int`. Trux rejects [calls outside a kernel](/docs/guide/gpu/#coordinate-helpers).

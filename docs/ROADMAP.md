@@ -278,7 +278,10 @@ We added [`device func`](SPECS.md#device-functions) for scalar calculations insi
 
 We added [`gpu.sum`, `gpu.max` and `gpu.argmax`](SPECS.md#gpu-reductions) and a [verified example](../examples/gpu_reductions.tx). The lowest index wins a tie. [CUDA tests](../cmd/trux/reduce_test.go) cover all six numeric types, 65,537 inputs across three reduction passes, partial blocks, negative values, NaNs and empty sums.
 
-- [ ] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
+- [x] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
+
+We added [block-local arrays and barriers](SPECS.md#shared-memory-and-block-barriers). The [tiled matrix kernel](../examples/gpu_tiled.tx) matched the CPU at widths 1, 16, 17 and 35. [Regression tests](../cmd/trux/tiled_test.go) reject divergent barriers, missing padding and incorrect tile indices. NVIDIA Compute Sanitizer reported no synchronization, race or memory errors at width 35.
+
 - [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
 - [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.
 - [ ] GPU-09. Expose general-purpose streams and GPU events. Test transfer ordering, cleanup and kernel timing outside HTTP handlers.

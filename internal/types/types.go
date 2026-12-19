@@ -316,6 +316,8 @@ const (
 	GPUCallLaunch         GPUCallKind = "launch"
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
 	GPUCallLaunch2D       GPUCallKind = "launch2d"
+	GPUCallShared         GPUCallKind = "shared"
+	GPUCallBarrier        GPUCallKind = "barrier"
 	GPUCallSum            GPUCallKind = "sum"
 	GPUCallMax            GPUCallKind = "max"
 	GPUCallArgmax         GPUCallKind = "argmax"
@@ -1810,6 +1812,16 @@ func (c *checker) checkLoop(fn *ast.FuncDecl, loopScope *scope, condition ast.Ex
 	}
 }
 
+func kernelElement(t ast.Type) (ast.Type, bool) {
+	switch v := t.(type) {
+	case *ast.GPUBufferType:
+		return v.Elem, true
+	case *ast.ArrayType:
+		return v.Elem, true
+	}
+	return nil, false
+}
+
 func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Statement) error {
 	if loop, ok := stmt.(*ast.ForStmt); ok && len(loop.Contracts) > 0 {
 		return typeError(loop.Pos(), "loop contracts require a host function")
@@ -1818,6 +1830,17 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 	case *ast.LetStmt:
 		if _, exists := locals.locals[stmt.Name]; exists {
 			return typeError(stmt.Start, "duplicate local variable %q", stmt.Name)
+		}
+		if call, ok := stmt.Value.(*ast.CallExpr); ok && call.Package == "gpu" && call.Callee == "shared" {
+			arr, fixed := stmt.Type.(*ast.ArrayType)
+			if !fn.Kernel || len(call.Args) != 0 || !fixed || arr.Length < 1 || !gpuScalarType(arr.Elem) || len(stmt.Bindings) != 1 || stmt.Name == "_" {
+				return typeError(stmt.Start, "gpu.shared() requires a named fixed-size numeric array in a kernel")
+			}
+			c.info.GPUCalls[call] = GPUCallSig{Kind: GPUCallShared}
+			c.setExpr(call, arr, OriginOwned)
+			c.info.Locals[fn][stmt.Name] = arr
+			locals.locals[stmt.Name] = localInfo{typ: arr, origin: OriginOwned}
+			return nil
 		}
 		if stmt.Type != nil && !kernelLocalType(stmt.Type) {
 			return typeError(stmt.Start, "kernel local %q has unsupported type %s", stmt.Name, stmt.Type)
@@ -1879,6 +1902,9 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if local.isConst {
 			return typeError(stmt.Start, "cannot assign to constant %q", stmt.Name)
 		}
+		if _, shared := local.typ.(*ast.ArrayType); shared {
+			return typeError(stmt.Start, "shared arrays can only be assigned by index")
+		}
 		if _, isBuffer := local.typ.(*ast.GPUBufferType); isBuffer {
 			return typeError(stmt.Start, "cannot assign gpu.Buffer variable %q", stmt.Name)
 		}
@@ -1913,7 +1939,7 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if !ast.TypeEqual(indexType, ast.IntType) {
 			return typeError(stmt.Target.Index.Pos(), "index must be int, got %s", indexType)
 		}
-		buf, ok := collectionType.(*ast.GPUBufferType)
+		elem, ok := kernelElement(collectionType)
 		if !ok {
 			return typeError(stmt.Target.Collection.Pos(), "kernel index assignment expects gpu.Buffer, got %s", collectionType)
 		}
@@ -1921,19 +1947,19 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 		if err != nil {
 			return err
 		}
-		valueType = c.coerceNil(stmt.Value, valueType, buf.Elem)
+		valueType = c.coerceNil(stmt.Value, valueType, elem)
 		if stmt.Operator != "" {
-			resType, err := binaryType(stmt.Start, stmt.Operator, buf.Elem, valueType)
+			resType, err := binaryType(stmt.Start, stmt.Operator, elem, valueType)
 			if err != nil {
 				return err
 			}
-			if !ast.TypeEqual(resType, buf.Elem) {
-				return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", resType, buf.Elem)
+			if !ast.TypeEqual(resType, elem) {
+				return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", resType, elem)
 			}
-		} else if !ast.TypeEqual(valueType, buf.Elem) {
-			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, buf.Elem)
+		} else if !ast.TypeEqual(valueType, elem) {
+			return typeError(stmt.Value.Pos(), "cannot assign %s to %s element", valueType, elem)
 		}
-		c.setExpr(stmt.Target, buf.Elem, OriginOwned)
+		c.setExpr(stmt.Target, elem, OriginOwned)
 		return nil
 	case *ast.IfStmt:
 		conditionType, err := c.checkKernelExpr(locals, stmt.Condition)
@@ -2051,6 +2077,13 @@ func (c *checker) checkKernelStmt(fn *ast.FuncDecl, locals *scope, stmt ast.Stat
 	case *ast.DeferStmt:
 		return typeError(stmt.Start, "defer is not supported in GPU kernels")
 	case *ast.ExprStmt:
+		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "gpu" && call.Callee == "barrier" {
+			if !fn.Kernel || len(call.Args) != 0 {
+				return typeError(call.Start, "gpu.barrier() is a kernel-only statement with no arguments")
+			}
+			c.info.GPUCalls[call] = GPUCallSig{Kind: GPUCallBarrier}
+			return nil
+		}
 		if call, ok := stmt.Expr.(*ast.CallExpr); ok && call.Package == "gpu" && (call.Callee == "sync" || call.Callee == "free" || call.Callee == "launch") {
 			return typeError(stmt.Pos(), "gpu.%s cannot be used inside a kernel", call.Callee)
 		}
@@ -2162,12 +2195,12 @@ func (c *checker) checkKernelExpr(locals *scope, expr ast.Expression) (ast.Type,
 		if !ast.TypeEqual(indexType, ast.IntType) {
 			return nil, typeError(expr.Index.Pos(), "index must be int, got %s", indexType)
 		}
-		buf, ok := collectionType.(*ast.GPUBufferType)
+		elem, ok := kernelElement(collectionType)
 		if !ok {
 			return nil, typeError(expr.Collection.Pos(), "kernel indexing expects gpu.Buffer, got %s", collectionType)
 		}
-		c.setExpr(expr, buf.Elem, OriginOwned)
-		return buf.Elem, nil
+		c.setExpr(expr, elem, OriginOwned)
+		return elem, nil
 	case *ast.CallExpr:
 		if fn := c.functions[expr.TargetName()]; expr.Package == "" && fn != nil && fn.Device {
 			return c.checkDeviceCall(locals, expr, fn)
@@ -3329,6 +3362,8 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 	switch expr.Callee {
 	case "alloc":
 		return nil, "", typeError(expr.Start, "gpu.alloc must be assigned to an explicitly typed gpu.Buffer")
+	case "shared", "barrier":
+		return nil, "", typeError(expr.Start, "gpu.%s requires a kernel shared declaration or barrier statement", expr.Callee)
 	case "sum", "max", "argmax":
 		if len(expr.Args) != 1 {
 			return nil, "", typeError(expr.Start, "gpu.%s expects 1 argument, got %d", expr.Callee, len(expr.Args))

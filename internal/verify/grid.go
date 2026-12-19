@@ -147,7 +147,7 @@ func (c *checker) gridKernel(f *ir.Func) string {
 	p := plane{f.Params[0].Name, f.Params[1].Name, names[3], names[3]}
 	switch spec.Callee {
 	case "$matmul":
-		if p.product(f.Body, names[0], names[1], names[2]) {
+		if p.product(f.Body, names[0], names[1], names[2]) || (f.Cooperative && p.tiledProduct(f.Body, names[0], names[1], names[2])) {
 			return spec.Callee
 		}
 	case "$jacobi":

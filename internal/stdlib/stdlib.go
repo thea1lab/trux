@@ -68,6 +68,8 @@ const (
 	CallGPULaunch             CallKind = "gpuLaunch"
 	CallGPULaunch1D           CallKind = "gpuLaunch1d"
 	CallGPULaunch2D           CallKind = "gpuLaunch2d"
+	CallGPUShared             CallKind = "gpuShared"
+	CallGPUBarrier            CallKind = "gpuBarrier"
 	CallGPUSum                CallKind = "gpuSum"
 	CallGPUMax                CallKind = "gpuMax"
 	CallGPUArgmax             CallKind = "gpuArgmax"
@@ -695,6 +697,8 @@ var packages = []Package{
 			{Package: "gpu", Name: "copyToHost", Kind: CallGPUCopyToHost, Detail: "copy a device buffer to a host slice", StatementOnly: true, SignatureText: "gpu.copyToHost(device gpu.Buffer[T], host []T)"},
 			{Package: "gpu", Name: "free", Kind: CallGPUFree, Detail: "free a device buffer", StatementOnly: true, SignatureText: "gpu.free(device gpu.Buffer[T])"},
 			{Package: "gpu", Name: "sync", Kind: CallGPUSync, Detail: "synchronize the CUDA device", StatementOnly: true},
+			{Package: "gpu", Name: "shared", Kind: CallGPUShared, Detail: "declare a fixed numeric array shared by the thread block", SignatureText: "gpu.shared() [N]T"},
+			{Package: "gpu", Name: "barrier", Kind: CallGPUBarrier, StatementOnly: true, Detail: "wait for every lane in the block and publish prior writes", SignatureText: "gpu.barrier()"},
 			{Package: "gpu", Name: "sum", Kind: CallGPUSum, Detail: "sum buffer elements on the GPU, returning zero for an empty buffer", SignatureText: "gpu.sum(data gpu.Buffer[T]) T"},
 			{Package: "gpu", Name: "max", Kind: CallGPUMax, Detail: "maximum element of a nonempty GPU buffer", SignatureText: "gpu.max(data gpu.Buffer[T]) T"},
 			{Package: "gpu", Name: "argmax", Kind: CallGPUArgmax, Detail: "first index of the maximum in a nonempty GPU buffer", SignatureText: "gpu.argmax(data gpu.Buffer[T]) int"},

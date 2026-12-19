@@ -1680,6 +1680,10 @@ func stmtPos(stmt ir.Stmt) token.Position {
 		return stmt.Pos
 	case *ir.GPUFreeStmt:
 		return stmt.Pos
+	case *ir.GPUSharedStmt:
+		return stmt.Pos
+	case *ir.GPUBarrierStmt:
+		return stmt.Pos
 	case *ir.GPUSyncStmt:
 		return stmt.Pos
 	case *ir.GPUMountStmt:
