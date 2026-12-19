@@ -13,7 +13,7 @@ import "gpu"
 
 **Why.** It is the whole interface between host code and the `kernel func`s you write.
 
-**When you don't need it.** For CPU-only programs. A program that uses `gpu` buffers must also declare a kernel; see the
+**When you don't need it.** For CPU-only programs. Programs can use the built-in reductions without declaring a kernel. See the
 [guide](/docs/guide/gpu/#device-buffers).
 
 This page is the reference. For explanations, examples, and common mistakes, read
@@ -24,6 +24,8 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | Type | Description |
 | --- | --- |
 | `gpu.Buffer[int]` | a handle to a buffer of 64-bit integers |
+| `gpu.Buffer[int32]`, `gpu.Buffer[uint8]`, `gpu.Buffer[uint32]` | integer buffers of the specified width |
+| `gpu.Buffer[float32]` | a handle to a buffer of 32-bit floats |
 | `gpu.Buffer[float]` | a handle to a buffer of 64-bit floats |
 
 ## Host functions
@@ -31,6 +33,9 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | Call | Returns | Description |
 | --- | --- | --- |
 | `gpu.from(host []T)` | `gpu.Buffer[T]` | Allocates a device buffer of `len(host)` elements and copies `host` into it. |
+| `gpu.sum(data gpu.Buffer[T])` | `T` | Sum on the device. Empty buffers return zero. |
+| `gpu.max(data gpu.Buffer[T])` | `T` | Maximum in a nonempty buffer. A NaN takes precedence. |
+| `gpu.argmax(data gpu.Buffer[T])` | `int` | First index of the maximum or first NaN in a nonempty buffer. |
 | `gpu.alloc(n int)` | `gpu.Buffer[T]` | Allocates `n` elements. Must be the value of a `let` with an explicit `gpu.Buffer[T]` type. |
 | `gpu.to(device, host []T)` | | Copies the device buffer into the host slice and waits for the copy (statement only). |
 | `gpu.copyToDevice(host []T, device)` | | Copies host to device into an existing buffer (statement only). Note the argument order. |
@@ -55,7 +60,7 @@ This page is the reference. For explanations, examples, and common mistakes, rea
 | `gpu.ready(name string)` | `[]float` | Read the pinned host mirror in the `gpu.finish` continuation. The completed request must have borrowed this float workspace. |
 | `gpu.finish(request int, continuation)` | | Copies back float results, skips fully uploaded read-only inputs and runs `continuation` when the GPU work finishes (statement only). |
 
-`T` is `int` or `float`, and host and device element types must match. The first argument of a launch must be the name of
+`T` can be any of the numeric types above, and host and device element types must match. The first argument of a launch must be the name of
 a `kernel func`, and the remaining arguments must match the kernel's (remaining) parameters exactly.
 
 ## Coordinate helpers

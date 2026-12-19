@@ -11,7 +11,7 @@ CUDA `__global__` function and builds the program with `nvcc`.
 ## Requirements {#requirements}
 
 GPU programs need an NVIDIA CUDA-capable GPU and driver, and the CUDA toolkit's `nvcc` on your `PATH` (or
-`NVCC=/path/to/nvcc`). As soon as a program declares a `kernel func`, the whole program is compiled with `nvcc` instead
+`NVCC=/path/to/nvcc`). When a program declares a `kernel func` or calls a library reduction, the whole program is compiled with `nvcc` instead
 of `cc`. Without `nvcc` the build stops with:
 
 ```text
@@ -54,6 +54,20 @@ func main() int {
 
 This prints `0 14`. The kernel writes every element, so we can skip the initial upload.
 Use `gpu.from(host)` when the kernel needs input from the CPU.
+
+## Reducing a buffer
+
+You can get a sum, a maximum or its index without copying the entire buffer
+back to the CPU. This example prints `81 42 1`. The maximum appears at
+indices 1 and 256, so `gpu.argmax` returns 1. Changing the host slice after
+`gpu.from` leaves the device copy unchanged.
+
+{{< include "examples/gpu_reductions.tx" "trux" >}}
+
+Each reduction waits for its result. The sum of an empty buffer is zero.
+Both maximum operations require at least one element. See the
+[reduction rules](/docs/design-notes/specs/#gpu-reductions) for rounding
+order, integer overflow and NaNs.
 
 ## Kernels {#kernels}
 
@@ -179,7 +193,7 @@ Mixing element types:
 
 {{< include "website/outputs/errors/gpu_element_type.txt" "text" >}}
 
-**Using GPU operations without a kernel.** Trux checks the whole program, including imported files, for a `kernel func`.
+**Using buffers without GPU work.** Trux checks the whole program, including imported files, for a `kernel func` or a library reduction.
 
 {{< include "examples/errors/gpu_buffers_without_kernel.tx" "trux" >}}
 

@@ -171,7 +171,7 @@ func compileLoaded(path string, loaded *modules.Result, opts compileOptions) (*c
 		RuntimeHeaderName: runtimec.HeaderName,
 		RuntimeHeader:     runtimec.Source,
 		RuntimeHeaders:    headers,
-		UsesCUDA:          len(typedIR.Kernels) > 0,
+		UsesCUDA:          typedIR.UsesCUDA(),
 		UsesHTTP:          typedIR.UsesHTTP,
 		UsesSQLite:        typedIR.UsesSQLite,
 		UsesJSON:          typedIR.UsesJSON,

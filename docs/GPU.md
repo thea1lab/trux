@@ -1,6 +1,6 @@
 # GPU Programming
 
-Trux has an initial CUDA-backed GPU path. It is intentionally small: device memory is explicit, kernels are written in Trux source, and the compiler uses `nvcc` only for programs that declare kernels.
+Trux has an initial CUDA-backed GPU path. It is intentionally small: device memory is explicit, kernels are written in Trux source, and the compiler uses `nvcc` for programs that declare kernels or call [library reductions](SPECS.md#gpu-reductions).
 
 ## What the compiler verifies
 
@@ -17,7 +17,7 @@ Non-GPU programs still compile with `cc` or `$CC`.
 
 ## Device Buffers
 
-GPU memory is represented with `gpu.Buffer[T]`, where `T` is currently `int` or `float`.
+GPU memory is represented with `gpu.Buffer[T]`, where `T` is `int`, `int32`, `uint8`, `uint32`, `float` or `float32`.
 
 ```trux
 import "gpu"

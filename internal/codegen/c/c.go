@@ -145,7 +145,7 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 	if program.UsesHTTP {
 		out.WriteString("#ifndef _GNU_SOURCE\n#define _GNU_SOURCE\n#endif\n")
 	}
-	if len(program.Kernels) > 0 {
+	if program.UsesCUDA() {
 		out.WriteString("#define TRUX_RUNTIME_CUDA 1\n")
 	}
 	fmt.Fprintf(&out, "#include %s\n", cStringLiteral(runtimec.HeaderName))
@@ -223,7 +223,7 @@ func GenerateWithOptions(program *ir.Program, opts Options) (string, error) {
 			return "", err
 		}
 	}
-	if len(program.Kernels) > 0 {
+	if program.UsesCUDA() {
 		for _, fn := range program.Devices {
 			if err := emitDeviceSignature(&out, fn); err != nil {
 				return "", err
@@ -384,7 +384,7 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 	fmt.Fprintln(out, "    (void)trux_ctx;")
 	fmt.Fprintln(out, "    (void)trux_result_arena;")
 
-	if len(program.Kernels) > 0 {
+	if program.UsesCUDA() {
 		fmt.Fprintln(out, "    rt_gpu_scope trux_gpu_function;")
 	}
 	plan := fn.Memory
@@ -420,7 +420,7 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 	// an initialized declaration. Split `T name = expr;` into a declaration
 	// and an assignment when this program also has kernels.
 	emitted := body.String()
-	if len(program.Kernels) > 0 {
+	if program.UsesCUDA() {
 		emitted = splitCXXInitializedDecls(emitted)
 	}
 	fmt.Fprint(out, emitted)
@@ -1093,7 +1093,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		// A CUDA program can also have tight CPU loops. Emit an iteration
 		// guard only where an allocation or a returned handle needs one.
 		var iteration *bytes.Buffer
-		if len(e.program.Kernels) > 0 {
+		if e.program.UsesCUDA() {
 			outer := e.gpuAllocation
 			e.gpuAllocation = false
 			parent := out
@@ -1109,7 +1109,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 		}
 		beginIteration := func() {
 			fmt.Fprintf(out, "%s    for (;;) {\n", indent)
-			if len(e.program.Kernels) > 0 {
+			if e.program.UsesCUDA() {
 				iteration = new(bytes.Buffer)
 				out = iteration
 			}
@@ -1160,7 +1160,7 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			if err != nil {
 				return err
 			}
-			if len(condition.prelude) == 0 && len(e.program.Kernels) == 0 {
+			if len(condition.prelude) == 0 && !e.program.UsesCUDA() {
 				fmt.Fprintf(out, "%s    for (; %s;) {\n", indent, condition.value)
 			} else {
 				beginIteration()

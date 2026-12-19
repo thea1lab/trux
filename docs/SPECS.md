@@ -776,7 +776,7 @@ let elapsed int = time.monotonicNanos() - start
 
 ## GPU
 
-GPU operations require `import "gpu"`, a CUDA toolchain, and at least one `kernel func` in the program. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
+GPU operations require `import "gpu"`, a CUDA toolchain, and either a `kernel func` or a library reduction in the program. `gpu.from` copies a host slice to a new device buffer. `gpu.to` copies it back. `gpu.alloc`, `gpu.copyToDevice`, and `gpu.copyToHost` remain when those steps should be separate.
 
 ```trux
 import "gpu"
@@ -806,6 +806,23 @@ a borrowed workspace or mounted tensor and writing to a mounted tensor.
 Kernels support scalar locals, arithmetic, comparisons, `if`, `for`, GPU buffer indexing, and GPU coordinate helpers. They do not support strings, lists, host slices, allocation, `print`, IO, time calls, or calls to host functions.
 
 `gpu.launch` still takes an explicit grid and block, and does not inject coordinates. `gpu.sync` waits for the current HTTP worker stream or, outside a worker, for the device.
+
+### GPU reductions
+
+Host code can call `gpu.sum(data)`, `gpu.max(data)` and `gpu.argmax(data)`
+on a fully initialized `gpu.Buffer[T]` of any numeric type. The first two
+return `T`. The third returns the lowest zero-based `int` index of the maximum.
+If the buffer contains NaNs, the maximum is NaN and the first NaN wins.
+Only sum accepts an empty buffer, for which it returns zero.
+
+Each call reduces on the current GPU stream and waits for the scalar result.
+The input stays on the GPU. Groups of 256 lanes combine pairs at distances
+128, 64, 32, 16, 8, 4, 2 and 1. Each subsequent pass reduces the resulting
+groups in the same order. Missing lanes contribute no value. Integer sums
+check each addition for overflow. Floating-point sums round at each addition
+in the element type, so results can differ from a sequential CPU loop.
+
+See the [reduction example](https://github.com/thea1lab/trux/blob/main/examples/gpu_reductions.tx).
 
 ### Device functions
 

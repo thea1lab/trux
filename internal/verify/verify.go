@@ -622,6 +622,9 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 	if e == nil {
 		c.stop("missing expression")
 	}
+	if x, ok := e.(*ir.GPUReduceExpr); ok {
+		return c.reduce(s, x)
+	}
 	if x, ok := e.(*ir.GPUNameExpr); ok {
 		return c.modelExpr(s, x)
 	}

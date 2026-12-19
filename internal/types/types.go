@@ -63,6 +63,7 @@ type Info struct {
 	IOCalls       map[*ast.CallExpr]IOCallSig
 	MathCalls     map[*ast.CallExpr]MathCallSig
 	HTTPCalls     map[*ast.CallExpr]HTTPCallSig
+	UsesReductions bool
 	GPUCalls      map[*ast.CallExpr]GPUCallSig
 	SQLiteCalls   map[*ast.CallExpr]SQLiteCallSig
 	JSONCalls     map[*ast.CallExpr]JSONCallSig
@@ -315,6 +316,9 @@ const (
 	GPUCallLaunch         GPUCallKind = "launch"
 	GPUCallLaunch1D       GPUCallKind = "launch1d"
 	GPUCallLaunch2D       GPUCallKind = "launch2d"
+	GPUCallSum            GPUCallKind = "sum"
+	GPUCallMax            GPUCallKind = "max"
+	GPUCallArgmax         GPUCallKind = "argmax"
 	GPUCallFrom           GPUCallKind = "from"
 	GPUCallTryMount       GPUCallKind = "tryMount"
 	GPUCallMount          GPUCallKind = "mount"
@@ -648,7 +652,7 @@ func Check(program *ast.Program) (*Info, error) {
 
 	// Check this last so more specific errors (such as invalid buffer
 	// element types) still point to the operation that failed.
-	if c.firstGPUUse != nil && len(c.info.Kernels) == 0 {
+	if c.firstGPUUse != nil && len(c.info.Kernels) == 0 && !c.info.UsesReductions {
 		return nil, typeError(*c.firstGPUUse, "GPU operations require a kernel func in the program")
 	}
 
@@ -3325,6 +3329,24 @@ func (c *checker) checkGPUCall(locals *scope, expr *ast.CallExpr, allowStatement
 	switch expr.Callee {
 	case "alloc":
 		return nil, "", typeError(expr.Start, "gpu.alloc must be assigned to an explicitly typed gpu.Buffer")
+	case "sum", "max", "argmax":
+		if len(expr.Args) != 1 {
+			return nil, "", typeError(expr.Start, "gpu.%s expects 1 argument, got %d", expr.Callee, len(expr.Args))
+		}
+		t, err := c.checkExpr(locals, expr.Args[0], false)
+		if err != nil {
+			return nil, "", err
+		}
+		buf, ok := t.(*ast.GPUBufferType)
+		if !ok {
+			return nil, "", typeError(expr.Start, "gpu.%s expects a gpu.Buffer, got %s", expr.Callee, t)
+		}
+		c.info.UsesReductions = true
+		c.info.GPUCalls[expr] = GPUCallSig{Kind: GPUCallKind(expr.Callee), BufferType: buf}
+		if expr.Callee == "argmax" {
+			return ast.IntType, OriginOwned, nil
+		}
+		return buf.Elem, OriginOwned, nil
 	case "from":
 		return c.checkGPUFrom(locals, expr)
 	case "copyToDevice", "copyToHost", "to":

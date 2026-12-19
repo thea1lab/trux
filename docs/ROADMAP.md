@@ -274,7 +274,10 @@ We added [`make bench-precision`](../cmd/trux/precision_test.go) and recorded [t
 
 We added [`device func`](SPECS.md#device-functions) for scalar calculations inside kernels and other device functions. The [verified example](../examples/gpu_device.tx) scales 257 elements on the GTX 1660. The [tests](../cmd/trux/device_test.go) cover host restrictions, nested CUDA calls, helper contracts, launch coverage and synchronization. Kernel proofs currently recognize helpers for pointwise scaling.
 
-- [ ] GPU-05. Add reductions for sum, maximum and argmax. Test partial blocks and define how argmax resolves ties.
+- [x] GPU-05. Add reductions for sum, maximum and argmax. Test partial blocks and define how argmax resolves ties.
+
+We added [`gpu.sum`, `gpu.max` and `gpu.argmax`](SPECS.md#gpu-reductions) and a [verified example](../examples/gpu_reductions.tx). The lowest index wins a tie. [CUDA tests](../cmd/trux/reduce_test.go) cover all six numeric types, 65,537 inputs across three reduction passes, partial blocks, negative values, NaNs and empty sums.
+
 - [ ] GPU-06. Add shared memory and block synchronization. Verify partial blocks reach barriers correctly with a tiled matrix multiplication example.
 - [ ] GPU-07. Add atomic operations for histograms and aggregation. Define their interaction with access tracking.
 - [ ] GPU-08. Add buffer views and partial transfers. Update [launch alias checks](../internal/codegen/c/c.go#L1716) to recognize overlapping ranges before relying on different addresses.

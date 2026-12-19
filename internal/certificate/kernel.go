@@ -49,7 +49,7 @@ func (m *machine) tick() {
 
 func newMachine(p *ir.Program) (*machine, error) {
 	m := &machine{functions: map[string]*ir.Func{}, fuel: 2000000}
-	if len(p.Kernels) > 0 || len(p.Devices) > 0 {
+	if p.UsesCUDA() || len(p.Devices) > 0 {
 		return nil, fmt.Errorf("GPU functions outside certificate rules")
 	}
 	for _, f := range p.Functions {

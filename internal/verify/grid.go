@@ -10,6 +10,7 @@ import (
 // and input versions proves equality pointwise across host/device transfers.
 // Unrelated vectors never compare equal just because their intervals agree.
 type grid struct {
+	upload   *view
 	op       string
 	prefix   int64
 	w, h     int64
@@ -307,11 +308,15 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 }
 
 func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
-	if len(c.input.Kernels) == 0 || c.roles[c.fn.Name] != 0 && !c.attention {
+	if !c.input.UsesCUDA() || c.roles[c.fn.Name] != 0 && !c.attention {
 		return value{}, false
 	}
 	switch x := t.Value.(type) {
 	case *ir.MakeExpr:
+		if len(c.input.Kernels) == 0 {
+			// Keep individual host cells for proofs of library reductions.
+			return value{}, false
+		}
 		tensor := false
 		for _, f := range c.input.Kernels {
 			if (f.Injected == 1 && len(f.Params) == 2) || attentionOp(f) != "" || tensorOp(f) == "$denseLayer" || tensorOp(f) == "$conv3Relu" {
@@ -327,6 +332,19 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 
 		return value{device: true, grid: &grid{op: "uninitialized", w: c.dimension(s, x.Len), h: 1}}, true
 	case *ir.GPUFromExpr:
+		if c.input.UsesReductions && c.readGrid(s, x.Host, false) == nil {
+			// Host writes replace the storage version. Retain the version
+			// seen by the copy, even if the source is later overwritten.
+			m := c.collection(s, x.Host)
+			c.charge(len(m.cells))
+			var elem value
+			for i, v := range m.cells {
+				if i >= m.start && i < m.end {
+					elem = join(elem, v)
+				}
+			}
+			return value{device: true, grid: &grid{op: "upload", w: int64(m.end-m.start), h: 1, elem: elem, upload: &m}}, true
+		}
 		return value{device: true, grid: s[c.gridSlot(s, x.Host, false)].v.grid}, true
 	}
 	return value{}, false

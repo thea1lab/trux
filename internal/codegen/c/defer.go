@@ -185,6 +185,8 @@ func setDeferArgIDs(stmt ir.Stmt, id int) {
 			mark(e.Map)
 		case *ir.GPUAllocExpr:
 			mark(e.Len)
+		case *ir.GPUReduceExpr:
+			mark(e.Buffer)
 		case *ir.GPUFromExpr:
 			mark(e.Host)
 		}

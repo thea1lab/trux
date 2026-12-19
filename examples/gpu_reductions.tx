@@ -1,0 +1,23 @@
+package main
+
+import "gpu"
+
+func main() int
+  ensures result == 0
+{
+  let scores []int = make([]int, 257)
+  scores[1] = 42
+  scores[255] = -3
+  scores[256] = 42
+  let data gpu.Buffer[int] = gpu.from(scores)
+  scores[1] = 0
+  let total int = gpu.sum(data)
+  let best int = gpu.max(data)
+  let first int = gpu.argmax(data)
+  gpu.free(data)
+  assert(total == 81, "wrong sum")
+  assert(best == 42, "wrong maximum")
+  assert(first == 1, "expected the first maximum")
+  print(total, " ", best, " ", first)
+  return 0
+}
