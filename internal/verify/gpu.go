@@ -9,6 +9,33 @@ import (
 
 var validWorkspace = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]{0,62}$`)
 
+func indexFill(f *ir.Func) bool {
+	if f == nil || !f.Kernel || f.Injected != 1 || (len(f.Params) != 2 && len(f.Params) != 3) {
+		return false
+	}
+	buf, ok := f.Params[1].Type.(*ast.GPUBufferType)
+	return ok && buf.Elem == ast.IntType && (len(f.Params) == 2 || f.Params[2].Type == ast.IntType)
+}
+
+// An index fill writes the lane number once, with no reads. The host
+// establishes that the optional offset is zero and the launch covers dst.
+func (c *checker) indexKernel(f *ir.Func) {
+	if !f.Independent || len(f.Contracts) != 1 || f.Contracts[0].Kind != "ensures" || len(f.Body) != 1 {
+		c.stop("expected one independent index write and its postcondition")
+	}
+	lane := variable(f.Params[0].Name)
+	index := lane
+	if len(f.Params) == 3 {
+		index = binary(lane, "+", variable(f.Params[2].Name))
+	}
+	cell := at(f.Params[1].Name, index)
+	write, ok := f.Body[0].(*ir.IndexAssignStmt)
+	if !ok || write.Operator != "" || !cell(write.Target) || !lane(write.Value) ||
+		!binary(cell, "==", lane)(f.Contracts[0].Condition) {
+		c.stop("expected the kernel and postcondition to write the lane index")
+	}
+}
+
 // A pointwise kernel is quantified over the active lanes of a launch.
 // The host must prove exact coverage, initialization and finite arithmetic.
 // Requiring both the load and store at the injected coordinate proves

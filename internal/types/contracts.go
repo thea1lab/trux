@@ -52,7 +52,7 @@ func (c *checker) checkContracts(fn *ast.FuncDecl) error {
 				delete(inputs, "result1")
 			}
 		}
-		typ, err := c.contractExpr(clause.Condition, inputs, 0)
+		typ, err := c.contractExpr(clause.Condition, inputs, 0, fn.Kernel && clause.Kind == "ensures")
 		if err != nil {
 			return err
 		}
@@ -63,11 +63,11 @@ func (c *checker) checkContracts(fn *ast.FuncDecl) error {
 	return nil
 }
 
-func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, depth int) (ast.Type, error) {
+func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, depth int, kernelPost bool) (ast.Type, error) {
 	if depth > 128 {
 		return nil, typeError(expr.Pos(), "contract nesting limit exceeded")
 	}
-	child := func(e ast.Expression) (ast.Type, error) { return c.contractExpr(e, inputs, depth+1) }
+	child := func(e ast.Expression) (ast.Type, error) { return c.contractExpr(e, inputs, depth+1, kernelPost) }
 	var typ ast.Type
 	var err error
 	switch e := expr.(type) {
@@ -144,13 +144,22 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 		}
 		typ, err = binaryType(e.Pos(), e.Operator, l, r)
 	case *ast.IndexExpr:
-		base, err := child(e.Collection)
-		if err != nil {
-			return nil, err
+		if id, ok := e.Collection.(*ast.IdentExpr); ok && kernelPost {
+			if buf, ok := inputs[id.Name].(*ast.GPUBufferType); ok && buf.Elem == ast.IntType {
+				c.setExpr(id, buf, OriginOwned)
+				typ = buf.Elem
+			}
 		}
-		elem, ok := ast.ElementType(base)
-		if !ok {
-			return nil, typeError(e.Pos(), "expected an indexed collection")
+		if typ == nil {
+			base, err := child(e.Collection)
+			if err != nil {
+				return nil, err
+			}
+			elem, ok := ast.ElementType(base)
+			if !ok {
+				return nil, typeError(e.Pos(), "expected an indexed collection")
+			}
+			typ = elem
 		}
 		index, err := child(e.Index)
 		if err != nil {
@@ -159,7 +168,6 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 		if index != ast.IntType {
 			return nil, typeError(e.Pos(), "expected int index")
 		}
-		typ = elem
 	case *ast.CallExpr:
 		if e.Callee == "fitsTensor" && depth == 0 && e.Package == "" {
 			for _, a := range e.Args {
@@ -435,7 +443,7 @@ func (c *checker) checkLoopContracts(locals *scope, clauses []ast.Contract) erro
 	}
 	measure := false
 	for _, cl := range clauses {
-		t, err := c.contractExpr(cl.Condition, inputs, 0)
+		t, err := c.contractExpr(cl.Condition, inputs, 0, false)
 		if err != nil {
 			return err
 		}

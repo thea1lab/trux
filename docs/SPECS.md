@@ -165,6 +165,7 @@ For several mutable arguments the proof requires disjoint local outputs and fixe
 
 | Contract | Property checked |
 | --- | --- |
+| `dst[i] == i` or `dst[i + base] == i` | Each lane writes its index once to an integer buffer. The [launch](../compare.tx) must cover the whole buffer and prove that any offset is zero. |
 | `scales(data, factor)` | Each active lane multiplies its own element in a named float workspace by a literal factor. |
 | `matmul(a, b, out, n)` | Each output cell is the row by column dot product of two square integer matrices. |
 | `jacobi(src, dst, width, height)` | Borders stay unchanged. Each interior cell is the truncated mean of the center and four neighbors. |

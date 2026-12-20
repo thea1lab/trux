@@ -1,0 +1,78 @@
+package main
+
+import "gpu"
+import "time"
+
+kernel func direct(i int, dst gpu.Buffer[int])
+  ensures dst[i] == i
+{
+  dst[i] = i
+}
+
+kernel func offset(i int, dst gpu.Buffer[int], base int)
+  ensures dst[i + base] == i
+{
+  dst[i + base] = i
+}
+
+func main() int
+  ensures result == 0
+{
+  let n int = 1048576
+  let launches int = 100
+  let directSum int = 0
+  let directMin int = 0
+  let directMax int = 0
+  let offsetSum int = 0
+  let offsetMin int = 0
+  let offsetMax int = 0
+
+  // Start each round with a wrong value at every index.
+  let blank []int = make([]int, n)
+  blank[0] = -1
+  let host []int = make([]int, n)
+  for let round int = 0; round < 8; round += 1 {
+    let dst gpu.Buffer[int] = gpu.from(blank)
+    let start int = time.monotonicNanos()
+    if round % 2 == 0 {
+      for let k int = 0; k < launches; k += 1 {
+        gpu.launch1d(direct, n, dst)
+      }
+    } else {
+      for let k int = 0; k < launches; k += 1 {
+        gpu.launch1d(offset, n, dst, 0)
+      }
+    }
+    gpu.sync()
+    let nanos int = (time.monotonicNanos() - start) / launches
+
+    gpu.to(dst, host)
+    gpu.free(dst)
+    for let i int = 0; i < n; i += 1 {
+      assert(host[i] == i, "mismatch")
+    }
+    if round % 2 == 0 {
+      directSum += nanos
+      if round == 0 || nanos < directMin {
+        directMin = nanos
+      }
+      if round == 0 || nanos > directMax {
+        directMax = nanos
+      }
+      print("round ", round, " direct ns/launch ", nanos)
+    } else {
+      offsetSum += nanos
+      if round == 1 || nanos < offsetMin {
+        offsetMin = nanos
+      }
+      if round == 1 || nanos > offsetMax {
+        offsetMax = nanos
+      }
+      print("round ", round, " offset ns/launch ", nanos)
+    }
+  }
+  // For four samples, the median is the mean of the two middle values.
+  print("direct median ns/launch ", (directSum - directMin - directMax) / 2)
+  print("offset median ns/launch ", (offsetSum - offsetMin - offsetMax) / 2)
+  return 0
+}

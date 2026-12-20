@@ -235,6 +235,19 @@ func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 			}
 		}
 	}
+	if indexFill(f) {
+		if t.Axes != 1 || len(t.Args) != len(f.Params)-1 || c.check(f.Name).Status != "proven" {
+			c.stop("unproven index fill")
+		}
+		slot := c.gridSlot(s, t.Args[0], true)
+		n := c.dimension(s, t.Dims[0])
+		if n != s[slot].v.grid.length() || len(t.Args) == 2 && !c.eval(s, t.Args[1]).same(point(0)) {
+			c.stop("index fill requires full coverage and zero offset")
+		}
+		c.setGrid(s, slot, grid{op: "indices", w: n, h: 1, elem: value{hi: n - 1}})
+		s[slot].v.pending = true
+		return
+	}
 	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
 		factor := c.scaleKernel(f)
 		slot := c.gridSlot(s, t.Args[0], true)
@@ -510,7 +523,11 @@ func (c *checker) linearGrid(s scope, stmt ir.Stmt, index, bound string, n int64
 	}
 	equal := func(e ir.Expr, op string) bool {
 		x, ok := e.(*ir.BinaryExpr)
-		return ok && x.Operator == op && read(x.Left) != nil && read(x.Left) == read(x.Right)
+		if !ok || x.Operator != op {
+			return false
+		}
+		left := read(x.Left)
+		return left != nil && (left == read(x.Right) || left.op == "indices" && named(x.Right, index))
 	}
 	switch x := stmt.(type) {
 	case *ir.IndexAssignStmt:

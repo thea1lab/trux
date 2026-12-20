@@ -198,6 +198,8 @@ func (c *checker) run() {
 			c.rotationKernel(c.fn)
 		} else if c.fn.Injected == 2 {
 			c.gridKernel(c.fn)
+		} else if indexFill(c.fn) {
+			c.indexKernel(c.fn)
 		} else {
 			c.scaleKernel(c.fn)
 		}

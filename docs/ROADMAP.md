@@ -358,7 +358,7 @@ We can defer garbage collection, reference counting, a user-facing borrow checke
 
 ## Verification baseline
 
-The full Go suite and the 13 generated C examples in the sanitizer script passed at the reviewed commit. The additional pointer and memory examples above were outside that suite.
+On December 19, 2026, the full Go suite, compiler build, all 36 [sanitizer checks](../benchmarks/runtime/sanitize.sh), benchmarks and tiny transformer passed. Run these commands from the repository root.
 
 ```sh
 go test -count=1 ./...
@@ -368,55 +368,38 @@ make bench
 (cd examples/projects/tiny_transformer && ../../../bin/trux run main.tx)
 ```
 
-The GPU numbers below come from individual runs on an NVIDIA GeForce GTX 1660. They describe this machine and these workloads. Repeat comparisons on the same hardware and record warm and cold timings separately.
+These timings come from one run on a shared NVIDIA GeForce GTX 1660. The [original review](#original-engineering-review) retains the December 18 measurements.
 
 | Workload | CPU | GPU | CPU time / GPU time |
 | --- | ---: | ---: | ---: |
-| Matrix multiplication | 146 ms | 145 ms | 1.01x |
-| Jacobi stencil | 1,643 ms | 197 ms | 8.34x |
-| Four-layer CNN | 8,005 ms | 393 ms | 20.37x |
-| Transformer generation | 2,700 ms | 512 ms | 5.27x |
-| Transformer prefill | 48.3 ms | 5.9 ms | 8.19x |
+| Matrix multiplication | 146 ms | 162 ms | 0.90x |
+| Jacobi stencil | 1,993 ms | 200 ms | 9.97x |
+| Four-layer CNN | 7,538 ms | 380 ms | 19.84x |
+| Transformer generation | 2,592.75 ms | 466.49 ms | 5.56x |
+| Transformer prefill | 46.85 ms | 8.49 ms | 5.52x |
 
-Matrix, stencil and CNN reported zero mismatches. With buffers already resident, ten matrix launches averaged 6.3 ms each. The first matrix timing included setup and transfers. The transformer matched the reference tokens and text. All 7,540 GPU values were within `1e-9` of the reference.
+The integer workload took 8.64 ms and returned checksum `496477`. Matrix, stencil and CNN reported zero mismatches. Their GPU times include setup and transfers. With buffers already on the GPU, ten matrix launches averaged 7.95 ms each.
+
+The transformer matched the reference tokens and text. All 7,540 GPU values were within `1e-9` of the reference. All 7,020 cached values matched the uncached GPU results within the same tolerance. Inference used one upload and one download.
 
 ### GPU comparison program
 
-Save this as `compare.tx` and run `./bin/trux run compare.tx`. Even rounds use direct indexing and odd rounds use the offset. Each round times 100 launches followed by one synchronization. The program checks all 1,048,576 outputs after timing. Compare the median per-launch time for each group of four rounds.
+Run [`compare.tx`](../compare.tx) from the repository root after `make build`.
 
-```go
-package main
-import "gpu"
-import "time"
-kernel func direct(i int, dst gpu.Buffer[int]) {
-  dst[i] = i
-}
-kernel func offset(i int, dst gpu.Buffer[int], base int) {
-  dst[i + base] = i
-}
-func main() int {
-  let n int = 1048576
-  let dst gpu.Buffer[int] = gpu.alloc(n)
-  let host []int = make([]int, n)
-  for let j int = 0; j < 8; j = j + 1 {
-    let start int = time.monotonicNanos()
-    for let k int = 0; k < 100; k = k + 1 {
-      if j % 2 == 0 {
-        gpu.launch1d(direct, n, dst)
-      } else {
-        gpu.launch1d(offset, n, dst, 0)
-      }
-    }
-    gpu.sync()
-    print(j, " ns ", (time.monotonicNanos() - start) / 100)
-    gpu.to(dst, host)
-    for let i int = 0; i < n; i = i + 1 {
-      assert(host[i] == i, "mismatch")
-    }
-  }
-  return 0
-}
+```sh
+./bin/trux run compare.tx
 ```
+
+Even rounds use `dst[i] = i` and odd rounds use `dst[i + base] = i` with `base = 0`. Each round starts with an incorrect value in every cell. The timer covers 100 launches and one synchronization. The program then downloads and checks all 1,048,576 outputs.
+
+All eight rounds passed on the GTX 1660. The program reports the median of four round averages for each kernel, in whole nanoseconds per launch.
+
+| Store | Round averages (ns/launch) | Median (ns/launch) |
+| --- | --- | ---: |
+| Direct | 64,851, 79,126, 101,300, 56,027 | 71,988 |
+| Offset | 57,084, 104,679, 66,862, 72,677 | 69,769 |
+
+The difference between medians was smaller than the variation between rounds for either kernel. Running `./bin/trux run --explain-gpu compare.tx` confirmed that the compiler proved both kernels write distinct elements without runtime guards.
 
 ---
 
