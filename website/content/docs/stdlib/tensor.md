@@ -36,3 +36,11 @@ accept every [GPU buffer type](/docs/stdlib/gpu/#types).
 In the example, `table` and `rows` share `device`. Freeing `device`
 invalidates both views. The three computed results have their own
 storage, so the example frees each one.
+
+## Sparse inputs
+
+The verifier can skip implicit zeros when it checks transpose, addition
+and matrix multiplication. For a large sparse product, it visits the
+stored entries that can contribute to each dot product and adds them in
+the original order. This preserves floating-point rounding. The GPU
+still uses the full buffer and executes the same kernel.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"slices"
 	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -14,7 +15,10 @@ import (
 // A nonconstant term is exactly the original input on the current row.
 // Arithmetic requires singleton operands. In particular, endpoint tests
 // never stand in for a proof of nonlinear arithmetic.
-type term struct{ low, high int64 }
+type term struct {
+	low, high int64
+	memory    *memory
+}
 type env map[string]term
 type machine struct {
 	functions map[string]*ir.Func
@@ -27,7 +31,7 @@ var errSplit = errors.New("split the input interval")
 type rejection struct{ error }
 
 func reject(msg string)     { panic(rejection{errors.New(msg)}) }
-func constant(n int64) term { return term{n, n} }
+func constant(n int64) term { return term{low: n, high: n} }
 func boolean(b bool) term {
 	if b {
 		return constant(1)
@@ -35,6 +39,9 @@ func boolean(b bool) term {
 	return constant(0)
 }
 func (t term) number() int64 {
+	if t.memory != nil {
+		reject("expected scalar")
+	}
 	if t.low != t.high {
 		panic(rejection{errSplit})
 	}
@@ -53,8 +60,8 @@ func newMachine(p *ir.Program) (*machine, error) {
 		return nil, fmt.Errorf("GPU functions outside certificate rules")
 	}
 	for _, f := range p.Functions {
-		if f.Kernel || m.functions[f.Name] != nil || len(f.Params) > 2 || f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType {
-			return nil, fmt.Errorf("%s: certificate requires a scalar function with at most two parameters", f.Name)
+		if f.Kernel || m.functions[f.Name] != nil || f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType {
+			return nil, fmt.Errorf("%s: certificate requires scalar inputs and result", f.Name)
 		}
 		for _, arg := range f.Params {
 			if arg.Mutable || arg.Type != ast.IntType && arg.Type != ast.BoolType {
@@ -80,7 +87,7 @@ func newMachine(p *ir.Program) (*machine, error) {
 	return m, nil
 }
 
-func (m *machine) evaluate(f *ir.Func, a, b, second int64) (row Row, err error) {
+func (m *machine) evaluate(f *ir.Func, a, b int64, coordinates []int64) (row Row, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			if r, ok := v.(rejection); ok {
@@ -93,11 +100,14 @@ func (m *machine) evaluate(f *ir.Func, a, b, second int64) (row Row, err error) 
 	row.Low, row.High = a, b
 	var args []term
 	if len(f.Params) >= 1 {
-		args = []term{{a, b}}
+		args = []term{{low: a, high: b}}
 	}
-	if len(f.Params) == 2 {
-		row.Second = second
-		args = append(args, constant(second))
+	if len(coordinates) > 0 {
+		row.Second = coordinates[0]
+		row.Extra = slices.Clone(coordinates[1:])
+		for _, n := range coordinates {
+			args = append(args, constant(n))
+		}
 	}
 	v, allowed := m.call(f, args)
 	switch {
@@ -106,7 +116,7 @@ func (m *machine) evaluate(f *ir.Func, a, b, second int64) (row Row, err error) 
 	case v.low == v.high:
 		row.Kind = "constant"
 		row.Constant = v.low
-	case v == (term{a, b}):
+	case v == (term{low: a, high: b}):
 		row.Kind = "identity"
 	default:
 		reject("invalid symbolic result")
@@ -171,6 +181,22 @@ func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
 			old, exists := s[x.Name]
 			locals = append(locals, saved{x.Name, old, exists})
 			s[x.Name] = m.expr(s, x.Value)
+		case *ir.IndexAssignStmt:
+			cell := m.cell(s, x.Target)
+			v := m.expr(s, x.Value)
+			if x.Operator != "" {
+				v = calculate(x.Operator, cell.number(), v.number())
+			}
+			*cell = v
+		case *ir.PrintStmt:
+			// Prove argument evaluation only. Output is external.
+			for _, arg := range x.Args {
+				if _, ok := arg.(*ir.StringLiteral); !ok {
+					if m.expr(s, arg).memory != nil {
+						reject("unsupported print argument")
+					}
+				}
+			}
 		case *ir.AssignStmt:
 			old, ok := s[x.Name]
 			if !ok || len(x.Targets) > 1 {
@@ -231,35 +257,35 @@ func (m *machine) loop(s env, loop *ir.ForStmt) (term, bool) {
 		}
 		m.block(s, []ir.Stmt{loop.Init})
 	}
-	var previous int64
-	for first := true; ; first = false {
+	var previous, current []int64
+	for {
 		m.tick()
-		var measure ir.Expr
 		for _, cl := range loop.Contracts {
-			switch cl.Kind {
-			case "invariant":
+			if cl.Kind == "invariant" {
 				if m.expr(s, cl.Condition).number() != 1 {
 					reject("failed loop invariant")
 				}
-			case "decreases":
-				if measure != nil {
-					reject("duplicate loop measure")
-				}
-				measure = cl.Condition
-			default:
+			} else if cl.Kind != "decreases" {
 				reject("unsupported loop clause")
 			}
 		}
 		if loop.Condition != nil && m.expr(s, loop.Condition).number() == 0 {
 			return term{}, false
 		}
-		if measure != nil {
-			n := m.expr(s, measure).number()
-			if n < 0 || !first && n >= previous {
-				reject("invalid loop progress")
+		current = current[:0]
+		for _, cl := range loop.Contracts {
+			if cl.Kind == "decreases" {
+				n := m.expr(s, cl.Condition).number()
+				if n < 0 {
+					reject("invalid loop progress")
+				}
+				current = append(current, n)
 			}
-			previous = n
 		}
+		if len(previous) > 0 && slices.Compare(current, previous) >= 0 {
+			reject("invalid loop progress")
+		}
+		previous, current = current, previous
 		if v, returned := m.block(s, loop.Body); returned {
 			return v, true
 		}
@@ -274,10 +300,19 @@ func (m *machine) loop(s env, loop *ir.ForStmt) (term, bool) {
 
 func (m *machine) expr(s env, e ir.Expr) term {
 	m.tick()
+	if e != nil {
+		if t, ok := e.Type().(*ast.SliceType); ok && (t.Elem == ast.IntType || t.Elem == ast.BoolType) {
+			return term{memory: m.slice(s, e)}
+		}
+	}
 	if e == nil || e.Type() != ast.IntType && e.Type() != ast.BoolType {
 		reject("non-scalar expression")
 	}
 	switch x := e.(type) {
+	case *ir.LenExpr:
+		return constant(int64(len(m.slice(s, x.Value).cells)))
+	case *ir.IndexExpr:
+		return *m.cell(s, x)
 	case *ir.IntLiteral:
 		n, err := strconv.ParseInt(x.Value, 10, 64)
 		if err != nil {

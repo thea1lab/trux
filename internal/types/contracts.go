@@ -14,7 +14,7 @@ var attentionTypes = map[string]string{
 
 func ContractBuiltin(name string) bool {
 	switch name {
-	case "$histogram", "$scatterSum", "$scatterMin", "$scatterMax", "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$pointwise", "$relu", "$allBetween", "$serving":
+	case "$gather", "$histogram", "$scatterSum", "$scatterMin", "$scatterMax", "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$pointwise", "$relu", "$allBetween", "$serving":
 		return true
 	}
 	return len(name) > 1 && name[0] == '$' && AttentionOp(name[1:])
@@ -279,6 +279,29 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 			typ = ast.BoolType
 			break
 		}
+		if e.Package == "" && depth == 0 && kernelPost && e.Callee == "gather" {
+			if len(e.Args) != 3 {
+				return nil, typeError(e.Pos(), "gather expects data, indices and output buffers")
+			}
+			for i, a := range e.Args {
+				id, ok := a.(*ast.IdentExpr)
+				if !ok {
+					return nil, typeError(a.Pos(), "expected a buffer parameter")
+				}
+				buf, ok := inputs[id.Name].(*ast.GPUBufferType)
+				want := ast.FloatType
+				if i == 1 {
+					want = ast.IntType
+				}
+				if !ok || buf.Elem != want {
+					return nil, typeError(a.Pos(), "expected gpu.Buffer[%s]", want)
+				}
+				c.setExpr(id, buf, OriginOwned)
+			}
+			e.ResolvedCallee = "$gather"
+			typ = ast.BoolType
+			break
+		}
 		if e.Package == "" && depth == 0 && (e.Callee == "histogram" || e.Callee == "scatterSum" || e.Callee == "scatterMin" || e.Callee == "scatterMax") {
 			want := 3
 			if e.Callee == "histogram" {
@@ -453,7 +476,6 @@ func (c *checker) checkLoopContracts(locals *scope, clauses []ast.Contract) erro
 			}
 		}
 	}
-	measure := false
 	for _, cl := range clauses {
 		t, err := c.contractExpr(cl.Condition, inputs, 0, false)
 		if err != nil {
@@ -461,10 +483,6 @@ func (c *checker) checkLoopContracts(locals *scope, clauses []ast.Contract) erro
 		}
 		expected := ast.BoolType
 		if cl.Kind == "decreases" {
-			if measure {
-				return typeError(cl.Pos, "duplicate decreases clause")
-			}
-			measure = true
 			expected = ast.IntType
 		}
 		if t != expected {

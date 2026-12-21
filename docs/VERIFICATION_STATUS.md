@@ -1,6 +1,6 @@
 # Mandatory proof coverage
 
-**All 69 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 278 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
+**All 70 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 280 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
 
 Run these commands from the repository root.
 
@@ -10,15 +10,15 @@ make verify-programs
 ./benchmarks/runtime/sanitize.sh
 ```
 
-The first command checks the proof examples, seven Trux tests and a scalar proof certificate. It compares 8,447 native cases at both `-O0` and `-O2`, sampling 51 wide intervals. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 48 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
+The first command checks the proof examples, seven Trux tests and a scalar proof certificate. It compares 8,447 native cases at both `-O0` and `-O2`, sampling 51 wide intervals. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 51 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. Three are HTTP servers. The harness binds them to loopback, checks responses and terminates them, so these runs omit exit-time leak checks. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
 
-Run `make sanitize-gpu` separately on a CUDA host with Compute Sanitizer installed. It checks eight GPU examples for device memory errors, leaks and uninitialized reads. The tiled matrix kernel also runs under the race and synchronization checkers.
+Run `make sanitize-gpu` separately on a CUDA host with Compute Sanitizer installed. It checks nine GPU examples for device memory errors, leaks and uninitialized reads. The tiled matrix kernel also runs under the race and synchronization checkers.
 
 ## Which programs build?
 
 | Location | Passing entry points |
 | --- | --- |
-| `examples/` | `arithmetic`, `assertions`, `callbacks`, `collections`, `control_flow`, `else_if`, `fibonacci`, `generic`, `gpu_device`, `gpu_histogram`, `gpu_matrix_multiply`, `gpu_reductions`, `gpu_streams`, `gpu_tensor`, `gpu_tiled`, `gpu_views`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `methods`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings`, `try` |
+| `examples/` | `arithmetic`, `assertions`, `callbacks`, `collections`, `control_flow`, `else_if`, `fibonacci`, `generic`, `gpu_device`, `gpu_gather`, `gpu_histogram`, `gpu_matrix_multiply`, `gpu_reductions`, `gpu_streams`, `gpu_tensor`, `gpu_tiled`, `gpu_views`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `methods`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings`, `try` |
 | `examples/greeting/` | `main.tx` and the separate greeting test |
 | `examples/modules/` | `basic`, `mut_parameters`, `private_names`, `same_package_math`, `transitive` |
 | `examples/projects/` | `csv_quoting`, `csv_roster`, `digits_server`, `file_notes`, `gradebook`, `http_multi_file`, `http_server`, `interactive_counter`, `io_basics`, both `mnist_mlp` programs, `native_stats`, `rotate_image`, `scorebook`, `shakespeare_server`, `tiny_transformer`, `verified_loops`, `verified_scores` |
@@ -48,4 +48,4 @@ The standalone transformer accepts a decoded prompt of 1 to 128 bytes. The serve
 
 [The contract rules](SPECS.md#function-contracts) describe the supported typed IR. Each passing program must discharge every declared obligation. A contract about exit status alone leaves printed text unspecified. The verifier assumes sufficient resources. It does not prove the implementation of the allocator, the absence of native memory leaks or equivalence of generated machine code.
 
-The separate certificate checker handles a smaller scalar fragment. Full assurance would also need precise source and target semantics, proofs of the verification rules and of lowering between each representation, a modeled runtime, and a verified native code path or a checker for each translation. The native comparisons and sanitizers help catch defects while that work remains open.
+The independent interpreter replays certificates for scalar functions with bounded local slices. Full assurance would also need precise source and target semantics, proofs of the verification rules and of lowering between each representation, a modeled runtime, and a verified native code path or a checker for each translation. The native comparisons and sanitizers help catch defects while that work remains open.

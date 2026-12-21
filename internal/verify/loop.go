@@ -35,6 +35,9 @@ func (c *checker) local(s scope, t *ir.LetStmt) binding {
 		}
 		return binding{t.Name, c.dictionary(s, t.Value)}
 	case *ast.PointerType:
+		if ref := c.nodeValue(s, t.Value); ref != nil {
+			return binding{t.Name, value{ref: ref}}
+		}
 		if id, ok := t.Value.(*ir.IdentExpr); ok {
 			slot := c.live(s, id, "JSON value")
 			return binding{t.Name, s[slot].v}
@@ -169,7 +172,7 @@ func (c *checker) assign(s scope, t *ir.AssignStmt) {
 	if t.Operator != "" {
 		v = c.math(s, t.Operator, s[i].v, v)
 	}
-	v.writeCount = nil
+	v.netValue = nil
 	s[i].v = v
 }
 
@@ -242,6 +245,16 @@ func (c *checker) loop(outer scope, t *ir.ForStmt) bool {
 func (c *checker) induction(s scope, t *ir.ForStmt) bool {
 	if t.Condition == nil {
 		c.stop("induction requires a loop condition")
+	}
+	var measures []*ir.IdentExpr
+	for _, cl := range t.Contracts {
+		if cl.Kind == "decreases" {
+			id, _ := cl.Condition.(*ir.IdentExpr)
+			measures = append(measures, id)
+		}
+	}
+	if len(measures) > 1 || len(measures) == 1 && t.Post == nil && len(t.Body) > 0 && isBranch(t.Body[len(t.Body)-1]) {
+		return c.rankedLoop(s, t, measures)
 	}
 	body, step := t.Body, t.Post
 	if step == nil && len(body) > 0 {

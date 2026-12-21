@@ -42,14 +42,23 @@ func (c *checker) netMutate(s scope, x *ir.NetCallExpr) bool {
 // The TCP runtime loops until the payload is complete or an error
 // occurs. Link a count and its error by this particular call, so later
 // assignments and unrelated writes cannot inherit its success guarantee.
-type tcpWrite struct {
-	slot    int
-	minimum int64
+type netOutcome struct {
+	slot         int
+	minimum      int64
+	emptyOnError bool
 }
 
 func tcpResult(s scope, minimum, maximum int64) (value, value, bool) {
-	event := &tcpWrite{len(s), minimum}
-	return value{hi: maximum, writeCount: event}, value{hi: 1, writeError: event}, true
+	event := &netOutcome{slot: len(s), minimum: minimum}
+	return value{hi: maximum, netValue: event}, value{hi: 1, netError: event}, true
+}
+
+// Failed TCP and UDP reads return empty data. UDP send errors
+// report zero bytes. A failed TCP write may have sent a prefix.
+func emptyOnFailure(s scope, v value) (value, value, bool) {
+	event := &netOutcome{slot: len(s), emptyOnError: true}
+	v.netValue = event
+	return v, value{hi: 1, netError: event}, true
 }
 
 func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
@@ -86,14 +95,14 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 		if maxBytes.lo < 0 {
 			c.stop("net.read maxBytes must be non-negative")
 		}
-		return value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi}, value{hi: 1}, true
+		return emptyOnFailure(s, value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
 	case types.NetCallReadString:
 		c.checkNetHandle(s, x.Args[0], "conn")
 		maxBytes := c.eval(s, x.Args[1])
 		if maxBytes.lo < 0 {
 			c.stop("net.readString maxBytes must be non-negative")
 		}
-		return value{lo: 0, hi: maxBytes.hi}, value{hi: 1}, true
+		return emptyOnFailure(s, value{lo: 0, hi: maxBytes.hi})
 	case types.NetCallBindUDP:
 		c.eval(s, x.Args[0])
 		port := c.eval(s, x.Args[1])
@@ -109,14 +118,14 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 			c.stop("UDP destination port must be in [1, 65535]")
 		}
 		_, _, limit, _ := c.inspectBytesArg(s, x.Args[3])
-		return value{hi: limit}, value{hi: 1}, true
+		return emptyOnFailure(s, value{hi: limit})
 	case types.NetCallUDPRecv:
 		c.checkNetHandle(s, x.Args[0], "udp")
 		maxBytes := c.eval(s, x.Args[1])
 		if maxBytes.lo < 0 {
 			c.stop("net.udpRecv maxBytes must be non-negative")
 		}
-		return value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi}, value{hi: 1}, true
+		return emptyOnFailure(s, value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
 	case types.NetCallHTTPGet:
 		c.eval(s, x.Args[0])
 		return value{netKind: "response"}, value{hi: 1}, true

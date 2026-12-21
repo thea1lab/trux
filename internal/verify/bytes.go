@@ -96,6 +96,7 @@ func (c *checker) bytesMutate(s scope, b *ir.BytesCallExpr) bool {
 		c.stop("cannot modify borrowed byte buffer")
 	}
 	if s[slot].v.dynamic != nil {
+		s[slot].v.netValue = nil
 		if exact {
 			n := int64(len(addCells))
 			if s[slot].v.lo <= math.MaxInt64-n {

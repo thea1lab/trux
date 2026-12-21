@@ -1,0 +1,33 @@
+package main
+
+import "gpu"
+
+kernel func selectRows(i int, data gpu.Buffer[float], keys gpu.Buffer[int], out gpu.Buffer[float])
+  ensures gather(data, keys, out)
+{
+  out[i] = data[keys[i]]
+}
+
+func main() int
+  ensures result == 0
+{
+  let values = make([]float, 4)
+  values[1] = 12.0
+  values[3] = 25.0
+  let indices = make([]int, 3)
+  indices[0] = 2
+  indices[2] = 2
+  let owner = gpu.from(values)
+  let data = gpu.view(owner, 1, 4)
+  let keys = gpu.from(indices)
+  let out gpu.Buffer[float] = gpu.alloc(3)
+  gpu.launch1d(selectRows, 3, data, keys, out)
+  gpu.sync()
+  gpu.to(out, values[0:3])
+  assert(values[0] == 25.0 && values[1] == 12.0 && values[2] == 25.0, "gather")
+  print("gather ", values[0], " ", values[1], " ", values[2])
+  gpu.free(out)
+  gpu.free(keys)
+  gpu.free(owner)
+  return 0
+}

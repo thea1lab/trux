@@ -252,6 +252,26 @@ func CompactFreshSlice(view *SliceExpr) *MakeExpr {
 	return &out
 }
 
+// CheckedFreshSlice permits pure bounds on a fixed-size allocation.
+// The emitter must check the original range before allocating its length.
+func CheckedFreshSlice(view *SliceExpr) bool {
+	fresh, ok := view.Collection.(*MakeExpr)
+	if !ok {
+		return false
+	}
+	dynamic := false
+	for _, bound := range []Expr{view.Start, view.End} {
+		switch bound.(type) {
+		case *IdentExpr:
+			dynamic = true
+		case nil, *IntLiteral:
+		default:
+			return false
+		}
+	}
+	return dynamic && CompactFreshSlice(&SliceExpr{Collection: fresh}) != nil
+}
+
 func isZeroBound(e Expr) bool {
 	n, ok := e.(*IntLiteral)
 	return ok && n.Value == "0"
@@ -568,7 +588,7 @@ func AllocatesDirectlyInTargetArena(expr Expr) bool {
 		// An alias of an existing local still needs the normal copy.
 		_, fresh := expr.Collection.(*MakeExpr)
 		_, slice := expr.Collection.Type().(*ast.SliceType)
-		return fresh && slice && ((expr.Start == nil || isZeroBound(expr.Start)) && expr.End == nil || CompactFreshSlice(expr) != nil)
+		return fresh && slice && ((expr.Start == nil || isZeroBound(expr.Start)) && expr.End == nil || CompactFreshSlice(expr) != nil || CheckedFreshSlice(expr))
 	case *CloneExpr, *MakeExpr, *NewExpr, *ReadLineExpr, *EnvExpr,
 		*CreateDirExpr, *RemoveExpr, *WriteFileExpr, *WriteCSVExpr, *WritePPMExpr,
 		*ReadFileExpr, *ReadDirExpr, *ReadCSVExpr, *ReadPPMExpr:

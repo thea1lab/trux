@@ -28,7 +28,13 @@ for source in "${sources[@]}"; do
         json_parsing) extra=(internal/runtime/c/yyjson/yyjson.c) ;;
         sqlite_database) extra=(internal/runtime/c/sqlite/sqlite3.c -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION) ;;
     esac
-    "${CC:-cc}" -std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined \
+    flags=(-std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined)
+    if (( ${#extra[@]} )); then
+        object="$work/$(basename "${extra[0]}" .c).o"
+        "${CC:-cc}" "${flags[@]}" -c "${extra[@]}" -o "$object"
+        extra=("$object")
+    fi
+    "${CC:-cc}" "${flags[@]}" \
         "$work/$name.c" "${extra[@]}" -lm -o "$work/check"
     if [[ $name == read_csv ]]; then
         awk 'BEGIN {for (i=0;i<500000;i++) print "one,two,three,four"}' > "$work/data.csv"
@@ -61,3 +67,6 @@ done
 "$work/gradebook" > "$work/output"
 printf 'pass\n' | diff -u - "$work/output"
 echo "checked examples/projects/gradebook/main.tx (separate compilation)"
+
+# Long-running servers are terminated after the responses are checked.
+python3 benchmarks/runtime/sanitize_http.py "$work"

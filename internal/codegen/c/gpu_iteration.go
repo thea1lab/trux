@@ -61,49 +61,57 @@ func isolatedGPUIteration(program *ir.Program, body []ir.Stmt, condition ir.Expr
 	if !local(condition) || post != nil && !scalarAssignment(post) {
 		return false
 	}
-	for _, st := range body {
-		switch x := st.(type) {
-		case *ir.LetStmt:
-			if !local(x.Value) {
-				return false
-			}
-			switch x.Value.Type().(type) {
-			case *ast.StructType, *ast.ListType, *ast.SliceType, *ast.MapType, *ast.TupleType:
-				aggregate = aggregate || carriesGPU(program, x.Value.Type(), map[string]bool{})
-			}
-		case *ir.AssignStmt:
-			if !scalarAssignment(st) {
-				return false
-			}
-		case *ir.GPUCopyStmt:
-			if !local(x.First) || !local(x.Second) {
-				return false
-			}
-		case *ir.GPULaunchStmt:
-			for _, e := range x.Dims {
-				if !local(e) {
+	var isolated func([]ir.Stmt) bool
+	isolated = func(body []ir.Stmt) bool {
+		for _, st := range body {
+			switch x := st.(type) {
+			case *ir.IfStmt:
+				if !local(x.Condition) || !isolated(x.Then) || !isolated(x.Else) {
 					return false
 				}
-			}
-			for _, e := range x.Args {
-				if !local(e) {
+			case *ir.LetStmt:
+				if !local(x.Value) {
 					return false
 				}
-			}
-		case *ir.AssertStmt:
-			if !local(x.Condition) || !local(x.Message) {
+				switch x.Value.Type().(type) {
+				case *ast.StructType, *ast.ListType, *ast.SliceType, *ast.MapType, *ast.TupleType:
+					aggregate = aggregate || carriesGPU(program, x.Value.Type(), map[string]bool{})
+				}
+			case *ir.AssignStmt:
+				if !scalarAssignment(st) {
+					return false
+				}
+			case *ir.GPUCopyStmt:
+				if !local(x.First) || !local(x.Second) {
+					return false
+				}
+			case *ir.GPULaunchStmt:
+				for _, e := range x.Dims {
+					if !local(e) {
+						return false
+					}
+				}
+				for _, e := range x.Args {
+					if !local(e) {
+						return false
+					}
+				}
+			case *ir.AssertStmt:
+				if !local(x.Condition) || !local(x.Message) {
+					return false
+				}
+			case *ir.GPUFreeStmt:
+				if !local(x.Buffer) {
+					return false
+				}
+			case *ir.GPUSyncStmt, *ir.BreakStmt, *ir.ContinueStmt:
+			default:
 				return false
 			}
-		case *ir.GPUFreeStmt:
-			if !local(x.Buffer) {
-				return false
-			}
-		case *ir.GPUSyncStmt, *ir.BreakStmt, *ir.ContinueStmt:
-		default:
-			return false
 		}
+		return true
 	}
-	return aggregate && allocates
+	return isolated(body) && aggregate && allocates
 }
 
 // A handle can escape through a nested aggregate or a caller-provided

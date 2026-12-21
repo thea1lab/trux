@@ -71,7 +71,7 @@ make verify-core
 
 ## Proof coverage
 
-Trux is experimental. [Track which programs build](docs/VERIFICATION_STATUS.md) with `make verify-programs`. All 69 example and benchmark entry points now build with mandatory proofs, including HTTP services, CUDA kernels and model inference. This inventory excludes intentional errors. The following list describes the wider language and backend. Only features with proof rules are available in a build.
+Trux is experimental. [Track which programs build](docs/VERIFICATION_STATUS.md) with `make verify-programs`. All 70 example and benchmark entry points now build with mandatory proofs, including HTTP services, CUDA kernels and model inference. This inventory excludes intentional errors. The following list describes the wider language and backend. Only features with proof rules are available in a build.
 
 - explicit types including `int`, `int32`, `uint8`, `uint32`, `float`, `float32`, `string`, `bool`, `error`, structs `type Name struct`, pointers `*T`, arrays `[N]T`, slices `[]T`, lists `list[T]`, and maps `map[K]V`
 - multiple return values `(T1, T2)` and Go-style explicit error handling with `nil` and package `errors`

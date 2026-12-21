@@ -142,3 +142,57 @@ func sampledFlags(rows []Row) int {
 	}
 	return len(flags)
 }
+
+func TestCertificateLocalViewsAndAxes(t *testing.T) {
+	const source = `package main
+func shift(n int, pos bool, delta int, scale int) int
+requires delta>=0 && delta<=1
+requires scale>=1 && scale<=2
+requires n>=0 && n<=4
+ensures result==n+delta*scale {
+ let a=make([]int,3)
+ let view=a[1:3]
+ view[0]=n
+ a[1]+=delta*scale
+ let copy=clone(a)
+ view[0]=0
+ print("length",len(view))
+ return copy[1]
+}
+func main() int ensures result==0 {return shift(0,true,0,1)}`
+	build := func(src string) *ir.Program {
+		l, err := modules.LoadWithSources("main.tx", map[string]string{"main.tx": src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := types.Check(l.Program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ir.Build(l.Program, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := build(source)
+	proof, err := Generate(p, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{{"view[0]=n", "view[2]=n"}, {"copy[1]", "a[1]"}, {"delta<=1", "delta<=256"}, {"delta>=0", "scale>=0"}, {"a[1:3]", "a[2:1]"}} {
+		if _, err := Generate(build(strings.Replace(source, tc[0], tc[1], 1)), "src"); err == nil {
+			t.Fatalf("accepted %v", tc)
+		}
+	}
+	rows := proof.Functions["shift"]
+	rows[0].Extra[1]++
+	if _, err = Check(p, "src", proof); err == nil {
+		t.Fatal("forged coordinate")
+	}
+	rows[0].Extra[1]--
+	proof.Functions["shift"] = rows[:len(rows)-1]
+	if _, err = Check(p, "src", proof); err == nil {
+		t.Fatal("missing last combination")
+	}
+}

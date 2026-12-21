@@ -87,19 +87,25 @@ func (c *checker) launchPointwise(s scope, t *ir.GPULaunchStmt, f *ir.Func) {
 		apply = func(v value) value { return c.floatOp("*", v, factor) }
 	}
 	if m := g.upload; m != nil {
-		// Unwritten cells are zero. Scaling and ReLU preserve that
-		// default, including on a view of a much larger allocation.
+		// Only evaluate zero if a lane actually has the implicit default.
+		// Fully populated views may contain a division by the input.
 		c.charge(len(m.cells))
 		next := &storage{cells: maps.Clone(m.cells)}
-		if pointwiseKernel(f) {
-			c.charge(m.end - m.start)
-			for i := m.start; i < m.end; i++ {
-				next.cells[i] = apply(m.cells[i])
+		count := 0
+		for i, cell := range m.cells {
+			if i >= m.start && i < m.end {
+				count++
+				next.cells[i] = apply(cell)
 			}
-		} else {
-			for i, cell := range m.cells {
-				if i >= m.start && i < m.end {
-					next.cells[i] = apply(cell)
+		}
+		if count < m.end-m.start {
+			zero := apply(point(0))
+			if !zero.same(point(0)) {
+				c.charge(m.end - m.start)
+				for i := m.start; i < m.end; i++ {
+					if _, ok := m.cells[i]; !ok {
+						next.cells[i] = zero
+					}
 				}
 			}
 		}

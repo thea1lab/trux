@@ -766,6 +766,8 @@ func TestKernelAffineIndependenceAndExplanations(t *testing.T) {
 		}{
 			{"direct", "dst[i] = i", true, "no runtime guards needed"},
 			{"rows", "for let j int = 0; j < size; j += 1 { dst[i * size + j] = j }", true, "disjoint rows of size elements fit dst"},
+			{"mirror", "for let j=0;j<size;j+=1 { dst[i*size+(size-1-j)]=j }", true, "disjoint rows"},
+			{"mirror_oob", "for let j=0;j<size;j+=1 { dst[i*size+(size-j)]=j }", false, "tracked:"},
 			{"reverse_rows", "for let j = size - 1; j >= 0; j -= 1 { dst[i * size + j] = j }", true, "disjoint rows"},
 			{"reverse_overflow", "for let j = size - 1; j >= 0; j += 1 { dst[i * size + j] = j }", false, "tracked:"},
 			{"causal_rows", causal + "for let j = 0; j <= t + (size - batch); j += 1 { dst[start + j] = j }", true, "batch > 0"},

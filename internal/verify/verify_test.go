@@ -372,3 +372,37 @@ func f(flag bool) int ensures result>=2 && result<=5 {
 		}
 	}
 }
+
+func TestGraphTopology(t *testing.T) {
+	const src = `type Node struct {n int, next *Node, tags list[int]}
+func change(flag bool) int ensures result>=2 && result<=5 {
+	let a=&Node{n:1,next:nil,tags:list[int]{1}}
+	let b=&Node{n:4,next:a,tags:list[int]{4}}
+	let alias=a
+	let before=a.tags[:]
+	if flag {a.next=b} else {a.next=a}
+	alias.next.n+=1
+	alias.next.tags[0]=alias.next.n
+	assert(a.next.tags[0]==a.next.n,"shared")
+	if !flag {assert(before[0]==2,"updated view")}
+	return a.next.n
+}`
+	for _, tc := range [][2]string{{}, {"a.next=b", "a.next=nil"}, {"<=5", "<=4"}, {"alias.next.n+=1", "alias.next.n+=2"}, {"tags[0]=", "tags[1]="}, {"==a.next.n", "==3"}, {"before[0]==2", "before[0]==1"}} {
+		r := Check(fixture(t, strings.Replace(src, tc[0], tc[1], 1)), DefaultLimit)
+		if r.Passed() != (tc[0] == "") {
+			t.Errorf("%v %+v", tc, r.Results[0])
+		}
+	}
+}
+
+func TestFreshSliceLength(t *testing.T) {
+	const src = `func size(a int,b int) int requires a>=0 && a<=10 requires b>=10 && b<=100 ensures result==b-a {
+   return len(make([]int,100)[a:b])
+ }`
+	for _, edit := range [][2]string{{}, {"b<=100", "b<=101"}, {"a<=10", "a<=11"}, {"a>=0", "a>=-1"}, {"b-a", "b-a+1"}} {
+		r := Check(fixture(t, strings.Replace(src, edit[0], edit[1], 1)), DefaultLimit)
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results[0])
+		}
+	}
+}

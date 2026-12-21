@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"slices"
+
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
 )
@@ -105,7 +107,7 @@ func (c *checker) tensorLocal(s scope, x *ir.TensorExpr) value {
 	default:
 		c.stop("unsupported tensor operation")
 	}
-	c.charge(int(n) + len(s))
+	c.charge(len(s))
 	f32 := x.Type().(*ast.GPUBufferType).Elem == ast.Float32Type
 	round := func(v value) value {
 		if f32 {
@@ -118,22 +120,74 @@ func (c *checker) tensorLocal(s scope, x *ir.TensorExpr) value {
 	}
 	m := &view{&storage{cells: make(map[int]value)}, 0, int(n)}
 	var elem value
-	for i := int64(0); i < n; i++ {
-		var v value
-		switch x.Op {
-		case "add":
-			v = round(c.floatOp("+", at(a, i), at(b, i)))
-		case "transpose":
-			v = at(a, (i%shape[0])*shape[1]+i/shape[0])
-		case "matmul":
+	put := func(i int64, v value) {
+		m.cells[int(i)] = v
+		elem = join(elem, v)
+	}
+	// Addition and transpose preserve implicit zeros. Visit only the
+	// populated cells of each input, accounting for view offsets.
+	visit := func(g *grid, apply func(int64)) {
+		c.charge(len(g.upload.cells))
+		for key := range g.upload.cells {
+			if key >= g.upload.start && key < g.upload.end {
+				apply(int64(key - g.upload.start))
+			}
+		}
+	}
+	switch x.Op {
+	case "add":
+		add := func(i int64) { put(i, round(c.floatOp("+", at(a, i), at(b, i)))) }
+		visit(a, add)
+		visit(b, func(i int64) {
+			if _, seen := m.cells[int(i)]; !seen {
+				add(i)
+			}
+		})
+	case "transpose":
+		visit(a, func(i int64) { put(i%shape[1]*shape[0]+i/shape[1], at(a, i)) })
+	case "matmul":
+		// For a product too large to scan, intersect the stored columns
+		// of A with the stored rows of B. Preserve increasing k within
+		// each dot product so rounding agrees with the dense evaluation.
+		if n > int64(c.limit-c.Work)/(shape[1]+1) {
+			rows := map[int64][]int64{}
+			visit(b, func(i int64) {
+				if !at(b, i).same(point(0)) {
+					rows[i/right[1]] = append(rows[i/right[1]], i)
+				}
+			})
+			var left []int64
+			visit(a, func(i int64) {
+				if !at(a, i).same(point(0)) {
+					left = append(left, i)
+				}
+			})
+			slices.Sort(left)
+			for _, i := range left {
+				cols := rows[i%shape[1]]
+				c.charge(len(cols))
+				for _, j := range cols {
+					index := int(i/shape[1]*output[1] + j%right[1])
+					p := round(c.floatOp("*", at(a, i), at(b, j)))
+					m.cells[index] = round(c.floatOp("+", m.cells[index], p))
+				}
+			}
+			c.charge(len(m.cells))
+			for _, v := range m.cells {
+				elem = join(elem, v)
+			}
+			break
+		}
+		c.charge(int(n))
+		for i := int64(0); i < n; i++ {
+			var v value
 			c.charge(int(shape[1]))
 			for k := int64(0); k < shape[1]; k++ {
 				p := round(c.floatOp("*", at(a, i/output[1]*shape[1]+k), at(b, k*output[1]+i%output[1])))
 				v = round(c.floatOp("+", v, p))
 			}
+			put(i, v)
 		}
-		m.cells[int(i)] = v
-		elem = join(elem, v)
 	}
 	for i := range s {
 		if s[i].v.device && (deviceOwner(s, i) == deviceOwner(s, slot) || deviceOwner(s, i) == deviceOwner(s, other)) {

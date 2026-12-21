@@ -5,33 +5,33 @@ import "math"
 // A nonzero source means the value is exactly that parameter or expression
 // clamped to [lo,hi]. Equal bounds alone do not imply equal values.
 type value struct {
-	writeCount, writeError *tcpWrite
-	pair                   *[2]value
-	box                    *node
-	written                *value
-	ref                    *node
-	message                *value
-	imageError             int
-	grid                   *grid
-	deviceRoot             int // one-based owner slot for GPU views
-	native                 *handle
-	builder, byteCount     *value
-	netKind                string
-	dynamic, rangeOf       *dynamicList
-	rows                   *[]view
-	mem                    *view
-	dict                   *dictionary
-	fields                 *record
-	pointer                int
-	text                   string
-	lo, hi                 int64
-	source                 int
-	indirect, published    bool
-	device, pending        bool
-	rng                    bool
-	heap, listHandle       bool
-	knownText              bool
-	excludesZero           bool
+	netValue, netError  *netOutcome
+	pair                *[2]value
+	box                 *node
+	written             *value
+	ref                 *node
+	message             *value
+	imageError          int
+	grid                *grid
+	deviceRoot          int // one-based owner slot for GPU views
+	native              *handle
+	builder, byteCount  *value
+	netKind             string
+	dynamic, rangeOf    *dynamicList
+	rows                *[]view
+	mem                 *view
+	dict                *dictionary
+	fields              *record
+	pointer             int
+	text                string
+	lo, hi              int64
+	source              int
+	indirect, published bool
+	device, pending     bool
+	rng                 bool
+	heap, listHandle    bool
+	knownText           bool
+	excludesZero        bool
 }
 
 func point(x int64) value { return value{lo: x, hi: x} }

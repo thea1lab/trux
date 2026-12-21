@@ -106,7 +106,7 @@ trux build --verified -o scores examples/projects/verified_scores/main.tx
 trux check-proof [--native | --exhaustive] <file.tx> <certificate.json>
 ```
 
-Independently check the source snapshot, input partitions and scalar proof results. With `--native`, also run the main verifier and compare native results at `-O0` and `-O2`, sampling intervals wider than 4,096 values. Use `--exhaustive` to require complete input coverage at both levels. See [the certificate example](/docs/guide/contracts/#check-a-proof-independently).
+Independently check the source snapshot, input partitions and scalar results. The checker can replay bounded arguments, local slices and loop measures. With `--native`, also run the main verifier and compare native results at `-O0` and `-O2`, sampling intervals wider than 4,096 values. Use `--exhaustive` to require complete input coverage at both levels. See [the certificate example](/docs/guide/contracts/#check-a-proof-independently).
 
 ## `trux emit-c`
 

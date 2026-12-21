@@ -1,6 +1,6 @@
 # Verification and known limits
 
-All 69 example and benchmark entry points build with verification enabled. The table lists the proof rules we support and the cases that still need work. The [resolved issues](#resolved-issues) section records specific fixes.
+All 70 example and benchmark entry points build with verification enabled. The table lists the proof rules we support and the cases that still need work. The [resolved issues](#resolved-issues) section records specific fixes.
 
 ## Contract verification
 
@@ -8,11 +8,11 @@ Every build requires proofs of all loaded functions. See the [guarantee](SPECS.m
 
 | Area | What now works | Still open |
 | --- | --- | --- |
-| Loops and recursion | Trux infers bounds for simple counter loops, checks invariants over several locals and verifies mutual recursion when every call decreases one nonnegative integer. | More general loop bodies, multiple measures and termination beyond these rules |
-| Cyclic ownership | A clone preserves cycles, shared edges and owned scalar collections. A top-level conditional can update scalar fields through aliases. | Branches that change the graph topology, arbitrary nested writes and shared mutable collections |
-| External effects | The verifier models directory errors, independent path queries, partial sends and the byte count of a successful TCP write. | The peer may never receive a write. External state and service availability need independent guarantees. |
-| Tensor inference | A pointwise float expression can compose with views, ReLU, scaling, transpose, addition and matrix products. The checker propagates each write to aliases. | Other operators, data-dependent access patterns and workloads beyond the proof budget |
-| Certificates | The checker supports a bounded second argument, assignments and loops. `check-proof --exhaustive` requires complete native input coverage at two optimization levels. | Larger signatures, general memory and I/O semantics, and a proof of backend and runtime equivalence |
+| Loops and recursion | Trux infers simple counter bounds. Several ordered counters can decrease across branches or recursive calls, including mutual recursion. | Arbitrary control flow, indirect recursive calls and termination arguments outside the supported rules |
+| Cyclic ownership | Clones preserve cycles and shared edges. Branches can reconnect local nodes. Nested field writes update aliases and slices of owned integer collections. | Arbitrary shared mutable collections, escaping graph references and branches beyond the work limit |
+| External effects | Trux checks directory errors, independent path queries, empty reads on failure, UDP send errors and partial TCP writes. | Delivery and service availability depend on external systems. |
+| Tensor inference | Trux checks indexed gathers and composes pointwise operations, views, ReLU, scaling, transpose, addition and matrix products. The verifier skips implicit zeros in zero-preserving expressions, transposes, sums and sparse matrix products. | Other kernels, unknown index ranges and workloads beyond the proof budget |
+| Certificates | The checker supports multiple bounded inputs, local slices, clones and loops. `check-proof --exhaustive` requires complete native input coverage at two optimization levels. | General heap and I/O semantics and a proof of backend and runtime equivalence |
 
 ## What Trux checks
 
@@ -40,7 +40,7 @@ listed in the README. The CUDA tests need a working NVIDIA GPU and `nvcc`.
 | --- | --- |
 | `make bench-verify` | Cold proof times for all 11 scorebook functions and a separate program with 1,000 clamps after IR construction |
 | `make verify` | Core proofs, full example and benchmark build inventory, Go vet, compiler and runtime tests, Go race detector for internal packages, 30 seconds of fuzzing, project tests, AddressSanitizer and UndefinedBehaviorSanitizer on generated C programs |
-| `make sanitize-gpu` | Compute Sanitizer memory, leak and initialization checks for all eight GPU examples, plus race and synchronization checks for the tiled kernel |
+| `make sanitize-gpu` | Compute Sanitizer memory, leak and initialization checks for all nine GPU examples, plus race and synchronization checks for the tiled kernel |
 | `make soak-http SOAK_FLAGS="--docker-client --gpu"` | A Python client container connects over a temporary Docker bridge to the host's two HTTP workers. Both socket modes use the same server memory limit. |
 | `make bench` | Integer checksum and exact element-by-element comparisons for the matrix, stencil and CNN |
 | `make transformer` | CPU and GPU output against the committed reference model |
@@ -52,7 +52,7 @@ listed in the README. The CUDA tests need a working NVIDIA GPU and `nvcc`.
 The HTTP harness defaults to 32 clients. To exercise 64 clients with slower uploads and frequent reconnects,
 run `make soak-http SOAK_FLAGS="--clients 64 --slow-ms 20 --reconnect-every 5 --gpu"`.
 Omit `--gpu` to run without CUDA. Change the upload size with `--upload-kib`. Use `--read-delay-ms` to delay
-reading echo responses. The Docker option chooses its bridge address automatically. To run clients on
+reading echo responses. The harness checks a unique client and sequence number in each upload. Set `--max-p99-ms` to enforce a latency limit for every client group. The Docker option chooses its bridge address automatically. To run clients on
 another machine, set `--host` to a reachable IPv4 address on the server and `--client-ssh` to an authorized
 SSH destination with Python 3. See the [HTTP benchmark guide](https://trux.thea1lab.com/docs/benchmarks/http/).
 
@@ -60,15 +60,14 @@ SSH destination with Python 3. See the [HTTP benchmark guide](https://trux.thea1
 
 - The compiler still needs runtime checks for data-dependent indices and row loops it cannot prove disjoint.
   Use `gpu.sync()` or copy back to observe any delayed errors. Time the full operation on the target GPU.
-- The compiler can release local GPU aggregates after each iteration of a straight-line loop. When a handle
+- The compiler can release local GPU aggregates after each iteration, including local conditional branches. When a handle
   might escape, the runtime keeps it until the nearest enclosing scope that cannot pass it on. Long-running
   loops that publish buffers should reuse them or release them after their last use.
 - The compiler recognizes full views including `out[0:len(out)]`. A constant view such as
-  `make([]int, 100)[10:13]` needs only three zeroed elements. Existing aliases, indirect stores and
-  dynamic bounds can still require copies or runtime checks.
+  `make([]int, 100)[10:13]` needs only three zeroed elements. For variable bounds such as `[lo:hi]`, Trux checks the original range before allocating `hi - lo` elements. Existing aliases, indirect stores and bounds with side effects can still require copies or runtime checks.
 - Docker tests cross a network namespace on one machine. Production sizing still needs measurements
   on the intended network with representative requests and connection counts.
-- Host sanitizers cover 48 generated programs. CUDA checks cover the eight `gpu_*.tx` examples.
+- Host sanitizers cover 51 generated programs. CUDA checks cover the nine `gpu_*.tx` examples.
   Neither run covers arbitrary programs or inputs.
 
 ## Resolved issues
@@ -83,10 +82,10 @@ SSH destination with Python 3. See the [HTTP benchmark guide](https://trux.thea1
 
 ### GPU and memory regressions
 
-- Scaling a sparse 100,000-element buffer no longer exhausts the default proof budget. Scaling and ReLU preserve implicit zeros. A download overwrites stale host values even where the device stores an implicit zero.
-- The compiler checks each supported row loop body once, even when it contains several accesses. It uses the optimized path only when the launch guards pass.
+- The default proof budget now covers a million-element sparse tensor through scaling, transpose, addition and matrix multiplication. The sparse proof preserves the order of additions in each dot product. A download overwrites stale host values even where the device stores an implicit zero.
+- The compiler recognizes reflected columns such as `width - 1 - j`. It checks each supported row loop body once, even when it contains several accesses. It uses the optimized path only when the launch guards pass.
 - A loop that only copies a record containing a GPU handle no longer creates an extra cleanup scope on every iteration.
-- Returning a full slice view can avoid a copy. A constant slice of a fresh numeric allocation can omit the unused elements.
+- Returning a full slice view can avoid a copy. A slice with literal or local bounds on a fresh fixed-size numeric allocation can omit the unused elements.
 
 ### HTTP and sanitizer coverage
 

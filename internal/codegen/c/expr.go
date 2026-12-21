@@ -800,7 +800,7 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 				return emittedExpr{}, err
 			}
 			tmp := fmt.Sprintf("trux_sort_seq_%d", e.temp)
-		e.temp++
+			e.temp++
 			prelude = append(prelude, rngArg.prelude...)
 			prelude = append(prelude, colArg.prelude...)
 			prelude = append(prelude, fmt.Sprintf("%s %s;", cType, tmp))
@@ -1178,6 +1178,23 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 	case *ir.SliceExpr:
 		if compact := ir.CompactFreshSlice(expr); compact != nil {
 			return e.emitOrderedExpr(compact, targetArena)
+		}
+		if ir.CheckedFreshSlice(expr) {
+			size := intLiteral(expr.Collection.(*ir.MakeExpr).Len.(*ir.IntLiteral).Value)
+			hasStart, start, err := e.emitOrderedOptionalBound(expr.Start)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			hasEnd, end, err := e.emitOrderedOptionalBound(expr.End)
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			makeFn, err := sliceMakeHelper(expr.Type())
+			if err != nil {
+				return emittedExpr{}, err
+			}
+			length := fmt.Sprintf("rt_slice_length(%s, %s, %s, %s, %s)", size, hasStart, start.value, hasEnd, end.value)
+			return emittedExpr{prelude: joinPreludes(start, end), value: fmt.Sprintf("%s(%s, %s)", makeFn, targetArena, length)}, nil
 		}
 		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
 		if err != nil {

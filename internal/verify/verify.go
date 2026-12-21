@@ -139,6 +139,7 @@ type operation struct {
 
 type checker struct {
 	blockDepth int
+	graphDepth int
 	stream     string
 	events     map[string]gpuEvent
 	indices    map[string]string
@@ -193,7 +194,9 @@ func (c *checker) run() {
 		return
 	}
 	if c.fn.Kernel {
-		if atomicOp(c.fn) != "" {
+		if kernelContract(c.fn, "$gather") {
+			c.gatherKernel(c.fn)
+		} else if atomicOp(c.fn) != "" {
 			c.atomicKernel(c.fn)
 		} else if c.fn.Injected == 1 && len(c.fn.Params) == 6 {
 			c.rbfKernel(c.fn)
@@ -418,6 +421,9 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			if takeYes && takeNo && c.blockDepth == 1 && !c.inlined && c.before == nil && c.graphAlternatives(yes, no, t) {
 				c.merge(s, yes, no)
 				continue
+			}
+			if takeYes && takeNo && c.forkGraph(yes, no, t, body[pc+1:]) {
+				return false
 			}
 			thenLive := takeYes && c.block(yes, t.Then)
 			thenDefers := slices.Clone(c.defers)
@@ -866,6 +872,20 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		}
 		return c.read(s, x)
 	case *ir.LenExpr:
+		if part, ok := x.Value.(*ir.SliceExpr); ok && ir.CheckedFreshSlice(part) {
+			size := c.eval(s, part.Collection.(*ir.MakeExpr).Len)
+			lo, hi := point(0), size
+			if part.Start != nil {
+				lo = c.eval(s, part.Start)
+			}
+			if part.End != nil {
+				hi = c.eval(s, part.End)
+			}
+			if lo.lo < 0 || hi.hi > size.lo || compare("<=", lo, hi).lo != 1 {
+				c.stop("unproved fresh slice bounds")
+			}
+			return c.math(s, "-", hi, lo)
+		}
 		if g := c.readGrid(s, x.Value, false); g != nil {
 			return point(g.length())
 		}
@@ -1115,7 +1135,7 @@ func (c *checker) directCall(s scope, x *ir.CallExpr, values []value) value {
 			c.violation(s, "cannot prove requires for "+x.Callee)
 		}
 	}
-	exact := len(args) == 2 && f.ReturnType == ast.IntType && !hasLoop(f.Body)
+	exact := c.group[f.Name] == 0 && len(args) == 2 && f.ReturnType == ast.IntType && !hasLoop(f.Body)
 	for i, b := range args {
 		exact = exact && f.Params[i].Type == ast.IntType && b.v.lo == b.v.hi
 	}

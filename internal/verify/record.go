@@ -85,13 +85,13 @@ func (c *checker) recordWitness(s scope) bool {
 }
 
 func (c *checker) writeField(s scope, t *ir.FieldAssignStmt) {
+	if obj := c.nodeValue(s, t.Target.Object); obj != nil {
+		c.writeNode(s, obj, t)
+		return
+	}
 	id, ok := t.Target.Object.(*ir.IdentExpr)
 	if !ok {
 		c.stop("unsupported field target")
-	}
-	if obj := c.nodeValue(s, id); obj != nil {
-		c.writeNode(s, obj, t)
-		return
 	}
 	i := s.find(id.Name)
 	if _, pointer := id.Type().(*ast.PointerType); pointer {

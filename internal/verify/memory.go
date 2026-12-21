@@ -16,6 +16,7 @@ import (
 type storage struct {
 	cells        map[int]value
 	borrowed     bool
+	fieldSource  *storage // backing version of a borrowed field view
 	capLo, capHi int64
 }
 
@@ -104,7 +105,7 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 		if m == nil {
 			c.stop("missing list field")
 		}
-		return view{&storage{cells: m.cells, borrowed: true}, m.start, m.end}
+		return view{&storage{cells: m.cells, borrowed: true, fieldSource: m.storage}, m.start, m.end}
 	case *ir.CallExpr:
 		v := c.call(s, x)
 		if v.mem == nil {
@@ -226,6 +227,12 @@ func (c *checker) read(s scope, x *ir.IndexExpr) value {
 }
 
 func (c *checker) write(s scope, t *ir.IndexAssignStmt) {
+	if f, ok := t.Target.Collection.(*ir.FieldExpr); ok {
+		if obj := c.nodeValue(s, f.Object); obj != nil {
+			c.writeGraphCell(s, obj, f, t)
+			return
+		}
+	}
 	m, lo, hi := c.index(s, t.Target)
 	if m.borrowed {
 		c.stop("write to borrowed input")

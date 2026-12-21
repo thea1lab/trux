@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -8,7 +9,7 @@ import (
 )
 
 // Reversing the call graph preserves its strongly connected components.
-// Only groups with several members need a shared induction hypothesis.
+// Record self-recursion too so exact callers use the proved contracts.
 func recursionGroups(callers map[string][]string, functions map[string]*ir.Func) map[string]int {
 	if len(callers) == 0 {
 		return nil
@@ -47,7 +48,7 @@ func recursionGroups(callers map[string][]string, functions map[string]*ir.Func)
 				}
 				start--
 			}
-			if direct && len(stack)-start > 1 {
+			if direct && (len(stack)-start > 1 || slices.Contains(callers[f], f)) {
 				for _, g := range stack[start:] {
 					groups[g] = order[f]
 				}
@@ -64,18 +65,35 @@ func recursionGroups(callers map[string][]string, functions map[string]*ir.Func)
 }
 
 func (c *checker) decreasingCall(s scope, x *ir.CallExpr, f *ir.Func, args scope) bool {
-	if len(c.fn.Params) != 1 || len(args) != 1 || c.fn.Params[0].Type != ast.IntType ||
-		f.Params[0].Type != ast.IntType || (f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType) ||
-		args[0].v.lo < 0 || c.inlined {
+	// The same ordering applies to every edge in a recursive group.
+	// After the first strict decrease later coordinates may reset.
+	if len(c.fn.Params) != len(args) || c.inlined || (f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType) {
 		return false
 	}
-	param := c.fn.Params[0].Name
-	sub, ok := x.Args[0].(*ir.BinaryExpr)
-	if !ok || sub.Operator != "-" || !named(sub.Left, param) || s.find(param) != 0 {
-		return false
+	less := false
+	for i, p := range c.fn.Params {
+		if p.Type != ast.IntType || f.Params[i].Type != ast.IntType || args[i].v.lo < 0 {
+			return false
+		}
+		if less {
+			continue
+		}
+		if s.find(p.Name) != i {
+			return false
+		}
+		if named(x.Args[i], p.Name) {
+			continue
+		}
+		sub, ok := x.Args[i].(*ir.BinaryExpr)
+		if !ok || sub.Operator != "-" || !named(sub.Left, p.Name) {
+			return false
+		}
+		if _, ok := sub.Right.(*ir.IntLiteral); !ok || c.eval(s, sub.Right).lo <= 0 {
+			return false
+		}
+		less = true
 	}
-	_, literal := sub.Right.(*ir.IntLiteral)
-	return literal && c.eval(s, sub.Right).lo > 0
+	return less
 }
 
 // For monotone unit steps towards a literal bound, the initial interval
@@ -142,4 +160,111 @@ func (c *checker) inferCounter(s scope, loop *ir.ForStmt) *ir.ForStmt {
 	copy := *loop
 	copy.Contracts = []ir.Contract{invariant(">=", lo), invariant("<=", hi), {Pos: loop.Pos, Kind: "decreases", Condition: measure}}
 	return &copy
+}
+
+func isBranch(stmt ir.Stmt) bool {
+	_, ok := stmt.(*ir.IfStmt)
+	return ok
+}
+
+// Prove each path separately so an inner counter can reset when an
+// earlier counter decreases. Only direct assignments to the named
+// counters can change the rank. No loop-local declaration can hide one.
+func (c *checker) rankedLoop(s scope, loop *ir.ForStmt, measures []*ir.IdentExpr) bool {
+	if len(loop.Contracts) == len(measures) {
+		c.stop("expected invariants and explicit counter updates in the loop body")
+	}
+	c.split = true
+	body := loop.Body
+	if loop.Post != nil {
+		body = slices.Concat(body, []ir.Stmt{loop.Post})
+	}
+	changed := map[int]ast.Type{}
+	c.checkInductiveBody(s, body, "", changed, map[*ir.BlockLocal]bool{})
+	rank := map[string]int{}
+	for i, id := range measures {
+		if id == nil {
+			c.stop("expected a local integer for each loop measure")
+		}
+		slot := s.find(id.Name)
+		if slot < len(c.fn.Params) || s[slot].v.box != nil || rank[id.Name] != 0 {
+			c.stop("expected distinct local loop counters")
+		}
+		rank[id.Name] = i + 1
+		changed[slot] = ast.IntType
+	}
+	check := func(env scope) {
+		for _, cl := range loop.Contracts {
+			c.Pos = cl.Pos
+			if cl.Kind == "invariant" && c.eval(env, cl.Condition).lo != 1 {
+				c.stop("loop invariant not established or preserved")
+			}
+		}
+	}
+	check(s)
+	for slot := range s {
+		if typ, ok := changed[slot]; ok {
+			c.fieldID++
+			s[slot].v = c.domain(typ, len(c.fn.Params)+c.fieldID)
+		}
+	}
+	for _, cl := range loop.Contracts {
+		if cl.Kind == "invariant" && !c.assume(s, cl.Condition, true) {
+			c.stop("inconsistent loop invariant")
+		}
+	}
+	var path func(scope, []ir.Stmt, int)
+	path = func(env scope, body []ir.Stmt, first int) {
+		for i, st := range body {
+			c.charge(1)
+			switch x := st.(type) {
+			case *ir.IfStmt:
+				for _, yes := range []bool{true, false} {
+					c.charge(len(env))
+					branch := slices.Clone(env)
+					arm := x.Else
+					if yes {
+						arm = x.Then
+					}
+					if c.assume(branch, x.Condition, yes) {
+						tail := body[i+1:]
+						c.charge(len(arm) + len(tail))
+						path(branch, slices.Concat(arm, tail), first)
+					}
+				}
+				return
+			case *ir.AssignStmt:
+				n := rank[x.Name]
+				if len(x.Targets) > 1 || n == first {
+					c.stop("expected distinct updates to ranked counters")
+				}
+				if n > 0 && n < first {
+					if !progress(x, measures[n-1]) {
+						c.stop("cannot prove strict decrease")
+					}
+					first = n
+				}
+				c.assign(env, x)
+			case *ir.AssertStmt, *ir.PrintStmt:
+				c.block(env, []ir.Stmt{st})
+			default:
+				c.stop("unsupported statement in ranked loop")
+			}
+		}
+		if first > len(measures) {
+			c.stop("missing decreasing update")
+		}
+		c.nativeBackedge(s, env)
+		check(env)
+	}
+	taken := slices.Clone(s)
+	if c.assume(taken, loop.Condition, true) {
+		for _, id := range measures {
+			if c.eval(taken, id).lo < 0 {
+				c.stop("loop measure may be negative")
+			}
+		}
+		path(taken, body, len(measures)+1)
+	}
+	return c.assume(s, loop.Condition, false)
 }

@@ -5,6 +5,7 @@ package certificate
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -14,7 +15,8 @@ import (
 // Each row describes a closed interval. On this fragment the result on
 // each interval is either constant, the input itself, or out of domain.
 type Row struct {
-	Second    int64 `json:",omitempty"`
+	Extra     []int64 `json:",omitempty"`
+	Second    int64   `json:",omitempty"`
 	Low, High int64
 	Kind      string
 	Constant  int64
@@ -37,7 +39,7 @@ func Generate(p *ir.Program, snapshot string) (Proof, error) {
 	}
 	for _, fn := range p.Functions {
 		lo, hi := domain(fn)
-		second, last, err := secondDomain(fn)
+		axes, err := argumentAxes(fn)
 		if err != nil {
 			return Proof{}, err
 		}
@@ -47,7 +49,7 @@ func Generate(p *ir.Program, snapshot string) (Proof, error) {
 			if len(rows) >= maxRows {
 				return fmt.Errorf("certificate row limit exceeded")
 			}
-			row, err := machine.evaluate(fn, a, b, second)
+			row, err := machine.evaluate(fn, a, b, axes.current)
 			if err == errSplit && a < b {
 				mid := (a & b) + ((a ^ b) >> 1)
 				if err := split(a, mid); err != nil {
@@ -61,11 +63,11 @@ func Generate(p *ir.Program, snapshot string) (Proof, error) {
 			rows = append(rows, row)
 			return nil
 		}
-		for ; ; second++ {
+		for {
 			if err := split(lo, hi); err != nil {
 				return Proof{}, fmt.Errorf("%s: %w", fn.Name, err)
 			}
-			if second == last {
+			if !axes.next() {
 				break
 			}
 		}
@@ -85,21 +87,55 @@ func domain(f *ir.Func) (int64, int64) {
 	return math.MinInt64, math.MaxInt64
 }
 
-// Enumerate a bounded second axis. Only the first precondition may
-// exclude values outside it. Its two literal comparisons are total, so
-// rejected inputs cannot hide an earlier trap or an invalid computation.
-func secondDomain(f *ir.Func) (int64, int64, error) {
-	if len(f.Params) < 2 {
-		return 0, 0, nil
+// The first parameter is partitioned into intervals. Enumerate the
+// remaining coordinates in declaration order, with the last varying fastest.
+// Only total literal guards may exclude combinations before evaluation.
+type axes struct{ low, high, current []int64 }
+
+func argumentAxes(f *ir.Func) (axes, error) {
+	var a axes
+	combinations, guard := 1, 0
+	for i, param := range f.Params {
+		if i == 0 {
+			continue
+		}
+		lo, hi := int64(0), int64(1)
+		if param.Type == ast.IntType {
+			var err error
+			lo, hi, err = axisBounds(f, i, guard)
+			if err != nil {
+				return axes{}, err
+			}
+			guard++
+		}
+		combinations *= int(hi - lo + 1)
+		if combinations > maxRows {
+			return axes{}, fmt.Errorf("%s: too many argument combinations", f.Name)
+		}
+		a.low = append(a.low, lo)
+		a.high = append(a.high, hi)
 	}
-	if f.Params[1].Type == ast.BoolType {
-		return 0, 1, nil
+	a.current = slices.Clone(a.low)
+	return a, nil
+}
+
+func (a axes) next() bool {
+	for i := len(a.current) - 1; i >= 0; i-- {
+		if a.current[i] < a.high[i] {
+			a.current[i]++
+			return true
+		}
+		a.current[i] = a.low[i]
 	}
-	bad := fmt.Errorf("%s: first clause must require a literal inclusive range of at most 256 second arguments", f.Name)
-	if len(f.Contracts) == 0 || f.Contracts[0].Kind != "requires" {
+	return false
+}
+
+func axisBounds(f *ir.Func, i, guard int) (int64, int64, error) {
+	bad := fmt.Errorf("%s: clause %d must require a literal inclusive range of at most 256 values for %s", f.Name, guard+1, f.Params[i].Name)
+	if guard >= len(f.Contracts) || f.Contracts[guard].Kind != "requires" {
 		return 0, 0, bad
 	}
-	test, ok := f.Contracts[0].Condition.(*ir.BinaryExpr)
+	test, ok := f.Contracts[guard].Condition.(*ir.BinaryExpr)
 	if !ok || test.Operator != "&&" {
 		return 0, 0, bad
 	}
@@ -109,7 +145,7 @@ func secondDomain(f *ir.Func) (int64, int64, error) {
 			return 0, false
 		}
 		id, ok := cmp.Left.(*ir.IdentExpr)
-		if !ok || id.Name != f.Params[1].Name {
+		if !ok || id.Name != f.Params[i].Name {
 			return 0, false
 		}
 		right := cmp.Right
@@ -147,20 +183,20 @@ func Check(p *ir.Program, snapshot string, proof Proof) (int64, error) {
 		rows := proof.Functions[fn.Name]
 		first, last := domain(fn)
 		next := first
-		second, end, err := secondDomain(fn)
+		axes, err := argumentAxes(fn)
 		if err != nil {
 			return 0, err
 		}
 		if len(rows) == 0 || len(rows) > maxRows {
 			return 0, fmt.Errorf("%s: invalid certificate size", fn.Name)
 		}
-		feasible := false
+		feasible, complete := false, false
 		for i, row := range rows {
-			if row.Second != second || row.Low != next || row.High < next || row.High > last || (row.High == last && second == end) != (i == len(rows)-1) {
+			if complete || row.Low != next || row.High < next || row.High > last {
 				return 0, fmt.Errorf("%s: incomplete or overlapping partition", fn.Name)
 			}
-			actual, err := m.evaluate(fn, row.Low, row.High, second)
-			if err != nil || row != actual {
+			actual, err := m.evaluate(fn, row.Low, row.High, axes.current)
+			if err != nil || row.Kind != actual.Kind || row.Constant != actual.Constant || row.Second != actual.Second || !slices.Equal(row.Extra, actual.Extra) {
 				return 0, fmt.Errorf("%s: invalid proof row %d", fn.Name, i)
 			}
 			if row.Kind != "excluded" {
@@ -168,10 +204,13 @@ func Check(p *ir.Program, snapshot string, proof Proof) (int64, error) {
 			}
 			if row.High != last {
 				next = row.High + 1
-			} else if second < end {
-				second++
+			} else {
+				complete = !axes.next()
 				next = first
 			}
+		}
+		if !complete {
+			return 0, fmt.Errorf("%s: incomplete partition", fn.Name)
 		}
 		if !feasible {
 			return 0, fmt.Errorf("%s: empty contract domain", fn.Name)

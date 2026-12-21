@@ -166,16 +166,19 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 			if row.Kind == "excluded" {
 				continue
 			}
-			second := ""
-			if len(f.Params) == 2 {
-				second = ", " + cInteger(row.Second)
+			suffix := ""
+			if len(f.Params) >= 2 {
+				suffix = ", " + cInteger(row.Second)
+				for _, n := range row.Extra {
+					suffix += ", " + cInteger(n)
+				}
 			}
 			if len(f.Params) >= 1 && !sampleInterval(row) {
 				want := cInteger(row.Constant)
 				if row.Kind == "identity" {
 					want = "x"
 				}
-				fmt.Fprintf(&src, "for (int64_t x=%s;;++x) { if (trux_f_%d_%s(&ctx,&a,x%s)!=%s) {fprintf(stderr,\"mismatch in %s at %%lld\\n\",(long long)x);return 1;} if(x==%s) break; }\n", cInteger(row.Low), len(f.Name), f.Name, second, want, f.Name, cInteger(row.High))
+				fmt.Fprintf(&src, "for (int64_t x=%s;;++x) { if (trux_f_%d_%s(&ctx,&a,x%s)!=%s) {fprintf(stderr,\"mismatch in %s at %%lld\\n\",(long long)x);return 1;} if(x==%s) break; }\n", cInteger(row.Low), len(f.Name), f.Name, suffix, want, f.Name, cInteger(row.High))
 				count += int(row.High-row.Low) + 1
 				continue
 			}
@@ -187,7 +190,7 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 				}
 				arg := ""
 				if len(f.Params) > 0 {
-					arg = ", " + cInteger(x) + second
+					arg = ", " + cInteger(x) + suffix
 				}
 				fmt.Fprintf(&src, "if (trux_f_%d_%s(&ctx,&a%s)!=%s) {fprintf(stderr,\"mismatch in %s at %d\\n\");return 1;}\n", len(f.Name), f.Name, arg, cInteger(want), f.Name, x)
 				count++
@@ -205,10 +208,13 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 			return err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		output, err := exec.CommandContext(ctx, bin).CombinedOutput()
+		var stderr bytes.Buffer
+		run := exec.CommandContext(ctx, bin)
+		run.Stderr = &stderr
+		err := run.Run()
 		cancel()
 		if err != nil {
-			return fmt.Errorf("native comparison failed: %w: %s", err, output)
+			return fmt.Errorf("native comparison failed: %w: %s", err, stderr.String())
 		}
 	}
 	fmt.Fprintf(out, "%d native cases passed at both -O0 and -O2.\n", count)

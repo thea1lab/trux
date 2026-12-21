@@ -15,6 +15,10 @@ GPU programs require:
 
 Non-GPU programs still compile with `cc` or `$CC`.
 
+## Indexed gathers
+
+A kernel with `ensures gather(data, keys, out)` writes `out[i] = data[keys[i]]`. The launch must cover both the integer keys and the float output exactly. Keys are relative to the source view and can repeat. The checker uses the uploaded values to bound each read and rejects overlapping input and output ranges. Device bounds checks remain in place for these indirect reads. Run `./bin/trux run examples/gpu_gather.tx` to see the result `gather 25 12 25`.
+
 ## Device Buffers
 
 GPU memory is represented with `gpu.Buffer[T]`, where `T` is `int`, `int32`, `uint8`, `uint32`, `float` or `float32`.
@@ -39,7 +43,7 @@ function leaves its ownership with the caller.
 
 Assigning a buffer shares the allocation. The compiler checks nested field types, collections and pointers to
 determine whether a call can publish a handle. When a loop creates a local aggregate and cannot publish it,
-the runtime releases its buffers at the end of each iteration. Otherwise the nearest enclosing call that cannot
+the runtime releases its buffers at the end of each iteration. This includes conditional branches if both arms keep the handles local. Otherwise the nearest enclosing call that cannot
 publish a handle retains the allocation, up to the outermost host call. Borrowed arguments stay with their owners.
 
 `gpu.free` invalidates the allocation immediately and cancels automatic cleanup for that handle. Subsequent launches,
@@ -69,7 +73,7 @@ Trux checks that each buffer access stays in range and that threads cannot confl
 2. **Compiler proofs.** For `gpu.launch1d` and `gpu.launch2d`, the compiler recognizes injective affine indices
    such as `dst[i * stride + base]` and `dst[row * width + col]`. For 1D launches it also recognizes disjoint
    rows such as `dst[i * width + j]` in a unit-step loop from zero or one up to but excluding `width`.
-   Reverse loops can count from `width - 1` down to zero. The causal softmax loops use a tighter upper bound. The host checks positive dimensions, row capacity
+   A reflected column `width - 1 - j` stays within the same row. Reverse loops can count from `width - 1` down to zero. The causal softmax loops use a tighter upper bound. The host checks positive dimensions, row capacity
    and disjoint ranges between each writable argument and every other buffer. Read-only inputs may alias.
 3. **Runtime race detection.** Raw launches, unrecognized index patterns and failed launch guards use
    one 64-bit tracking word per element of the backing allocation. The kernel records accesses atomically

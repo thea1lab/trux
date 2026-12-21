@@ -205,6 +205,20 @@ func keep(out *Envelope) int {
 	}
 	return 0
 }
+func conditional(mut host []int) int {
+	for let i=0;i<2;i+=1 {
+		let local=wrap()
+		if i==1 {gpu.to(local.box.handle,host)} else {gpu.free(local.box.handle)}
+	}
+	return 0
+}
+func publish(out *Envelope) int {
+	for let i=0;i<2;i+=1 {
+		let local=wrap()
+		if i==1 {*out=local}
+	}
+	return 0
+}
 func copyOnly(box Envelope,mut host []int) int {
 	for let i=0;i<2;i+=1 {
 		let local=box
@@ -226,9 +240,9 @@ func main() int {
 	consume(host)
 	return 0
 }`)
-	for _, name := range []string{"wrap", "keep", "consume", "copyOnly"} {
+	for _, name := range []string{"wrap", "keep", "consume", "copyOnly", "conditional", "publish"} {
 		body := generatedFunctionBody(t, src, name)
-		want := name == "consume"
+		want := name == "consume" || name == "conditional"
 		if strings.Contains(body, "trux_gpu_function(true)") != want || strings.Contains(body, "trux_gpu_iteration(true)") != want {
 			t.Fatalf("wrong escape decision in %s: %s", name, body)
 		}

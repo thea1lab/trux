@@ -120,10 +120,14 @@ func narrow(s scope, e ir.Expr, op string, b value) bool {
 			a.hi = -1
 		}
 	}
-	if event := a.writeError; event != nil && a.hi == 0 && event.slot < len(s) {
+	if event := a.netError; event != nil && event.slot < len(s) {
 		count := &s[event.slot].v
-		if count.writeCount == event {
-			count.lo = max(count.lo, event.minimum)
+		if count.netValue == event {
+			if a.hi == 0 {
+				count.lo = max(count.lo, event.minimum)
+			} else if a.lo == 1 && event.emptyOnError {
+				count.hi = 0
+			}
 			if count.lo > count.hi {
 				return false
 			}

@@ -154,7 +154,7 @@ Things to notice:
   results) get a **frame arena**: `rt_arena trux_frame; rt_arena_init_frame(&trux_frame, trux_ctx);` on entry and
   `rt_arena_deinit(&trux_frame);` on exit. Functions that don't allocate skip it.
 - Returning a value that lives in the frame copies it into `trux_result_arena`, for example
-  `trux_return_value = rt_slice_int_clone(trux_result_arena, ...)`. Returning a view of a parameter does not copy.
+  `trux_return_value = rt_slice_int_clone(trux_result_arena, ...)`. Returning a view of a parameter does not copy. For `make([]int, 100)[lo:hi]` with local bounds, the compiler checks the range against 100 and allocates just `hi - lo` zeroed elements.
 - Loops whose allocations cannot escape an iteration take an arena mark at the top of each iteration and rewind to it
   at the end (`rt_arena_mark_current` / `rt_arena_rewind`), so temporary strings built in a loop are reclaimed every
   iteration.
@@ -199,7 +199,7 @@ Each kernel becomes a `__global__` function. Here is the kernel from `examples/g
   `trux_dim_x` / `trux_dim_y` parameters. The body is wrapped in a bounds check, so threads outside the grid do nothing.
 - `rt_gpu_arg` validates each allocation and records which arguments the kernel may write.
   A kernel receives a pointer and length in `rt_gpu_view`. Ordinary accesses use `rt_gpu_at`.
-  For proven disjoint rows, `rt_gpu_rows_fit` checks the span at launch. If every guard passes,
+  For proven disjoint rows, including reflected columns such as `width - 1 - j`, `rt_gpu_rows_fit` checks the span at launch. If every guard passes,
   `rt_gpu_row_at` can skip the repeated index checks. A failed guard keeps bounds checks and race tracking.
   With `--debug`, Trux checks every access and records the first invalid index.
 - Integer arithmetic still uses `rt_add_i64` and friends. Inside device code (`__CUDA_ARCH__`) those macros switch to

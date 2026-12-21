@@ -334,3 +334,146 @@ func TestGraphCollectionIndex(t *testing.T) {
 		t.Fatal(r.Results[0])
 	}
 }
+
+func TestGather(t *testing.T) {
+	data, err := os.ReadFile("../../examples/gpu_gather.tx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.TrimPrefix(string(data), "package main")
+	for _, edit := range [][2]string{{}, {"data[keys[i]]", "data[i]"}, {"out[i]", "out[0]"}, {"indices[0] = 2", "indices[0] = 3"}, {"indices[0] = 2", "indices[0] = -1"}, {"3, data, keys, out", "3, data, keys, data"}, {"selectRows, 3", "selectRows, 2"}, {"gpu.sync()", ""}, {"== 12.0", "== 25.0"}, {"gather(data, keys, out)", "gather(out, keys, data)"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results)
+		}
+	}
+}
+
+func TestSparseTensor(t *testing.T) {
+	const src = `import "gpu"
+import "tensor"
+kernel func twice(i int, a gpu.Buffer[float]) ensures pointwise(a,a[i]*2.0) {a[i]=a[i]*2.0}
+func main() int ensures result==0 {
+ let a=make([]float,1000000)
+ a[1]=3.0
+ let x=gpu.from(a)
+ let m=tensor.reshape(x,500,2000)
+ gpu.launch1d(twice,1000000,x)
+ let b=tensor.transpose(m)
+ let d=tensor.add(b,b)
+ let gram=tensor.matmul(m,b)
+ gpu.sync()
+ gpu.to(gram,a[0:250000])
+ assert(a[0]==36.0 && a[1]==0.0,"sparse dot")
+ gpu.to(d,a)
+ assert(a[500]==12.0 && a[1]==0.0,"sparse")
+ gpu.free(gram)
+ gpu.free(d)
+ gpu.free(b)
+ gpu.free(x)
+ return 0
+}`
+	for _, edit := range [][2]string{{}, {"[500]", "[501]"}, {"12.0", "11.0"}, {"36.0", "35.0"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results)
+		}
+	}
+}
+
+func TestNetFailureResults(t *testing.T) {
+	const src = `import "net"
+import "bytes"
+func main() int ensures result==0 {
+ let client, err=net.dialTcp("127.0.0.1",9090)
+ if err!=nil{return 0}
+ defer net.close(client)
+ let data,failed=net.read(client,10)
+ if failed!=nil {assert(len(data)==0,"empty TCP input")}
+ let text,bad=net.readString(client,10)
+ if bad!=nil {assert(len(text)==0,"empty TCP string")}
+ let socket,openErr=net.bindUdp("127.0.0.1",0)
+ if openErr!=nil{return 0}
+ defer net.closeUdp(socket)
+ let n,sent=net.udpSendTo(socket,"127.0.0.1",9090,bytes.fromString("ping"))
+ if sent!=nil {assert(n==0,"nothing sent")}
+ let packet,recv=net.udpRecv(socket,10)
+ if recv!=nil {assert(len(packet)==0,"empty UDP input")}
+ return 0
+}`
+	for _, edit := range [][2]string{{}, {"if failed", "append(data,0) if failed"}, {"bad!=nil", "failed!=nil"}, {"if bad", "text=\"x\" if bad"}, {"sent!=nil", "sent==nil"}, {"recv!=nil", "recv==nil"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results)
+		}
+	}
+}
+
+func TestGatherIntoSiblingView(t *testing.T) {
+	const src = `import "gpu"
+kernel func pick(i int,a gpu.Buffer[float], k gpu.Buffer[int], out gpu.Buffer[float]) ensures gather(a,k,out) {
+ out[i]=a[k[i]]
+}
+func main() int ensures result==0 {
+ let host=make([]float,6)
+ host[0]=1.0
+ host[1]=3.0
+ host[2]=7.0
+ host[5]=9.0
+ let owner=gpu.from(host)
+ let data=gpu.view(owner,1,3)
+ let out=gpu.view(owner,3,5)
+ let indices=make([]int,3)
+ indices[0]=100
+ indices[1]=1
+ let keys=gpu.from(indices)
+ let selected=gpu.view(keys,1,3)
+ gpu.launch1d(pick,2,data,selected,out)
+ gpu.sync()
+ gpu.to(owner,host)
+ assert(host[3]==7.0 && host[4]==3.0,"sibling")
+ assert(host[0]==1.0 && host[5]==9.0,"untouched")
+ gpu.free(keys)
+ gpu.free(owner)
+ return 0
+}`
+	for _, edit := range [][2]string{{}, {"owner,3,5", "owner,2,4"}, {"==7.0", "==3.0"}, {"==9.0", "==0.0"}, {"keys,1,3", "keys,0,2"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results)
+		}
+	}
+}
+
+func TestSparseProductOrder(t *testing.T) {
+	const src = `import "gpu"
+import "tensor"
+func main() int ensures result==0 {
+ let left=make([]float,1000000)
+ left[0]=10000000000000000.0
+ left[1]=-10000000000000000.0
+ left[2]=1.0
+ let right=make([]float,1000000)
+ right[0]=1.0
+ right[1000]=1.0
+ right[2000]=1.0
+ let a=gpu.from(left)
+ let b=gpu.from(right)
+ let x=tensor.reshape(a,1000,1000)
+ let y=tensor.reshape(b,1000,1000)
+ let p=tensor.matmul(x,y)
+ gpu.sync()
+ gpu.to(p,left)
+ assert(left[0]==1.0 && left[1]==0.0,"rounding order")
+ gpu.free(p)
+ gpu.free(b)
+ gpu.free(a)
+ return 0
+}`
+	for _, edit := range [][2]string{{}, {"==1.0", "==0.0"}, {"right[1000]", "right[1001]"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results)
+		}
+	}
+}

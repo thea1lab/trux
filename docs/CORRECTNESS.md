@@ -23,17 +23,37 @@ Use `trux verify --json main.tx` for a per-function report without generating C.
 
 The verifier tracks signed 64-bit integers, booleans, byte lengths, string literals and finite binary64 values. It checks arithmetic, bounds, branches, assertions and function calls. Float operations round separately. Possible division by zero, overflow or a nonfinite result stops the proof.
 
-**Loops and recursion.** Trux can check every iteration of a short loop. For longer loops, an inductive proof can track several scalar locals and one counter. Write an `invariant` for each fact that must survive an iteration. The counter must change unconditionally by a positive integer literal in the direction that reduces the nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations.
+**Loops and recursion.** Trux can check every iteration of a short loop. For longer loops, an inductive proof can track several scalar locals. Write an `invariant` for each fact that must survive an iteration. With a single counter, use a positive literal step toward the bound. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations.
+
+Use multiple `decreases` clauses for counters that reset. Trux compares the values in declaration order. At each loop head that enters the body, all measures must be nonnegative. On each path, the first counter that changes must decrease by a positive integer literal. Later counters can reset. Use distinct local integers and write an invariant for each lower bound. The body can branch, update other scalar locals and check assertions. Each path must prove progress, including any update in the loop header.
+
+```trux
+let outer = 2
+let inner = 3
+for outer > 0
+  invariant outer >= 0
+  invariant inner >= 0
+  decreases outer
+  decreases inner
+{
+  if inner > 0 {
+    inner -= 1
+  } else {
+    outer -= 1
+    inner = 3
+  }
+}
+```
 
 Trux keeps exact counter values when the loop can fit the work budget. For longer loops, it can infer bounds for a nonnegative local counter that moves one step at a time toward a literal limit. The body can print values or assert facts about them. Trux submits the inferred bounds to the same checks as explicit invariants.
 
-On small integer domains, recursive calls can use earlier proven cases. Direct and mutually recursive functions with one `int` parameter and an `int` or `bool` result can also use a call such as `f(n - 1)`. Each call within the recursive group must decrease the original parameter by a positive literal. The verifier checks that the new value is nonnegative and all preconditions hold. Mutual induction requires direct calls. If a callback could participate in the cycle, Trux checks the possible targets and rejects unresolved recursion.
+On small integer domains, recursive calls can use earlier proven cases. Direct and mutually recursive functions with matching integer parameters and an `int` or `bool` result can use the same ordering. For example, `walk(x, y - 1)` and `walk(x - 1, 10)` both make progress. Pass earlier parameters unchanged, subtract a positive literal from the first changed one and prove every new argument nonnegative. Each call must also meet its preconditions. Mutual induction requires direct calls. If a callback could participate in the cycle, Trux checks the possible targets and rejects unresolved recursion.
 
 **Collections and memory.** Use `requires len(values) <= 10` and `requires allBetween(values, 0, 200)` to bound a sequence and its integer elements. Both endpoints are inclusive. Float collections take float endpoints. Trux can enumerate admitted lengths with symbolic elements. It tracks selected array and slice views, returned subslices, list growth, map entries, nested rows, clones and fresh heap records. The ordinary mutation rule allows one leading mutable collection or a live, exclusive reference to an integer record with a list field. Use a separate statement or bind the call result to a local. Postconditions refer to entry values. The caller also receives the updated storage, including changes visible through its views.
 
-For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Cloning a pointer graph preserves cycles and repeated references. The verifier also tracks fresh scalar collections in these records. A top-level conditional can update scalar fields without changing which nodes the pointers reference. Each branch starts from the same heap. The runtime still has to implement this model correctly.
+For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Cloning a pointer graph preserves cycles and repeated references. The verifier also tracks fresh scalar collections in these records. A top-level conditional can reconnect local nodes. For branches made of field or indexed field stores, Trux can check the rest of the function separately on each graph. The proof follows nested pointers and tracks integer element writes through aliases, including previously created slices. Both paths must return.
 
-**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Directory listings have unknown lengths. Check the length before indexing or removing an entry. An inductive loop cannot assume that the length stays fixed after a removal. Creating or removing a directory can fail, and later path queries can observe independent changes. TCP writes and UDP sends can report any byte count up to the payload length. Checking the TCP write error against `nil` lets Trux use the full payload length on success. A successful write does not guarantee receipt by the peer. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
+**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Directory listings have unknown lengths. Check the length before indexing or removing an entry. An inductive loop cannot assume that the length stays fixed after a removal. Creating or removing a directory can fail, and later path queries can observe independent changes. TCP writes and UDP sends can report any byte count up to the payload length. If the TCP write error is `nil`, the runtime sent the full payload to the local socket. Failed TCP reads and UDP receives return empty data. A failed UDP send reports zero bytes. A failed TCP write can still send part of the payload. A successful write does not guarantee receipt by the peer. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
 
 **Servers.** Use `ensures serving(8080)` on a server entry point. Trux checks the static route table, the listening port and a zero return on normal shutdown. A route must answer once or transfer its live request to a checked GPU continuation. Middleware returns zero to continue or one after answering. A failed startup model check may return status 1 before listening. The contract permits indefinite service. It makes no promise about availability, authentication policy or network delivery.
 
@@ -42,6 +62,7 @@ For several mutable arguments the proof requires disjoint local outputs and fixe
 | Contract | Property checked |
 | --- | --- |
 | `scales(data, factor)` | Each active lane multiplies its own element in a float buffer by a literal factor. |
+| `gather(data, keys, out)` | Each lane writes `out[i] = data[keys[i]]`. The verifier checks integer keys against the input float view. The output must be disjoint from both inputs. Keys can repeat. |
 | `pointwise(data, (data[i] + 1.0) * 2.0)` | The kernel stores the declared expression in its own lane. The checker matches the operation order and checks each intermediate value at launch. Supported expressions use float literals, reads of `data[i]`, negation and the four arithmetic operators. |
 | `relu(data)` | A 1D kernel uses `if data[i] < 0.0 { data[i] = 0.0 }`. The launch must cover the entire initialized float buffer. |
 | `matmul(a, b, out, n)` | Each output cell is the row by column dot product of two square integer matrices. |
@@ -77,9 +98,9 @@ src=examples/projects/verified_scores/main.tx
 ./bin/trux check-proof --native "$src" "$work/proof.json"
 ```
 
-Certificates support scalar functions with up to two `int` or `bool` parameters. A second integer parameter needs a literal inclusive range of at most 256 values in the first clause, such as `requires delta >= -2 && delta <= 2`. The checker verifies a complete partition of the first input for each allowed second value.
+Certificates support `int` and `bool` parameters and a single `int` or `bool` result. For each integer after the first parameter, put a literal inclusive range of at most 256 values in a leading `requires` clause, in parameter order. For example, `requires delta >= -2 && delta <= 2` admits five values. Boolean arguments need no range clause. For each combination of later arguments, the checker verifies a complete partition of the first input. Each function has a limit of 8,192 rows, including excluded intervals.
 
-A separate checker validates the source snapshot, complete input partitions, calculations and contracts against freshly loaded typed IR. It replays scalar assignments and loop iterations, checking invariants and decreasing measures when present. It rejects missing cases, altered conclusions and proofs that exhaust the work limit. It shares the frontend with the main verifier. Certificates are additional evidence and are unavailable for most programs.
+A separate checker validates the source snapshot, complete input partitions, calculations and contracts against freshly loaded typed IR. It replays assignments, calls and loop iterations, including ordered decreases. It tracks local `[]int` and `[]bool` allocations, indexing, views and clones. For `print`, it checks argument evaluation only. It rejects missing cases, altered conclusions and proofs that exhaust the work limit. It shares the frontend with the main verifier. Certificates are additional evidence and are unavailable for most programs.
 
 The native check runs generated C at `-O0` and `-O2`. It checks every input in an admitted interval of up to 4,096 values. For larger intervals it checks both endpoints and the midpoint and reports how many intervals it sampled. Use `trux check-proof --exhaustive` to reject certificates that would require sampling. A mismatch fails the command. Passing these comparisons leaves general compiler and runtime equivalence open.
 

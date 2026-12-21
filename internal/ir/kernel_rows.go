@@ -98,6 +98,14 @@ func (k *kernelAccesses) rowColumn(loop *ForStmt, col Expr, width, rows, rem str
 	if loop == nil {
 		return false
 	}
+	// Reflecting a column about the row midpoint preserves its range.
+	if mirror := rowOp(col, "-"); mirror != nil {
+		end := rowOp(mirror.Left, "-")
+		if end == nil || rowName(end.Left) != width || !rowInt(end.Right, "1") {
+			return false
+		}
+		col = mirror.Right
+	}
 	id, ok := col.(*IdentExpr)
 	init, decl := loop.Init.(*LetStmt)
 	step, post := loop.Post.(*AssignStmt)

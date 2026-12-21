@@ -3,13 +3,13 @@ package verify
 import (
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
 )
 
-// A node represents a live allocation, distinct from a pointer into a local
-// scope. Branches may change scalar fields while preserving topology.
+// A node represents a live allocation, distinct from a pointer into a local scope.
 type node struct{ content value }
 
 func (c *checker) nodeValue(s scope, e ir.Expr) *node {
@@ -74,6 +74,12 @@ func (c *checker) returned(s scope, e ir.Expr) value {
 // Install the destination node before following edges. A back edge then
 // resolves to the copy and repeated visits retain the same identity.
 func (c *checker) copyGraph(root value) value {
+	return c.duplicateGraph(root, true)
+}
+
+// A language clone needs distinct backing stores. A proof branch can
+// share immutable versions until a store retargets that branch's aliases.
+func (c *checker) duplicateGraph(root value, cloneStorage bool) value {
 	copies := map[*node]*node{}
 	// Iterate instead of following the native call stack. Allocate all
 	// destinations before queuing edges so cycles and shared tails agree.
@@ -85,8 +91,8 @@ func (c *checker) copyGraph(root value) value {
 		if v.heap || v.pointer != 0 || v.box != nil || v.rows != nil || v.dict != nil || v.native != nil || v.builder != nil {
 			c.stop("unsupported graph field")
 		}
-		if m := v.mem; m != nil {
-			// Collection fields are fresh, read-only scalar views. A clone
+		if m := v.mem; m != nil && cloneStorage {
+			// Collection fields are fresh scalar allocations. A clone
 			// gets its own backing allocation, including for sparse slices.
 			if m.borrowed || m.start != 0 {
 				c.stop("unsupported graph view")
@@ -121,7 +127,7 @@ func (c *checker) copyGraph(root value) value {
 }
 
 func (c *checker) writeNode(s scope, obj *node, t *ir.FieldAssignStmt) {
-	if c.split || t.Operator != "" || obj.content.fields == nil || collectionType(t.Value.Type()) {
+	if c.split && (c.graphDepth == 0 || c.graphDepth != c.blockDepth) || obj.content.fields == nil || collectionType(t.Value.Type()) {
 		c.stop("unsupported graph mutation")
 	}
 	fields := maps.Clone(*obj.content.fields)
@@ -129,6 +135,14 @@ func (c *checker) writeNode(s scope, obj *node, t *ir.FieldAssignStmt) {
 	if rhs.heap || rhs.fields != nil {
 		c.stop("unsupported graph reference")
 	}
+	if t.Operator != "" {
+		old, ok := fields[t.Target.Field]
+		if !ok || t.Value.Type() != ast.IntType {
+			c.stop("expected an initialized integer field")
+		}
+		rhs = c.math(s, t.Operator, old, rhs)
+	}
+	c.charge(len(fields))
 	fields[t.Target.Field] = rhs
 	obj.content.fields = &fields
 }
@@ -239,5 +253,114 @@ func (c *checker) graphAlternatives(yes, no scope, t *ir.IfStmt) bool {
 	for obj, fields := range updated {
 		obj.content.fields = &fields
 	}
+	return true
+}
+
+// A field update through a graph alias must publish the new collection
+// version on the shared node. The ordinary borrowed view is read-only.
+func (c *checker) writeGraphCell(s scope, obj *node, f *ir.FieldExpr, t *ir.IndexAssignStmt) {
+	if c.split && (c.graphDepth == 0 || c.graphDepth != c.blockDepth) || obj.content.fields == nil {
+		c.stop("unsupported conditional graph store")
+	}
+	v := (*obj.content.fields)[f.Field]
+	m := v.mem
+	if m == nil || m.borrowed || t.Value.Type() != ast.IntType {
+		c.stop("expected owned integer collection")
+	}
+	i := c.eval(s, t.Target.Index)
+	if i.lo != i.hi || i.lo < 0 || i.hi >= int64(m.end-m.start) {
+		c.stop("unproved graph collection index")
+	}
+	index := int(i.lo) + m.start
+	rhs := c.eval(s, t.Value)
+	if t.Operator != "" {
+		rhs = c.math(s, t.Operator, m.cells[index], rhs)
+	}
+	c.charge(len(s) + len(m.cells) + len(*obj.content.fields))
+	next := *m.storage
+	next.cells = maps.Clone(m.cells)
+	next.cells[index] = rhs
+	for i, b := range s {
+		if old := b.v.mem; old != nil && old.fieldSource == m.storage {
+			version := *old.storage
+			version.fieldSource = &next
+			version.cells = next.cells
+			s[i].v.mem = &view{&version, old.start, old.end}
+		}
+	}
+	v.mem = &view{&next, m.start, m.end}
+	fields := maps.Clone(*obj.content.fields)
+	fields[f.Field] = v
+	obj.content.fields = &fields
+}
+
+// A choice of edges cannot be represented by joining scalar intervals.
+// Fork all local roots together to preserve sharing, then verify the
+// continuation separately on each heap. Neither path can fall through.
+// Only straight-line stores can precede the continuation, so both arms
+// have the original lexical bindings. The work limit bounds path growth.
+func (c *checker) forkGraph(yes, no scope, t *ir.IfStmt, tail []ir.Stmt) bool {
+	if c.blockDepth != 1 && c.graphDepth != c.blockDepth || c.inlined || c.before != nil || c.proved != nil || len(c.defers) != 0 || c.roles[c.fn.Name] != 0 || c.stream != "" || c.blockDepth >= 32 {
+		return false
+	}
+	if len(t.Then)+len(t.Else) == 0 {
+		return false
+	}
+	for _, body := range [][]ir.Stmt{t.Then, t.Else} {
+		for _, stmt := range body {
+			var target ir.Expr
+			switch w := stmt.(type) {
+			case *ir.FieldAssignStmt:
+				target = w.Target.Object
+			case *ir.IndexAssignStmt:
+				f, ok := w.Target.Collection.(*ir.FieldExpr)
+				if !ok {
+					return false
+				}
+				target = f.Object
+			default:
+				return false
+			}
+			for {
+				f, ok := target.(*ir.FieldExpr)
+				if !ok {
+					break
+				}
+				target = f.Object
+			}
+			if c.nodeValue(yes, target) == nil {
+				return false
+			}
+		}
+	}
+	roots := record{}
+	for i, b := range yes {
+		if b.v.ref != nil {
+			roots[strconv.Itoa(i)] = b.v
+		} else if b.v.fields != nil || b.v.box != nil || b.v.pointer != 0 || b.v.native != nil || b.v.device || b.v.heap {
+			return false
+		}
+	}
+	c.charge(len(yes) + len(tail))
+	fork := c.duplicateGraph(value{fields: &roots}, false)
+	for i, b := range yes {
+		if b.v.ref != nil {
+			yes[i].v = (*fork.fields)[strconv.Itoa(i)]
+		}
+	}
+	previous := c.graphDepth
+	c.graphDepth = c.blockDepth + 1
+	for i, env := range []scope{yes, no} {
+		arm := t.Then
+		if i == 1 {
+			arm = t.Else
+		}
+		c.defers = nil
+		if c.block(env, slices.Concat(arm, tail)) {
+			c.stop("graph branch has no return")
+		}
+	}
+	c.graphDepth = previous
+	c.defers = nil
 	return true
 }

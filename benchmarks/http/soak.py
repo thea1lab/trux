@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import ipaddress
 import json
+import math
 from pathlib import Path
 import socket
 import subprocess
@@ -105,6 +106,8 @@ def run(directory, args, fallback, network):
         else:
             raise RuntimeError("HTTP server did not start")
         stats = load(port, args, network)
+        slow = [role for role, result in stats.items()
+                if args.max_p99_ms is not None and result["p99_ms"] > args.max_p99_ms]
         client = "docker" if network else args.client_ssh or "local"
         stats.update(host=args.host, client=client, seconds=args.seconds,
                      clients=args.clients, upload_kib=args.upload_kib,
@@ -113,6 +116,8 @@ def run(directory, args, fallback, network):
         stats["memory_peak_bytes"] = int((folder / "memory.peak").read_text())
         stats["mode"] = mode
         print(json.dumps(stats), flush=True)
+        if slow:
+            raise RuntimeError(f"{mode} p99 exceeded {args.max_p99_ms} ms for {', '.join(slow)}")
     finally:
         subprocess.run(["systemctl", "--user", "stop", unit], check=False)
 
@@ -135,7 +140,11 @@ if __name__ == "__main__":
                         help="pause before reading each echo response body")
     parser.add_argument("--reconnect-every", type=int, default=0,
                         help="reconnect after N requests per client (0 keeps connections open)")
+    parser.add_argument("--max-p99-ms", type=float,
+                        help="fail if any client group exceeds this p99 latency in milliseconds")
     args = parser.parse_args()
+    if args.max_p99_ms is not None and (not math.isfinite(args.max_p99_ms) or args.max_p99_ms <= 0):
+        parser.error("p99 limit must be finite and positive")
     if args.host.is_unspecified or args.host.is_multicast or args.host.is_reserved:
         parser.error("use a specific local unicast address")
     if args.docker_client and str(args.host) != HOST:

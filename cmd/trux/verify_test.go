@@ -222,6 +222,45 @@ func TestNativeCertificateCoversSmallRows(t *testing.T) {
 	requireCC(t)
 	path := writeTempSource(t, `package main
 
+func walk(x int, y int) int
+  requires y >= 0 && y <= 3
+  requires x >= 0 && x <= 2
+  ensures result == 0
+{
+  if y > 0 { return walk(x, y - 1) }
+  if x > 0 { return walk(x - 1, 3) }
+  return 0
+}
+func loop(n int) int
+  requires n >= 0 && n <= 3
+  ensures result == 0
+{
+  let outer = n
+  let inner = 3
+  for outer > 0
+    invariant outer >= 0
+    invariant inner >= 0
+    decreases outer
+    decreases inner
+  {
+    if inner > 0 { inner -= 1 } else { outer -= 1 inner = 3 }
+  }
+  return outer
+}
+func choose(x int, delta int, positive bool) int
+  requires delta >= -1 && delta <= 1
+  requires x >= 0 && x <= 2
+  ensures result >= -1 && result <= 3
+{
+  let a = make([]int, 2)
+  let view = a[1:2]
+  view[0] = x + delta
+  if positive {
+    view[0] = x - delta
+  }
+  print("check", len(view))
+  return a[1]
+}
 func shift(x int, delta int) int
   requires delta >= -2 && delta <= 2
   requires x >= 0 && x <= 4
@@ -257,8 +296,8 @@ func main() int
 	if err := compareNative(&out, p, proof); err != nil {
 		t.Fatal(err)
 	}
-	// 25 pairs, eleven identity inputs and the zero-argument entry point.
-	if !strings.HasPrefix(out.String(), "37 native cases passed") || !strings.Contains(out.String(), "Every admitted input") {
+	// 12 recursive calls, 4 loops, 18 triples, 25 pairs, 11 identity inputs and main.
+	if !strings.HasPrefix(out.String(), "71 native cases passed") || !strings.Contains(out.String(), "Every admitted input") {
 		t.Fatal(out.String())
 	}
 }

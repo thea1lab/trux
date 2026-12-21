@@ -37,6 +37,15 @@ func scanUpdates(body []ir.Stmt) bool {
 // Havoc scalar assignments before assuming invariants. For numeric
 // buffers compute a post-fixed point of the element interval.
 func (c *checker) scan(s scope, t *ir.ForStmt) bool {
+	seenMeasure := false
+	for _, cl := range t.Contracts {
+		if cl.Kind == "decreases" {
+			if seenMeasure {
+				return false
+			}
+			seenMeasure = true
+		}
+	}
 	init, ok := t.Init.(*ir.LetStmt)
 	step, post := t.Post.(*ir.AssignStmt)
 	cond, test := t.Condition.(*ir.BinaryExpr)

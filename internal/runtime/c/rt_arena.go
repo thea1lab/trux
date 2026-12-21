@@ -469,6 +469,11 @@ static RT_UNUSED rt_range rt_check_slice(size_t len, bool has_start, int64_t sta
     return RT_LIT(rt_range, (size_t)start, (size_t)end);
 }
 
+static RT_UNUSED int64_t rt_slice_length(size_t len, bool has_start, int64_t start, bool has_end, int64_t end) {
+    rt_range r = rt_check_slice(len, has_start, start, has_end, end);
+    return rt_checked_len_i64(r.end - r.start);
+}
+
 static RT_UNUSED void rt_check_string(rt_string value) {
     if (value.len > 0 && value.data == NULL) {
         rt_runtime_fail("invalid string: non-zero length with NULL data");

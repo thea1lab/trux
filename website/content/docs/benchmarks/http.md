@@ -34,17 +34,23 @@ flowchart TD
 To test across network namespaces on a Linux Docker host, run the client in a separate container.
 
 ```sh
-make soak-http SOAK_FLAGS="--docker-client --gpu --clients 32 --seconds 20 --upload-kib 512 --slow-ms 10 --read-delay-ms 15 --reconnect-every 5"
+make soak-http SOAK_FLAGS="--docker-client --gpu --clients 32 --seconds 20 --upload-kib 512 --slow-ms 10 --read-delay-ms 15 --reconnect-every 5 --max-p99-ms 500"
 ```
 
 The harness creates an internal bridge, binds the host server to its gateway and runs the worker in a
 read-only `python:3.13-alpine` container. It removes the test container and bridge after the run. Omit
 `--gpu` for the CPU server. The client pauses before reading echo bodies to exercise slow readers.
 
-In a local run of that command, the clients checked 57,624 responses with direct sockets and 61,028
-with ordinary sockets. Peak server memory was 54.2 MiB and 66.5 MiB respectively, under the 256 MiB
-limit. Both modes shared one physical host with the clients and other running tests. Use these counts
-to check that each client made progress. Measure throughput on a dedicated host.
+In one local run, all 32 clients completed requests in both socket modes. Each group stayed below
+the 500 ms p99 limit, including the upload and read delays. The server stayed below its 256 MiB limit.
+
+| Socket mode | Responses checked | Upload p99 | GPU p99 | Health p99 | Peak server memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 101,827 | 82.4 ms | 18.3 ms | 14.8 ms | 55.6 MiB |
+| Fallback | 101,524 | 81.6 ms | 18.4 ms | 14.8 ms | 68.6 MiB |
+
+The client, server and other tests shared one physical host. Measure production throughput on the
+intended network with representative traffic.
 
 For a separate machine, replace `--docker-client` with `--client-ssh USER@CLIENT --host SERVER_IP`.
 Use a reachable local IPv4 address on the server. The harness sends the worker over SSH to Python 3
@@ -54,7 +60,8 @@ server port.
 Run `make soak-http` on Linux with liburing, cgroup v2, a user systemd session and support for direct sockets.
 The test runs the HTTP example on loopback with two workers, a 256 MiB limit and no swap. By default,
 24 clients request `/health` while eight clients send 200 KiB bodies to `/echo`. Each socket mode runs for
-60 seconds. A timeout, wrong status, wrong body or a client that completes no requests fails the run.
+60 seconds. Every upload carries a client number and a sequence number so a stale echo fails the check
+after a reconnect. A timeout, wrong status, wrong body or a client that completes no requests fails the run.
 
 ```sh
 make soak-http SOAK_FLAGS="--clients 64 --upload-kib 256 --slow-ms 20 --reconnect-every 5"
@@ -63,7 +70,8 @@ make soak-http SOAK_FLAGS="--clients 32 --seconds 600 --gpu"
 
 The first command pauses each upload for 20 ms halfway through the body. Every client reconnects after
 five requests. The second runs for ten minutes per mode and switches eight health clients to CUDA requests.
-Each CUDA client alternates inputs and checks the result. The JSON report includes the request count,
+Each CUDA client alternates inputs and checks the result. Set `--max-p99-ms` to enforce a latency
+limit for each group. The JSON report includes requests per second, the request count,
 the fewest requests completed by any client in each group, p99 latency rounded up to 0.1 ms and peak
 server memory. Use `--clients 8` to reproduce the client mix in the table below.
 

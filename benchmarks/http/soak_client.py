@@ -4,6 +4,7 @@ import concurrent.futures
 import http.client
 import json
 import math
+import struct
 import threading
 import time
 from types import SimpleNamespace
@@ -23,12 +24,15 @@ def load(port, args):
         times = Counter()
         count = 0
         conn = http.client.HTTPConnection(args.host, port, timeout=5)
-        payload = bytes([i % 256]) * (args.upload_kib * 1024) if role == "uploads" else None
+        payload = bytearray([i % 256]) * (args.upload_kib * 1024) if role == "uploads" else None
         start_load.wait()
         try:
             while not stop.is_set() and time.monotonic() < deadline:
                 start = time.monotonic_ns()
                 if role == "uploads":
+                    # A delayed reply from the same client must fail even
+                    # when its length and connection match this request.
+                    struct.pack_into("!QQ", payload, 0, i, count)
                     if args.slow_ms:
                         conn.putrequest("POST", "/echo")
                         conn.putheader("Content-Length", str(len(payload)))
@@ -70,10 +74,12 @@ def load(port, args):
     with concurrent.futures.ThreadPoolExecutor(args.clients) as pool:
         try:
             jobs = [pool.submit(worker, i, role) for i, role in enumerate(roles)]
-            deadline = time.monotonic() + args.seconds
+            started = time.monotonic()
+            deadline = started + args.seconds
         finally:
             start_load.set()
         results = [job.result() for job in jobs]
+    elapsed = time.monotonic() - started
     stats = {}
     for name in dict.fromkeys(roles):
         histogram = Counter()
@@ -89,5 +95,5 @@ def load(port, args):
             if remaining <= 0:
                 break
         stats[name] = dict(clients=len(counts), count=total, min_per_client=min(counts),
-                           p99_ms=bucket / 10)
+                           p99_ms=bucket / 10, requests_per_second=round(total / elapsed, 2))
     return stats

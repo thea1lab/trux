@@ -2718,11 +2718,15 @@ func checked(n int) []int {return make([]int,100)[10:n]}
 func main() int {
 	let a=part()
 	let b=checked(11)
-	return len(a)+len(b)
+	print(len(a),len(b),b[0])
+	return 0
 }`)
+	if got, _ := compileAndRunGeneratedC(t, src); got != "310\n" {
+		t.Fatalf("got %q", got)
+	}
 	part := generatedFunctionBody(t, src, "part")
 	checked := generatedFunctionBody(t, src, "checked")
-	if !strings.Contains(part, "rt_make_slice_int(trux_result_arena, 3)") || strings.Contains(part, "_slice_int_slice(") || !strings.Contains(checked, "_slice_int_slice(") {
+	if !strings.Contains(part, "rt_make_slice_int(trux_result_arena, 3)") || strings.Contains(part, "_slice_int_slice(") || strings.Contains(checked, "_slice_int_slice(") || !strings.Contains(checked, "rt_make_slice_int(trux_result_arena, rt_slice_length(100, true, 10, true,") {
 		t.Fatalf("unexpected slice lowering:\n%s\n%s", part, checked)
 	}
 }

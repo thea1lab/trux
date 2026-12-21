@@ -195,6 +195,7 @@ func (c *checker) grow(s scope, t *ir.AppendStmt) {
 		if s[i].v.hi >= 1<<30 {
 			c.stop("unproved list growth")
 		}
+		s[i].v.netValue = nil
 		s[i].v.lo++
 		s[i].v.hi++
 		return
@@ -290,6 +291,7 @@ func (c *checker) removeList(s scope, x *ir.ListRemoveExpr) value {
 		if idx.lo < 0 || idx.hi >= s[i].v.lo {
 			c.stop("cannot prove remove index within list bounds")
 		}
+		s[i].v.netValue = nil
 		s[i].v.lo--
 		s[i].v.hi--
 		return c.domain(x.Type(), 0)
@@ -361,6 +363,7 @@ func (c *checker) popList(s scope, x *ir.PopExpr) value {
 		if s[i].v.lo < 1 {
 			c.stop("cannot prove list is non-empty for pop")
 		}
+		s[i].v.netValue = nil
 		s[i].v.lo--
 		s[i].v.hi--
 		return c.domain(x.Type(), 0)

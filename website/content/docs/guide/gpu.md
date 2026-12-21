@@ -67,6 +67,12 @@ a three-element host slice. The download copies just the two counters.
 
 Free the original buffer once. Every view expires with it.
 
+## Gathering selected values
+
+Use `gather(data, keys, out)` to look up a float for each integer key. Keys start at zero in the source view. The example reads positions 2, 0 and 2 and prints `gather 25 12 25`. Repeated keys are safe because each lane writes a distinct output. The launch must cover the keys and the output exactly. The output cannot overlap either input.
+
+{{< include "examples/gpu_gather.tx" "trux" >}}
+
 ## Reducing a buffer
 
 You can get a sum, a maximum or its index without copying the entire buffer
@@ -245,7 +251,7 @@ passes ownership to the caller.
 
 An aggregate such as a struct can keep its buffers alive. Trux checks for handles in nested fields, collections
 and pointers. If the loop keeps the aggregate local, Trux can release its buffers after each iteration.
-Otherwise an enclosing call retains them. Reuse buffers in long loops or call `gpu.free` after their last use.
+For a conditional, both arms must keep the handles local. Otherwise an enclosing call retains them. Reuse buffers in long loops or call `gpu.free` after their last use.
 
 **When you don't need it.** Host-only programs never need buffers. Inside a multi-step GPU algorithm, don't copy back
 after every step; copy once at the end.

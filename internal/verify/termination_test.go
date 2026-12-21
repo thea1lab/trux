@@ -85,3 +85,55 @@ func TestIndirectCallNotRecursion(t *testing.T) {
 		t.Fatal("accepted recursive callback")
 	}
 }
+
+func TestLexicographicRecursion(t *testing.T) {
+	const src = `func walk(x int,y int) int requires x>=0 requires y>=0 ensures result==0 {
+	  if y>0 {return walk(x,y-1)}
+	  if x>0 {return walk(x-1,10)}
+	  return 0
+	}
+func main() int ensures result==0 {return walk(2,3)}`
+	for _, edit := range [][2]string{{}, {"x,y-1", "x,y"}, {"x-1,10", "x,10"}, {"x,y-1", "x,y-2"}, {"x-1,10", "x-1,-1"}} {
+		r := checkSource(t, strings.Replace(src, edit[0], edit[1], 1))
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results[0])
+		}
+	}
+}
+
+func TestBranchingLoopMeasures(t *testing.T) {
+	const src = `func run(n int) int requires n>=0 ensures result==0 {
+		let left=n
+		let inner=3
+		for left>0 invariant left>=0 invariant inner>=0 decreases left decreases inner {
+			if inner>0 {inner-=1} else {left-=1 inner=3}
+		}
+		return left
+	}`
+	for _, edit := range [][2]string{{}, {"left-=1", "left-=0"}, {"inner-=1", "inner-=0"}, {"inner=3}", "inner=-1}"}, {"inner-=1", "left=10 inner-=1"}, {"inner-=1", "inner-=1 inner=3"}, {"left-=1", "let left=1 left-=1"}} {
+		r := Check(fixture(t, strings.Replace(src, edit[0], edit[1], 1)), DefaultLimit)
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results[0])
+		}
+	}
+}
+
+func TestRankedBranchContinuation(t *testing.T) {
+	const src = `func run(n int) int requires n>=0 ensures result==0 {
+ let a=n
+ let b=1
+ let last=0
+ for a>0 invariant a>=0 invariant b>=0 invariant last>=0 decreases a decreases b {
+   if b>0 {b-=1} else {a-=1 b=3}
+   last=b
+   assert(last>=0,"last")
+ }
+ return a
+}`
+	for _, edit := range [][2]string{{}, {"last=b", "last=-1"}, {"b-=1", "last=1"}, {"last=b", "b=1"}, {"last>=0,\"last\"", "last>0,\"last\""}} {
+		r := Check(fixture(t, strings.Replace(src, edit[0], edit[1], 1)), DefaultLimit)
+		if r.Passed() != (edit[0] == "") {
+			t.Errorf("%v: %+v", edit, r.Results[0])
+		}
+	}
+}

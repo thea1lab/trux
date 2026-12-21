@@ -224,6 +224,10 @@ func (c *checker) setGrid(s scope, out int, next grid) {
 
 func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 	f := c.functions[t.KernelName]
+	if kernelContract(f, "$gather") {
+		c.gatherLaunch(s, t, f)
+		return
+	}
 	if atomicOp(f) != "" {
 		c.atomicLaunch(s, t, f)
 		return
@@ -335,7 +339,7 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 
 func (c *checker) hasGridKernel() bool {
 	for _, f := range c.input.Kernels {
-		if atomicOp(f) == "" && !pointwiseKernel(f) && !reluKernel(f) && !scaleContract(f) {
+		if !kernelContract(f, "$gather") && atomicOp(f) == "" && !pointwiseKernel(f) && !reluKernel(f) && !scaleContract(f) {
 			return true
 		}
 	}
