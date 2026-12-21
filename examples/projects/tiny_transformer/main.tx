@@ -5,6 +5,7 @@ import "gpu"
 import "hostmath.tx"
 import "io"
 import "strconv"
+import "strings"
 import "time"
 
 kernel func embedK(i int, tokens gpu.Buffer[int], tokEmb gpu.Buffer[float], posEmb gpu.Buffer[float], out gpu.Buffer[float], width int)
@@ -662,9 +663,12 @@ func main() int
 
   // Default runs compare both backends with the exporter. For custom
   // prompts or longer generations the CPU trace is the reference.
-  let cpuText string = prompt
-  let gpuText string = prompt
-  let reference string = prompt
+  let cpuBuilder *strings.Builder = strings.builder()
+  let gpuBuilder *strings.Builder = strings.builder()
+  let refBuilder *strings.Builder = strings.builder()
+  strings.append(cpuBuilder, prompt)
+  strings.append(gpuBuilder, prompt)
+  strings.append(refBuilder, prompt)
   let cpuMismatch int = 0
   let gpuMismatch int = 0
   let inferenceMismatch int = 0
@@ -673,9 +677,6 @@ func main() int
     invariant cpuMismatch >= 0 && cpuMismatch <= 1024
     invariant gpuMismatch >= 0 && gpuMismatch <= 1024
     invariant inferenceMismatch >= 0 && inferenceMismatch <= 1024
-    invariant len(cpuText) <= 1152
-    invariant len(gpuText) <= 1152
-    invariant len(reference) <= 1152
     decreases 1024 - i
   {
     let expected int = cpuTokens[i]
@@ -695,12 +696,15 @@ func main() int
     if gpuTokens[i] != expected && gpuMismatch < 1024 {
       gpuMismatch = gpuMismatch + 1
     }
-    if len(cpuText) < 1152 && len(gpuText) < 1152 && len(reference) < 1152 {
-      cpuText = cpuText + vocab[cpuTokens[i]]
-      gpuText = gpuText + vocab[gpuTokens[i]]
-      reference = reference + vocab[expected]
-    }
+    strings.append(cpuBuilder, vocab[cpuTokens[i]])
+    strings.append(gpuBuilder, vocab[gpuTokens[i]])
+    strings.append(refBuilder, vocab[expected])
   }
+  // A prompt has at most 128 bytes and each of the 1024 tokens adds one.
+  let cpuText string = strings.build(cpuBuilder)
+  let gpuText string = strings.build(gpuBuilder)
+  let reference string = strings.build(refBuilder)
+  assert(len(cpuText) <= 1152 && len(gpuText) <= 1152 && len(reference) <= 1152, "decoded text too long")
   print("model: layers 2 heads 4 width 128 mlp 512 vocab 65 context 128")
   print("prompt:")
   print(prompt)

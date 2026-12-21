@@ -25,6 +25,10 @@ func main() int {
   }
   print("outputs ", n16)
   fmt.printf("max absolute %.12g max relative %.12g\n", maxAbs, maxRel)
-  assert(maxRel <= @CNN_LIMIT@, "CNN drift")
+  if @EXPERIMENT@ {
+    print("meets float32 accuracy target ", maxRel <= @CNN_LIMIT@)
+  } else {
+    assert(maxRel <= @CNN_LIMIT@, "CNN drift")
+  }
   return 0
 }

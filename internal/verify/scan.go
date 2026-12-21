@@ -5,13 +5,18 @@ import (
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
+	"github.com/claudioscheer/trux/internal/types"
 )
 
 // Keep the ordinary induction rule for read-only loops and temporary
-// map insertions. Scans additionally reason about loop-carried scalars.
+// map insertions. Scans also track loop-carried scalars and builder lengths.
 func scanUpdates(body []ir.Stmt) bool {
 	for _, stmt := range body {
 		switch x := stmt.(type) {
+		case *ir.ExprStmt:
+			if call, ok := x.Expr.(*ir.StringsCallExpr); ok && call.Kind == types.StringsCallAppend {
+				return true
+			}
 		case *ir.AssignStmt, *ir.ForStmt, *ir.HTTPJSONStmt:
 			return true
 		case *ir.IndexAssignStmt:
@@ -61,8 +66,9 @@ func (c *checker) scan(s scope, t *ir.ForStmt) bool {
 		return false
 	}
 	changes := map[int]ast.Type{}
-	var inspect func([]ir.Stmt)
-	inspect = func(body []ir.Stmt) {
+	bytesPerStep := map[int]int64{}
+	var inspect func([]ir.Stmt, bool)
+	inspect = func(body []ir.Stmt, top bool) {
 		for _, stmt := range body {
 			c.charge(1)
 			switch x := stmt.(type) {
@@ -99,11 +105,19 @@ func (c *checker) scan(s scope, t *ir.ForStmt) bool {
 				if !ok || !integer("0")(local.Value) && !integer("1")(local.Value) || len(local.Bindings) > 1 || local.Name == init.Name || s.find(local.Name) >= 0 || !post || len(update.Targets) > 1 || update.Name != local.Name {
 					c.stop("expected independent inner scan")
 				}
-				inspect(x.Body)
+				inspect(x.Body, false)
 			case *ir.IfStmt:
-				inspect(x.Then)
-				inspect(x.Else)
+				inspect(x.Then, false)
+				inspect(x.Else, false)
 			case *ir.ExprStmt:
+				if call, ok := x.Expr.(*ir.StringsCallExpr); ok && top && call.Kind == types.StringsCallAppend {
+					cell, ok := call.Args[1].(*ir.IndexExpr)
+					if !ok || cell.Collection.Type() != ast.StringType {
+						c.stop("expected a single byte from string indexing in scan")
+					}
+					bytesPerStep[c.builderIndex(s, call.Args[0])]++
+					continue
+				}
 				call, ok := x.Expr.(*ir.CallExpr)
 				if !ok || !batchFunction(c.functions[call.Callee]) {
 					c.stop("unsupported scan effect")
@@ -114,7 +128,7 @@ func (c *checker) scan(s scope, t *ir.ForStmt) bool {
 			}
 		}
 	}
-	inspect(t.Body)
+	inspect(t.Body, true)
 	c.split = true
 	head := append(slices.Clone(s), c.local(s, init))
 	// A previous iteration may have changed a local buffer even if its
@@ -141,6 +155,18 @@ func (c *checker) scan(s scope, t *ir.ForStmt) bool {
 		}
 	}
 	check(head)
+	// A scan starts at zero or one and advances by one. Each top-level
+	// string index appends one byte. Bound every intermediate and final
+	// length, forgetting any known prefix. The body still proves the indices.
+	for i, width := range bytesPerStep {
+		old := *head[i].v.builder
+		growth := c.math(s, "*", point(max(0, end.hi)), point(width))
+		size := c.math(s, "+", value{lo: old.lo, hi: old.hi}, value{hi: growth.hi})
+		if size.hi > 1<<60 {
+			c.stop("builder capacity limit")
+		}
+		head[i].v.builder = &size
+	}
 	diff, ok := measure.(*ir.BinaryExpr)
 	if !ok || diff.Operator != "-" || !named(diff.Right, init.Name) {
 		c.stop("expected decreasing scan distance")
@@ -188,7 +214,9 @@ func (c *checker) scan(s scope, t *ir.ForStmt) bool {
 					stable = false
 				}
 				head[i].v = joined
-			} else if a.native != b.native || a.mem != b.mem || a.ref != b.ref || a.dict != b.dict || a.builder != b.builder || a.fields != b.fields || a.device != b.device || a.pending != b.pending || head[i].name == "$responded" && a != b {
+			} else if a.native != b.native || a.mem != b.mem || a.ref != b.ref || a.dict != b.dict ||
+				(a.builder != b.builder && bytesPerStep[i] == 0) || a.fields != b.fields ||
+				a.device != b.device || a.pending != b.pending || head[i].name == "$responded" && a != b {
 				c.stop("unsupported state change in scan")
 			}
 		}

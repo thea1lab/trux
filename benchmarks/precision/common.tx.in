@@ -16,7 +16,7 @@ func upload(values []float) gpu.Buffer[REAL] {
 
 func difference(actual REAL, expected float) float {
   let delta float = float(actual) - expected
-  assert(delta == delta, "NaN output")
+  assert(delta - delta == 0.0, "nonfinite output")
   if delta < 0.0 {
     return -delta
   }

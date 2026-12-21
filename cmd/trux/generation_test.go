@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,8 @@ func TestDeviceGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ from, to, why string }{
+		{"len(cpuText) <= 1152", "len(cpuText) <= 1151", "assertion may fail"},
+		{"vocab[gpuTokens[i]]", "vocab[gpuTokens[i] + 1]", "unproved string bounds"},
 		{"selectK, 1,", "selectK, 2,", "single greedy"},
 		{"tokens[j] = tokens[j + 1]", "tokens[j] = tokens[j]", "cachedToken derivation"},
 		{"dGenerated, n, vocabSize, step, 128", "dGenerated, n, vocabSize, n, 128", "invalid token output"},
@@ -69,7 +72,14 @@ func TestDeviceGeneration(t *testing.T) {
 			if !strings.Contains(string(out), "cached prefill microseconds ") || strings.Contains(string(out), "cached decode microseconds per token ") != (test.steps != "1") {
 				t.Fatalf("wrong timing phases: %s", out)
 			}
-			for _, want := range []string{"cached values outside 1e-9 0", "inference transfers 1 up 1 down", "inference token mismatches 0", "gpu values outside 1e-9 0"} {
+			_, text, ok := strings.Cut(string(out), "cpu text:\n")
+			cpu, rest, gpuHeading := strings.Cut(text, "\ngpu text:\n")
+			gpu, _, stats := strings.Cut(rest, "\ncached values checked ")
+			steps, err := strconv.Atoi(test.steps)
+			if err != nil || !ok || !gpuHeading || !stats || cpu != gpu || !strings.HasPrefix(cpu, test.prompt) || len(cpu) != len(test.prompt)+steps {
+				t.Fatalf("unexpected decoded text: %s", out)
+			}
+			for _, want := range []string{"text mismatches 0", "cached values outside 1e-9 0", "inference transfers 1 up 1 down", "inference token mismatches 0", "gpu values outside 1e-9 0"} {
 				if !strings.Contains(string(out), want+"\n") {
 					t.Errorf("missing %s in %s", want, out)
 				}

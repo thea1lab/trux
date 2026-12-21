@@ -27,7 +27,9 @@ func main() int {
       let best int = 0
       for let i int = 0; i < vocabSize; i += 1 {
         trace[len(prefill) + step * vocabSize + i] = logits[base + i]
-        if logits[base + i] > logits[base + best] { best = i }
+        let candidate REAL = logits[base + i]
+        let current REAL = logits[base + best]
+        if candidate > current { best = i }
       }
       tokens[n] = best
       n += 1
@@ -59,6 +61,10 @@ func main() int {
   print("logits ", len(trace))
   print("outside 1e-9 ", outside)
   fmt.printf("max absolute %.12g\n", maxAbs)
-  assert(mismatches == 0 && maxAbs <= @LOGIT_LIMIT@, "transformer drift")
+  if @EXPERIMENT@ {
+    print("meets float32 accuracy target ", mismatches == 0 && maxAbs <= @LOGIT_LIMIT@)
+  } else {
+    assert(mismatches == 0 && maxAbs <= @LOGIT_LIMIT@, "transformer drift")
+  }
   return 0
 }

@@ -1,20 +1,57 @@
 # GPU precision on the CNN and tiny transformer
 
-On a shared GTX 1660, the transformer generated about 11% more tokens per second
-with `float32` in both runs. All 108 tokens matched the exporter, although 7,536
-of 7,540 logits exceeded the example's `1e-9` tolerance. The CNN changed rank
-between runs. We kept the examples at their original precision.
+We kept both examples at `float64`. On a shared GTX 1660, half-precision
+arithmetic changed 3 of 108 generated tokens and gave the CNN a maximum
+relative error of 1.08%. Half-precision storage with `float32` arithmetic
+preserved the tokens, but both workloads missed the `float32` accuracy targets.
 
-Run `make bench-precision` with CUDA installed. Set `RUNS=9` to collect nine
-samples per variant. The [test harness](../../cmd/trux/precision_test.go)
-uses the kernels and launch sequences from the [CNN](../../examples/performance_cnn.tx)
+Run `make bench-precision` with CUDA installed. Set `RUNS=9` for nine samples
+per variant. The [test harness](../../cmd/trux/precision_test.go) takes its
+kernels and launch sequences from the [CNN](../../examples/performance_cnn.tx)
 and [transformer](../../examples/projects/tiny_transformer/main.tx).
-It type-checks and generates CUDA for all four variants during ordinary Go tests.
-The tensor contracts currently require `float64`, so we use the native backend
-test fixture for both widths. These programs have runtime checks and numerical
-comparisons only. The usual CLI proof requirement stays in place.
+The tensor contracts require `float64`, so the harness uses backend fixtures
+with runtime checks and numerical comparisons. Ordinary Go tests generate
+all eight CUDA sources. The benchmark also compiles and runs them.
 
-## Throughput
+## Half-precision evaluation
+
+The harness specializes the generated CUDA for the two experiments.
+`mixed16` stores floating-point buffers in binary16 and widens values
+to `float32` for arithmetic. `float16` also uses CUDA half arithmetic,
+including half accumulators, `hexp` and `hsqrt`. Both use the same
+scalar kernels and 64-bit token indices. These modes are limited to
+the benchmark. Trux has no `float16` source type.
+
+We ran CUDA 12.0 with driver 595.112.07 on December 19, 2026. We discarded
+one warmup and took the median of five samples for each row, in table order.
+
+| CNN | Median ms | Images/s | Max absolute error | Max relative error |
+| --- | ---: | ---: | ---: | ---: |
+| `float64` | 179.091 | 5.58 | 0 | 0 |
+| `float32` | 173.286 | 5.77 | 0.001416 | 8.87e-7 |
+| `mixed16` | 174.324 | 5.74 | 0.8498 | 6.78e-4 |
+| `float16` | 173.729 | 5.76 | 16.30 | 1.08e-2 |
+
+| Transformer | Median ms | Tokens/s | Max absolute logit error | Outside `1e-9` | Token mismatches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `float64` | 376.314 | 286.99 | 8.79e-14 | 0 | 0 |
+| `float32` | 336.717 | 320.74 | 3.54e-5 | 7,536 | 0 |
+| `mixed16` | 341.954 | 315.83 | 0.0654 | 7,540 | 0 |
+| `float16` | 331.973 | 325.33 | 8.07 | 7,540 | 3 |
+
+The CNN results cover 2,359,296 outputs. The transformer compares 7,540
+logits against the exporter. Each generated token enters the next step,
+so a changed token can also change the inputs to later comparisons.
+The 1.4% throughput difference between `float16` and `float32` comes from
+one run. We would revisit half precision for a workload where memory
+limits justify smaller buffers and the application can tolerate the error.
+
+The experiments print whether they meet the existing `float32` targets.
+A successful benchmark means the experiments finished, even when they
+report `false`. Nonfinite differences fail every mode. The original
+`float32` and `float64` checks still fail the benchmark on excessive drift.
+
+## Earlier float32 and float64 comparison
 
 We used CUDA 12.0 and driver 595.112.07 on December 19, 2026. Each run
 discards one warm-up and takes the median of five samples per variant,
@@ -37,7 +74,7 @@ Token IDs and indices stay 64-bit. Each floating-point buffer uses half as
 many payload bytes at 32 bits. The model mount retains its original weights,
 so that ratio does not describe total GPU memory use.
 
-## Accuracy
+### Accuracy in the earlier runs
 
 We compare the final sample outside the timed region. Both runs produced the
 same errors. For the CNN we build the ramps once per program in `float64`

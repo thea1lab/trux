@@ -161,3 +161,37 @@ func TestProgramProofRegressions(t *testing.T) {
 		})
 	}
 }
+
+func TestBuilderByteScan(t *testing.T) {
+	const source = `import "strings"
+func main() int ensures result == 0 {
+  let b *strings.Builder = strings.builder()
+  strings.append(b, "P")
+  let alphabet string = "abc"
+  for let i int = 0; i < 3; i += 1
+    invariant i >= 0
+    decreases 3 - i
+  {
+    strings.append(b, alphabet[i])
+    strings.append(b, alphabet[0])
+  }
+  let text string = strings.build(b)
+  assert(len(text) <= 7, "bound")
+  return 0
+}`
+	for _, tc := range []struct{ name, from, to string }{
+		{"valid", "", ""},
+		{"prefix counts", "<= 7", "<= 6"},
+		{"index bounds", "alphabet[i]", "alphabet[i + 1]"},
+		{"variable width", "alphabet[i]", "alphabet"},
+		{"conditional append", "strings.append(b, alphabet[i])", "if i == 0 { strings.append(b, alphabet[i]) }"},
+		{"nested append", "strings.append(b, alphabet[i])", "for let j = 0; j < 3; j += 1 { strings.append(b, alphabet[j]) }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := checkSource(t, strings.Replace(source, tc.from, tc.to, 1))
+			if r.Passed() != (tc.from == "") {
+				t.Fatalf("unexpected scan result: %+v", r.Results)
+			}
+		})
+	}
+}
