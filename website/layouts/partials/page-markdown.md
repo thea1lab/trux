@@ -27,6 +27,9 @@
   {{- $md = replace $md (index . 0) (printf "```%s\n%s\n```" $lang (strings.TrimRight "\n" $text)) 1 -}}
 {{- end -}}
 
+{{- /* Diagram assets are published by the HTML shortcode. */ -}}
+{{- $md = replaceRE `\{\{<\s*diagram\s+"([^"]+)"\s+"([^"]+)"\s*>\}\}` "![$2]($1)" $md -}}
+
 {{- /* Alerts become plain paragraphs (their bold title line stays). */ -}}
 {{- $md = replaceRE `\{\{%\s*alert[^%]*%\}\}` "" $md -}}
 {{- $md = replaceRE `\{\{%\s*/alert\s*%\}\}` "" $md -}}

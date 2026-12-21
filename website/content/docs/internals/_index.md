@@ -11,7 +11,7 @@ Trux.
 
 - **[Compiling to C and CUDA](/docs/internals/compilation/)**: what happens to a `.tx` file, stage by stage, and what the generated C
   and CUDA look like.
-- [Contract verification](/docs/internals/compilation/#verification) explains what Trux proves before C generation.
+- [How Trux proves correctness](/docs/internals/correctness/) follows a function through the verifier and explains how proofs complement unit tests.
 - **[Codebase tour](/docs/internals/architecture/)**: how the Go repository is organized and where each stage lives.
 - **[Contributing](/docs/internals/contributing/)**: building, testing, and the conventions to follow when you change the compiler or
   these docs.

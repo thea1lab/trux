@@ -1,0 +1,8 @@
+{{- /* Keep each Excalidraw SVG's embedded font subset isolated from the others. */ -}}
+{{- $path := .Get 0 -}}
+{{- $alt := .Get 1 -}}
+{{- with resources.Get (strings.TrimPrefix "/" $path) -}}
+  <a href="{{ .RelPermalink }}"><img src="{{ .RelPermalink }}" alt="{{ $alt }}" class="img-fluid rounded" loading="lazy"></a>
+{{- else -}}
+  {{- errorf "diagram: missing asset %q" $path -}}
+{{- end -}}

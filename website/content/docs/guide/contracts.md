@@ -7,6 +7,8 @@ weight: 550
 
 Trux requires a mathematical proof that each loaded function meets its contract for **every allowed input**. An unproven helper stops the build, even if nobody calls it.
 
+[Follow a proof through the compiler](/docs/internals/correctness/) to see how Trux checks every input and why a correct function can still get `unknown`.
+
 ## The correctness guarantee
 
 For every input that satisfies all `requires` clauses, a proven returning function terminates normally, avoids modeled traps and satisfies every `ensures` clause. Trux checks this property on the compiler's typed intermediate representation (IR), where an `int` is a signed 64-bit integer.

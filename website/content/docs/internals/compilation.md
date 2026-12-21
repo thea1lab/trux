@@ -94,6 +94,8 @@ At a call, the verifier checks the callee and establishes its preconditions befo
 
 `trux verify` stops after the report. A verified build passes the same checked IR to the C generator only after every function passes. Contracts generate no runtime code. Explicit assertions and existing runtime guards remain. The [correctness guarantee](/docs/guide/contracts/) assumes the frontend and verifier are correct and leaves native translation outside the proof.
 
+[How Trux proves correctness](/docs/internals/correctness/) walks through branch analysis, counterexample replay and loop termination.
+
 ## 7. Generating C {#generating-c}
 `internal/codegen/c` emits a combined source for `emit-c`. It also groups
 host functions by source package for [separate compilation](/docs/design-notes/modules/#separate-compilation).

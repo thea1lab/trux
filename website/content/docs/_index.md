@@ -41,6 +41,7 @@ The program starts in `main`. The call to `add(1, 2)` returns `3`, which `let x 
 
 | I want to | Start here |
 | --- | --- |
+| Understand how a proof differs from a unit test | [How Trux proves correctness](/docs/internals/correctness/) |
 | Prove a function correct | [Contracts and proofs](/docs/guide/contracts/) |
 | Write a program from scratch | [Create a file, run it, and build an executable](/docs/getting-started/first-program/) |
 | Learn the language | [Types, functions, loops, and collections](/docs/guide/) |

@@ -7,6 +7,8 @@ weight: 1000
 
 A unit test runs the compiled program on chosen inputs. A [contract proof](/docs/guide/contracts/) covers every allowed input under the typed IR rules. The scorebook uses both. Its five tests check sample calculations, and its contract specifies the exact result of `capScore` for every `int`.
 
+[See how the verifier catches a score that five test cases miss](/docs/internals/correctness/).
+
 ## Test files and test functions
 
 **What it is.** A file ending in `.test.tx` holds test functions: functions whose names start with `test`. `trux test`
