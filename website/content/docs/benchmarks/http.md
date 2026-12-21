@@ -31,6 +31,26 @@ flowchart TD
 
 ## Short requests and large uploads {#mixed}
 
+To test across network namespaces on a Linux Docker host, run the client in a separate container.
+
+```sh
+make soak-http SOAK_FLAGS="--docker-client --gpu --clients 32 --seconds 20 --upload-kib 512 --slow-ms 10 --read-delay-ms 15 --reconnect-every 5"
+```
+
+The harness creates an internal bridge, binds the host server to its gateway and runs the worker in a
+read-only `python:3.13-alpine` container. It removes the test container and bridge after the run. Omit
+`--gpu` for the CPU server. The client pauses before reading echo bodies to exercise slow readers.
+
+In a local run of that command, the clients checked 57,624 responses with direct sockets and 61,028
+with ordinary sockets. Peak server memory was 54.2 MiB and 66.5 MiB respectively, under the 256 MiB
+limit. Both modes shared one physical host with the clients and other running tests. Use these counts
+to check that each client made progress. Measure throughput on a dedicated host.
+
+For a separate machine, replace `--docker-client` with `--client-ssh USER@CLIENT --host SERVER_IP`.
+Use a reachable local IPv4 address on the server. The harness sends the worker over SSH to Python 3
+on the client. SSH must work without a password prompt. The client must be able to reach the temporary
+server port.
+
 Run `make soak-http` on Linux with liburing, cgroup v2, a user systemd session and support for direct sockets.
 The test runs the HTTP example on loopback with two workers, a 256 MiB limit and no swap. By default,
 24 clients request `/health` while eight clients send 200 KiB bodies to `/echo`. Each socket mode runs for

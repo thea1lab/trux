@@ -1,8 +1,6 @@
 package verify
 
 import (
-	"math"
-
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
 	"github.com/claudioscheer/trux/internal/types"
@@ -41,6 +39,19 @@ func (c *checker) netMutate(s scope, x *ir.NetCallExpr) bool {
 	}
 }
 
+// The TCP runtime loops until the payload is complete or an error
+// occurs. Link a count and its error by this particular call, so later
+// assignments and unrelated writes cannot inherit its success guarantee.
+type tcpWrite struct {
+	slot    int
+	minimum int64
+}
+
+func tcpResult(s scope, minimum, maximum int64) (value, value, bool) {
+	event := &tcpWrite{len(s), minimum}
+	return value{hi: maximum, writeCount: event}, value{hi: 1, writeError: event}, true
+}
+
 func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 	switch x.Kind {
 	case types.NetCallListenTCP:
@@ -62,12 +73,13 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 		return value{netKind: "conn"}, value{hi: 1}, true
 	case types.NetCallWrite:
 		c.checkNetHandle(s, x.Args[0], "conn")
-		c.inspectBytesArg(s, x.Args[1])
-		return value{lo: 0, hi: math.MaxInt64}, value{hi: 1}, true
+		_, minimum, limit, _ := c.inspectBytesArg(s, x.Args[1])
+		return tcpResult(s, minimum, limit)
 	case types.NetCallWriteString:
 		c.checkNetHandle(s, x.Args[0], "conn")
-		c.eval(s, x.Args[1])
-		return value{lo: 0, hi: math.MaxInt64}, value{hi: 1}, true
+		// Even a failed write may have sent a prefix of the payload.
+		payload := c.eval(s, x.Args[1])
+		return tcpResult(s, payload.lo, payload.hi)
 	case types.NetCallRead:
 		c.checkNetHandle(s, x.Args[0], "conn")
 		maxBytes := c.eval(s, x.Args[1])
@@ -96,8 +108,8 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 		if port.lo < 1 || port.hi > 65535 {
 			c.stop("UDP destination port must be in [1, 65535]")
 		}
-		c.inspectBytesArg(s, x.Args[3])
-		return value{lo: 0, hi: math.MaxInt64}, value{hi: 1}, true
+		_, _, limit, _ := c.inspectBytesArg(s, x.Args[3])
+		return value{hi: limit}, value{hi: 1}, true
 	case types.NetCallUDPRecv:
 		c.checkNetHandle(s, x.Args[0], "udp")
 		maxBytes := c.eval(s, x.Args[1])

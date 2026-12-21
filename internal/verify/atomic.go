@@ -124,14 +124,33 @@ func (c *checker) atomicLaunch(s scope, t *ir.GPULaunchStmt, f *ir.Func) {
 func (c *checker) downloadCells(s scope, src value, target ir.Expr) {
 	dst := c.collection(s, target)
 	from := src.grid.upload
-	if src.pending || dst.borrowed || dst.end-dst.start > from.end-from.start {
-		c.stop("synchronize and download to a writable slice that fits")
+	if src.pending {
+		c.stop("synchronize initialized device storage before download")
 	}
-	c.charge(len(dst.cells) + dst.end - dst.start + len(s))
+	if dst.borrowed || dst.end-dst.start > from.end-from.start {
+		c.stop("download to a writable slice that fits")
+	}
+	n := dst.end - dst.start
+	c.charge(len(dst.cells) + min(n, len(from.cells)) + len(s))
 	next := *dst.storage
 	next.cells = maps.Clone(dst.cells)
-	for i := dst.start; i < dst.end; i++ {
-		next.cells[i] = from.cells[from.start+i-dst.start]
+	if n <= len(from.cells) {
+		for i := 0; i < n; i++ {
+			next.cells[dst.start+i] = from.cells[from.start+i]
+		}
+	} else {
+		// Implicit zeros must overwrite earlier host writes. Preserve
+		// cells outside the destination, including those visible to aliases.
+		for i := range next.cells {
+			if i >= dst.start && i < dst.end {
+				delete(next.cells, i)
+			}
+		}
+		for i, cell := range from.cells {
+			if i >= from.start && i < from.start+n {
+				next.cells[dst.start+i-from.start] = cell
+			}
+		}
 	}
 	for i, b := range s {
 		if alias := b.v.mem; alias != nil && alias.storage == dst.storage {

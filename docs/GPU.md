@@ -37,9 +37,10 @@ A loop releases its local buffers at the end of each iteration, including `break
 Returning a buffer directly or in a tuple transfers a new allocation to the caller. Passing a buffer to a
 function leaves its ownership with the caller.
 
-Assigning a buffer shares the allocation. The runtime conservatively keeps buffers assigned in loops until
-the function returns. A buffer stored in a struct, collection or through a pointer can live until the outermost
-host call returns. In a long-running loop, reuse these buffers or call `gpu.free` after their last use.
+Assigning a buffer shares the allocation. The compiler checks nested field types, collections and pointers to
+determine whether a call can publish a handle. When a loop creates a local aggregate and cannot publish it,
+the runtime releases its buffers at the end of each iteration. Otherwise the nearest enclosing call that cannot
+publish a handle retains the allocation, up to the outermost host call. Borrowed arguments stay with their owners.
 
 `gpu.free` invalidates the allocation immediately and cancels automatic cleanup for that handle. Subsequent launches,
 copies or frees through any alias fail. Mounted tensors are read-only. The runtime owns them and worker workspaces.
@@ -60,22 +61,19 @@ blocks before retrying a failed allocation.
 
 ### Bounds checks, compiler proofs, and runtime race detection
 
-Trux uses three separate layers to check GPU buffer accesses:
+Trux checks that each buffer access stays in range and that threads cannot conflict.
 
-1. **Bounds checks (always on).** Every kernel read and write checks the index against the buffer length, including in
-   optimized builds. Optimized kernels trap on a bad index; `trux run --debug file.tx` synchronizes each launch and
-   prints the failing source line, index, and length.
-2. **Compiler independence proofs and launch guards (fast path).** For `gpu.launch1d` and `gpu.launch2d`, the compiler
-   checks whether every access to each writable buffer uses the same injective affine index in the injected thread
-   coordinates (such as `dst[i]`, `dst[i + base]`, `dst[i * stride]`, `dst[batch * size + i]`, `dst[row * width + col]`,
-   or `dst[col * height + row]`). When the proof succeeds, the launch checks the required runtime conditions before
-   choosing the untracked fast path: non-zero 1D strides, overflow-safe 2D stride separation (`rt_gpu_2d_independent`),
-   and disjoint byte ranges between each writable buffer and every other buffer argument (read-only inputs may still
-   alias one another).
-3. **Runtime race detection (fallback).** Whenever a kernel uses raw `gpu.launch`, accesses a writable buffer through
-   different or non-affine indices (such as loops over a row or data-dependent subscripts), or fails a runtime stride or
-   alias guard at launch time, the host allocates one 64-bit tracking word per element of the backing allocation (`rt_gpu_watch`) and the
-   kernel records accesses atomically to trap conflicting writes or read/write races.
+1. **Bounds checks.** Optimized kernels check each access unless the host has validated the entire row span
+   for a proven row loop. Debug builds check every access. Run `trux run --debug file.tx` to synchronize each
+   launch and print the failing source line, index and length.
+2. **Compiler proofs.** For `gpu.launch1d` and `gpu.launch2d`, the compiler recognizes injective affine indices
+   such as `dst[i * stride + base]` and `dst[row * width + col]`. For 1D launches it also recognizes disjoint
+   rows such as `dst[i * width + j]` in a unit-step loop from zero or one up to but excluding `width`.
+   Reverse loops can count from `width - 1` down to zero. The causal softmax loops use a tighter upper bound. The host checks positive dimensions, row capacity
+   and disjoint ranges between each writable argument and every other buffer. Read-only inputs may alias.
+3. **Runtime race detection.** Raw launches, unrecognized index patterns and failed launch guards use
+   one 64-bit tracking word per element of the backing allocation. The kernel records accesses atomically
+   to trap conflicting writes and read/write races. Bounds checks remain active on this path.
 
 [Atomic updates](SPECS.md#atomic-updates) always use access tracking.
 A dedicated marker on each affected element permits concurrent atomic

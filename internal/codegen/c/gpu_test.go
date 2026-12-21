@@ -161,3 +161,76 @@ func main() int {
 		t.Fatalf("2D launch should guard stride with rt_gpu_2d_independent:\n%s", rowsBody)
 	}
 }
+
+func TestGPURowGuards(t *testing.T) {
+	src := mustGenerateC(t, `package main
+import "gpu"
+kernel func rows(i int, dst gpu.Buffer[int], src gpu.Buffer[int], width int) {
+    for let j int = 0; j < width; j += 1 {
+        dst[i * width + j] += src[i]
+    }
+}
+func main() int {
+    let a gpu.Buffer[int] = gpu.alloc(8)
+    let b gpu.Buffer[int] = gpu.alloc(2)
+    gpu.launch1d(rows, 2, a, b, 4)
+    return 0
+}`)
+	body := generatedFunctionBody(t, src, "main")
+	for _, guard := range []string{"rt_gpu_rows_fit(", "rt_gpu_disjoint(", "trux_k_4_rows<false><<<", "rt_gpu_watch(", "trux_k_4_rows<<<"} {
+		if !strings.Contains(body, guard) {
+			t.Fatalf("missing %s in %s", guard, body)
+		}
+	}
+	if strings.Count(src, "rt_gpu_row_at<trux_track>(") != 2 || !strings.Contains(src, "rt_gpu_at<trux_track>(") {
+		t.Fatal("expected two guarded row accesses and a separately checked input")
+	}
+}
+
+func TestGPUAggregateEscape(t *testing.T) {
+	src := mustGenerateC(t, `package main
+import "gpu"
+type Box struct { handle gpu.Buffer[int] }
+type Envelope struct { box Box }
+kernel func initData(i int,a gpu.Buffer[int]) { a[i]=i }
+func wrap() Envelope {
+	let data gpu.Buffer[int]=gpu.alloc(4)
+	gpu.launch1d(initData,4,data)
+	return Envelope{box: Box{handle: data}}
+}
+func keep(out *Envelope) int {
+	for let i=0;i<2;i+=1 {
+		let local=wrap()
+		*out=local
+	}
+	return 0
+}
+func copyOnly(box Envelope,mut host []int) int {
+	for let i=0;i<2;i+=1 {
+		let local=box
+		gpu.to(local.box.handle,host)
+	}
+	return 0
+}
+func consume(mut host []int) int {
+	for let i=0;i<2;i+=1 {
+		let local=wrap()
+		gpu.to(local.box.handle,host)
+	}
+	return 0
+}
+func main() int {
+	let host=make([]int,4)
+	let out=wrap()
+	keep(&out)
+	consume(host)
+	return 0
+}`)
+	for _, name := range []string{"wrap", "keep", "consume", "copyOnly"} {
+		body := generatedFunctionBody(t, src, name)
+		want := name == "consume"
+		if strings.Contains(body, "trux_gpu_function(true)") != want || strings.Contains(body, "trux_gpu_iteration(true)") != want {
+			t.Fatalf("wrong escape decision in %s: %s", name, body)
+		}
+	}
+}

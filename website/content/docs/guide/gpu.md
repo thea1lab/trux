@@ -153,7 +153,7 @@ Write the computation inline. A local of an unsupported type:
 
 {{< include "website/outputs/errors/gpu_kernel_string.txt" "text" >}}
 
-**Indexing out of range.** Trux checks every device buffer read and write. A launch can have the right number of
+**Indexing out of range.** Trux checks device indices at each access or validates the entire span of a proven row loop at launch. Debug builds check each access. A launch can have the right number of
 threads and still compute a bad index. For example, `dst[i * 2]` at `i = 2` needs at least five elements.
 
 Run `./bin/trux run --debug oob.tx` to find the failing line. For a three-element buffer, the error looks like this.
@@ -243,9 +243,9 @@ length.
 released after each iteration, including `break` and `continue`. Returning a new buffer directly or in a tuple
 passes ownership to the caller.
 
-A buffer assigned in a loop can live until the function returns. Storing it in a struct, collection or through
-a pointer can keep it alive until the outermost host call returns. Reuse these buffers across iterations or
-call `gpu.free` after their last use.
+An aggregate such as a struct can keep its buffers alive. Trux checks for handles in nested fields, collections
+and pointers. If the loop keeps the aggregate local, Trux can release its buffers after each iteration.
+Otherwise an enclosing call retains them. Reuse buffers in long loops or call `gpu.free` after their last use.
 
 **When you don't need it.** Host-only programs never need buffers. Inside a multi-step GPU algorithm, don't copy back
 after every step; copy once at the end.

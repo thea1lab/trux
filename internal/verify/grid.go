@@ -228,6 +228,10 @@ func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 		c.atomicLaunch(s, t, f)
 		return
 	}
+	if (pointwiseKernel(f) || reluKernel(f) || scaleContract(f)) && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
+		c.launchPointwise(s, t, f)
+		return
+	}
 	for _, arg := range t.Args {
 		if id, ok := arg.(*ir.IdentExpr); ok {
 			if slot := s.find(id.Name); slot >= 0 && s[slot].v.device {
@@ -245,18 +249,6 @@ func (c *checker) launch(s scope, t *ir.GPULaunchStmt) {
 			c.stop("index fill requires full coverage and zero offset")
 		}
 		c.setGrid(s, slot, grid{op: "indices", w: n, h: 1, elem: value{hi: n - 1}})
-		s[slot].v.pending = true
-		return
-	}
-	if f != nil && f.Kernel && t.Axes == 1 && len(t.Args) == 1 && c.check(f.Name).Status == "proven" {
-		factor := c.scaleKernel(f)
-		slot := c.gridSlot(s, t.Args[0], true)
-		g := s[slot].v.grid
-		if g.op == "uninitialized" || g.prefix != 0 || g.length() != c.dimension(s, t.Dims[0]) {
-			c.stop("scale launch must cover initialized storage exactly")
-		}
-		// Each launch creates a fresh version, even for equal input ranges.
-		s[slot].v.grid = &grid{op: "scale", w: g.length(), h: 1, elem: c.floatOp("*", g.elem, factor)}
 		s[slot].v.pending = true
 		return
 	}
@@ -343,7 +335,7 @@ func (c *checker) transfer(s scope, t *ir.GPUCopyStmt) {
 
 func (c *checker) hasGridKernel() bool {
 	for _, f := range c.input.Kernels {
-		if atomicOp(f) == "" {
+		if atomicOp(f) == "" && !pointwiseKernel(f) && !reluKernel(f) && !scaleContract(f) {
 			return true
 		}
 	}
@@ -391,7 +383,7 @@ func (c *checker) gridLocal(s scope, t *ir.LetStmt) (value, bool) {
 					elem = join(elem, v)
 				}
 			}
-			return value{device: true, grid: &grid{op: "upload", w: int64(m.end-m.start), h: 1, elem: elem, upload: &m}}, true
+			return value{device: true, grid: &grid{op: "upload", w: int64(m.end - m.start), h: 1, elem: elem, upload: &m}}, true
 		}
 		return value{device: true, grid: s[c.gridSlot(s, x.Host, false)].v.grid}, true
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/claudioscheer/trux/internal/ast"
@@ -214,6 +215,75 @@ func analyzeFuncMemory(program *Program, fn *Func) *FuncMemoryPlan {
 	return plan
 }
 
+// CompactFreshSlice returns the exact allocation for a constant view
+// of a fresh zero-filled numeric slice. No existing alias can observe
+// the unused prefix or suffix. Preserve evaluation of dynamic bounds and
+// the ordinary bounds error for every invalid view.
+func CompactFreshSlice(view *SliceExpr) *MakeExpr {
+	fresh, ok := view.Collection.(*MakeExpr)
+	if !ok {
+		return nil
+	}
+	t, ok := fresh.Type().(*ast.SliceType)
+	if !ok || !ast.IsNumericType(t.Elem) {
+		return nil
+	}
+	bound := func(e Expr, fallback int64) int64 {
+		if e == nil {
+			return fallback
+		}
+		lit, ok := e.(*IntLiteral)
+		if !ok {
+			return -1
+		}
+		n, err := strconv.ParseInt(lit.Value, 10, 64)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	size := bound(fresh.Len, -1)
+	start, end := bound(view.Start, 0), bound(view.End, size)
+	if size < 0 || size > 1<<30 || start < 0 || end < start || end > size {
+		return nil
+	}
+	out := *fresh
+	out.Len = &IntLiteral{Value: strconv.FormatInt(end-start, 10), Typ: ast.IntType}
+	return &out
+}
+
+func isZeroBound(e Expr) bool {
+	n, ok := e.(*IntLiteral)
+	return ok && n.Value == "0"
+}
+
+// A full slice view has exactly the backing storage of its source.
+// Partial views can keep a much larger allocation live, so still copy those.
+func directResultName(val Expr) string {
+	if view, ok := val.(*SliceExpr); ok {
+		id, named := view.Collection.(*IdentExpr)
+		_, slice := view.Collection.Type().(*ast.SliceType)
+		if !named || !slice || view.Start != nil && !isZeroBound(view.Start) {
+			return ""
+		}
+		if view.End != nil {
+			length, ok := view.End.(*LenExpr)
+			if !ok {
+				return ""
+			}
+			base, ok := length.Value.(*IdentExpr)
+			if !ok || base.Name != id.Name || base.Local != id.Local {
+				return ""
+			}
+		}
+		return id.Name
+	}
+	if id, ok := val.(*IdentExpr); ok {
+		return id.Name
+	}
+	return ""
+}
+
 func decideReturnExpr(val Expr, idx int, pos token.Position, scratchKind ArenaKind, directLocals map[string]bool, singleReturn bool) ReturnMemoryDecision {
 	if !IsDynamicType(val.Type()) {
 		return ReturnMemoryDecision{
@@ -233,14 +303,14 @@ func decideReturnExpr(val Expr, idx int, pos token.Position, scratchKind ArenaKi
 			Reason:       "constructs directly in result arena",
 		}
 	}
-	if ident, ok := val.(*IdentExpr); ok && directLocals[ident.Name] {
+	if name := directResultName(val); directLocals[name] {
 		return ReturnMemoryDecision{
 			Pos:          pos,
 			Index:        idx,
 			Arena:        ArenaResult,
 			DirectTarget: true,
 			Copy:         false,
-			Reason:       fmt.Sprintf("returns local %q constructed directly in result arena", ident.Name),
+			Reason:       fmt.Sprintf("returns local %q constructed directly in result arena", name),
 		}
 	}
 	if !NeedsReturnCopyOut(val) {
@@ -493,6 +563,12 @@ func ExprSafeForDirectTarget(expr Expr) bool {
 
 func AllocatesDirectlyInTargetArena(expr Expr) bool {
 	switch expr := expr.(type) {
+	case *SliceExpr:
+		// The emitter uses the selected arena for the backing allocation.
+		// An alias of an existing local still needs the normal copy.
+		_, fresh := expr.Collection.(*MakeExpr)
+		_, slice := expr.Collection.Type().(*ast.SliceType)
+		return fresh && slice && ((expr.Start == nil || isZeroBound(expr.Start)) && expr.End == nil || CompactFreshSlice(expr) != nil)
 	case *CloneExpr, *MakeExpr, *NewExpr, *ReadLineExpr, *EnvExpr,
 		*CreateDirExpr, *RemoveExpr, *WriteFileExpr, *WriteCSVExpr, *WritePPMExpr,
 		*ReadFileExpr, *ReadDirExpr, *ReadCSVExpr, *ReadPPMExpr:
@@ -838,7 +914,7 @@ func localEligibleForResultArena(name string, rest []Stmt) bool {
 				returnsSeen++
 				matches := 0
 				for _, val := range ReturnExprs(s) {
-					if ident, isIdent := val.(*IdentExpr); isIdent && ident.Name == name {
+					if directResultName(val) == name {
 						matches++
 					}
 				}

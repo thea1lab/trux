@@ -165,6 +165,28 @@ func directLocalSlice(n int) []int {
 	return out
 }
 
+func publish(b *Box, n int) int {
+	b.data = make([]int, n)[:]
+	let local []int = make([]int, n)
+	b.data = local[:]
+	return 0
+}
+
+func fullView(n int) []int {
+	let out []int = make([]int, n)
+	return out[:]
+}
+
+func explicitFullView(n int) []int {
+	let out []int = make([]int, n)
+	return out[0:len(out)]
+}
+
+func partialView(n int) []int {
+	let out []int = make([]int, n)
+	return out[1:]
+}
+
 func directConcat(name string) string {
 	return "hello " + name
 }
@@ -195,6 +217,9 @@ func storeTargets(b *Box, mut words list[string], mut m map[string][]int, mut ro
 
 func main() int {
 	let s []int = directLocalSlice(4)
+	let _ []int = fullView(4)
+	let _ []int = explicitFullView(4)
+	let _ []int = partialView(4)
 	let _ string = directConcat("trux")
 	let _ []int = borrowedView(s)
 	let _ Box = frameFieldLiteral("x")
@@ -203,10 +228,25 @@ func main() int {
 	let words list[string] = list[string]{}
 	let m map[string][]int = make(map[string][]int)
 	let rows [][]int = make([][]int, 1)
+	let _ int = publish(&b, 4)
 	return storeTargets(&b, words, m, rows, "w")
 }
 `)
 
+	stores := funcPlan(t, prog, "publish").Stores
+	if len(stores) != 2 || stores[0].Arena != ArenaDurable || stores[0].Copy || !stores[1].Copy {
+		t.Fatalf("only a fresh allocation can go straight into durable storage: %+v", stores)
+	}
+	full := funcPlan(t, prog, "fullView")
+	if !full.DirectResultLocals["out"] || full.Returns[0].Copy || !full.Returns[0].DirectTarget {
+		t.Fatalf("full view should reuse the fresh result allocation: %+v", full)
+	}
+	if !funcPlan(t, prog, "explicitFullView").DirectResultLocals["out"] {
+		t.Fatal("explicit full slice copied")
+	}
+	if funcPlan(t, prog, "partialView").DirectResultLocals["out"] {
+		t.Fatal("partial view retained the entire allocation")
+	}
 	dls := funcPlan(t, prog, "directLocalSlice")
 	if !dls.DirectResultLocals["out"] {
 		t.Fatalf("directLocalSlice should place local out in DirectResultLocals")

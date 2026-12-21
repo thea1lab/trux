@@ -39,6 +39,9 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 			c.stop("image too large")
 		}
 		result = value{imageError: len(s) + 2, grid: &grid{op: "RGB", w: w * 3, h: h, elem: value{hi: 255}}}
+	case *ir.ReadDirExpr:
+		c.outputPath(s, x.Path)
+		return c.unknownList(ast.StringType), value{hi: 1}, true
 	case *ir.ReadFileExpr:
 		c.eval(s, x.Path)
 		result = c.domain(ast.StringType, 0)

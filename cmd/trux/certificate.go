@@ -64,7 +64,7 @@ func writeCertificate(path string, loaded *modules.Result, p *ir.Program) error 
 }
 
 func init() {
-	var native bool
+	var native, exhaustive bool
 	cmd := &cobra.Command{
 		Use:   "check-proof <file.tx> <certificate.json>",
 		Short: "Check a source-bound scalar proof with a separate interpreter",
@@ -105,7 +105,10 @@ func init() {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Certificate checked for %d functions. main returns %d.\n", len(p.Functions), result)
-			if native {
+			if exhaustive && sampledRows(proof) > 0 {
+				return fmt.Errorf("exhaustive comparison needs intervals of at most 4096 admitted inputs")
+			}
+			if native || exhaustive {
 				// All code generation must also pass the standard verifier.
 				if err := prove(p, false, io.Discard); err != nil {
 					return err
@@ -116,6 +119,7 @@ func init() {
 		},
 	}
 	cmd.Flags().BoolVar(&native, "native", false, "compile and run C11 comparisons at -O0 and -O2")
+	cmd.Flags().BoolVar(&exhaustive, "exhaustive", false, "run both native builds and fail if any admitted input would be skipped")
 	rootCmd.AddCommand(cmd)
 }
 
@@ -126,9 +130,24 @@ func cInteger(x int64) string {
 	return strconv.FormatInt(x, 10) + "LL"
 }
 
-// Compare real C functions with certified results at both ends and
-// the midpoint of each admissible interval. This is differential testing,
-// not a proof of the C backend, runtime, or native toolchain.
+func sampleInterval(row certificate.Row) bool {
+	return uint64(row.High)-uint64(row.Low) >= 4096
+}
+
+func sampledRows(proof certificate.Proof) int {
+	n := 0
+	for _, rows := range proof.Functions {
+		for _, row := range rows {
+			if row.Kind != "excluded" && sampleInterval(row) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Exhaust small rows without unrolling them into the generated source.
+// Larger rows keep endpoint and midpoint comparisons.
 func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error {
 	generated, err := codegenc.GenerateWithOptions(p, codegenc.Options{})
 	if err != nil {
@@ -147,6 +166,19 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 			if row.Kind == "excluded" {
 				continue
 			}
+			second := ""
+			if len(f.Params) == 2 {
+				second = ", " + cInteger(row.Second)
+			}
+			if len(f.Params) >= 1 && !sampleInterval(row) {
+				want := cInteger(row.Constant)
+				if row.Kind == "identity" {
+					want = "x"
+				}
+				fmt.Fprintf(&src, "for (int64_t x=%s;;++x) { if (trux_f_%d_%s(&ctx,&a,x%s)!=%s) {fprintf(stderr,\"mismatch in %s at %%lld\\n\",(long long)x);return 1;} if(x==%s) break; }\n", cInteger(row.Low), len(f.Name), f.Name, second, want, f.Name, cInteger(row.High))
+				count += int(row.High-row.Low) + 1
+				continue
+			}
 			mid := (row.Low & row.High) + ((row.Low ^ row.High) >> 1)
 			for _, x := range slices.Compact([]int64{row.Low, mid, row.High}) {
 				want := row.Constant
@@ -155,7 +187,7 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 				}
 				arg := ""
 				if len(f.Params) > 0 {
-					arg = ", " + cInteger(x)
+					arg = ", " + cInteger(x) + second
 				}
 				fmt.Fprintf(&src, "if (trux_f_%d_%s(&ctx,&a%s)!=%s) {fprintf(stderr,\"mismatch in %s at %d\\n\");return 1;}\n", len(f.Name), f.Name, arg, cInteger(want), f.Name, x)
 				count++
@@ -180,5 +212,10 @@ func compareNative(out io.Writer, p *ir.Program, proof certificate.Proof) error 
 		}
 	}
 	fmt.Fprintf(out, "%d native cases passed at both -O0 and -O2.\n", count)
+	if n := sampledRows(proof); n != 0 {
+		fmt.Fprintf(out, "%d wide intervals were sampled.\n", n)
+	} else {
+		fmt.Fprintln(out, "Every admitted input was compared.")
+	}
 	return nil
 }

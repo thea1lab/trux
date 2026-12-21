@@ -130,6 +130,7 @@ func (e *funcEmitter) emitGPULaunchStmt(out *bytes.Buffer, stmt *ir.GPULaunchStm
 		}
 	}
 	var targets, buffers, guards []string
+	bufferArgs := map[string]string{}
 	var bufferWrites []bool
 	for i, arg := range stmt.Args {
 		writes := kernel == nil || kernel.BufferWrites == nil || kernel.BufferWrites[kernel.Params[i+stmt.Axes].Name]
@@ -147,6 +148,9 @@ func (e *funcEmitter) emitGPULaunchStmt(out *bytes.Buffer, stmt *ir.GPULaunchStm
 				}
 				value.prelude = append(value.prelude, tmp.decl)
 				value.value = tmp.name
+			}
+			if kernel != nil {
+				bufferArgs[kernel.Params[i+stmt.Axes].Name] = value.value
 			}
 			if writes {
 				targets = append(targets, value.value)
@@ -180,7 +184,12 @@ func (e *funcEmitter) emitGPULaunchStmt(out *bytes.Buffer, stmt *ir.GPULaunchStm
 			}
 		}
 		for _, proof := range kernel.AccessProofs {
-			if stmt.Axes == 1 {
+			if proof.RowWidth != "" {
+				addGuard(fmt.Sprintf("rt_gpu_rows_fit(%s, %s, %s)", bufferArgs[proof.Buffer], dimValues[0], paramArgs[proof.RowWidth]))
+				if proof.RowDivisor != "" && proof.RowDivisor != proof.RowWidth {
+					addGuard(fmt.Sprintf("(%s) > 0", paramArgs[proof.RowDivisor]))
+				}
+			} else if stmt.Axes == 1 {
 				if _, isConst := proof.RowStride.ConstValue(); !isConst {
 					strideVal, okVar := e.emitUniformGuardExpr(out, indent, proof.RowStride, paramArgs)
 					addGuard(okVar)
@@ -363,12 +372,8 @@ func emitKernelStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts Options, lo
 			}
 			idxName := fmt.Sprintf("trux_kidx_%d", loops.next)
 			loops.next++
-			readAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, false)", bufVal, idxName, stmt.Target.Pos.Line)
-			writeAccess := fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, true)", bufVal, idxName, stmt.Target.Pos.Line)
-			if _, shared := stmt.Target.Collection.Type().(*ast.ArrayType); shared {
-				readAccess = fmt.Sprintf("rt_gpu_shared_at(%s, %s)", bufVal, idxName)
-				writeAccess = readAccess
-			}
+			readAccess := kernelAccess(stmt.Target, bufVal, idxName, false)
+			writeAccess := kernelAccess(stmt.Target, bufVal, idxName, true)
 			combined, err := emitCompoundBinaryValue(stmt.Value.Type(), stmt.Operator, "", readAccess, value)
 			if err != nil {
 				return err
@@ -621,10 +626,20 @@ func emitKernelIndex(expr *ir.IndexExpr, write bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return kernelAccess(expr, collection, index, write), nil
+}
+
+// Compound stores use the same proof for both accesses and evaluate the
+// index just once, before either access.
+func kernelAccess(expr *ir.IndexExpr, collection, index string, write bool) string {
 	if _, shared := expr.Collection.Type().(*ast.ArrayType); shared {
-		return fmt.Sprintf("rt_gpu_shared_at(%s, %s)", collection, index), nil
+		return fmt.Sprintf("rt_gpu_shared_at(%s, %s)", collection, index)
 	}
-	return fmt.Sprintf("rt_gpu_at<trux_track>(%s, %s, __FILE__, %d, %t)", collection, index, expr.Pos.Line, write), nil
+	access := "rt_gpu_at"
+	if expr.RowCovered {
+		access = "rt_gpu_row_at"
+	}
+	return fmt.Sprintf("%s<trux_track>(%s, %s, __FILE__, %d, %t)", access, collection, index, expr.Pos.Line, write)
 }
 
 func gpuNameCall(kind semtypes.GPUCallKind, name string, axis string) (string, error) {

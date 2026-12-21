@@ -40,6 +40,35 @@ func (c *checker) indexKernel(f *ir.Func) {
 // The host must prove exact coverage, initialization and finite arithmetic.
 // Requiring both the load and store at the injected coordinate proves
 // that no two active threads access the same element.
+func reluKernel(f *ir.Func) bool { return kernelContract(f, "$relu") }
+
+// Each lane only replaces its own negative input with zero. The launch
+// proof separately requires complete coverage of initialized storage.
+func (c *checker) checkRelu(f *ir.Func) {
+	if !f.Independent || f.Injected != 1 || len(f.Params) != 2 || len(f.Body) != 1 {
+		c.stop("expected one independent ReLU kernel branch")
+	}
+	buf := f.Params[1]
+	gpu, ok := buf.Type.(*ast.GPUBufferType)
+	spec := f.Contracts[0].Condition.(*ir.CallExpr)
+	if !ok || gpu.Elem != ast.FloatType || len(spec.Args) != 1 || !named(spec.Args[0], buf.Name) {
+		c.stop("expected ReLU on the float buffer")
+	}
+	cell := at(buf.Name, variable(f.Params[0].Name))
+	zero := func(e ir.Expr) bool {
+		x, ok := e.(*ir.FloatLiteral)
+		return ok && c.floatLiteral(x.Value).same(point(0))
+	}
+	branch, ok := f.Body[0].(*ir.IfStmt)
+	if !ok || !binary(cell, "<", zero)(branch.Condition) || len(branch.Then) != 1 || len(branch.Else) != 0 {
+		c.stop("expected a negative lane test")
+	}
+	write, ok := branch.Then[0].(*ir.IndexAssignStmt)
+	if !ok || write.Operator != "" || !cell(write.Target) || !zero(write.Value) {
+		c.stop("expected a zero store to the same lane")
+	}
+}
+
 func (c *checker) scaleKernel(f *ir.Func) value {
 	if len(f.Contracts) != 1 || f.Contracts[0].Kind != "ensures" || len(f.Params) != 2 || f.Injected != 1 || !f.Independent || len(f.Body) != 1 {
 		c.stop("expected an independent pointwise kernel with a scales contract")

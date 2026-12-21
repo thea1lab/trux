@@ -14,7 +14,7 @@ var attentionTypes = map[string]string{
 
 func ContractBuiltin(name string) bool {
 	switch name {
-	case "$histogram", "$scatterSum", "$scatterMin", "$scatterMax", "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$allBetween", "$serving":
+	case "$histogram", "$scatterSum", "$scatterMin", "$scatterMax", "$fitsTensor", "$denseLayer", "$fitsDense", "$rbf", "$conv3Relu", "$fitsConv3", "$ramp", "$fitsRamp", "$rotateRGB", "$matmul", "$jacobi", "$scales", "$pointwise", "$relu", "$allBetween", "$serving":
 		return true
 	}
 	return len(name) > 1 && name[0] == '$' && AttentionOp(name[1:])
@@ -145,7 +145,7 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 		typ, err = binaryType(e.Pos(), e.Operator, l, r)
 	case *ast.IndexExpr:
 		if id, ok := e.Collection.(*ast.IdentExpr); ok && kernelPost {
-			if buf, ok := inputs[id.Name].(*ast.GPUBufferType); ok && buf.Elem == ast.IntType {
+			if buf, ok := inputs[id.Name].(*ast.GPUBufferType); ok && (buf.Elem == ast.IntType || buf.Elem == ast.FloatType) {
 				c.setExpr(id, buf, OriginOwned)
 				typ = buf.Elem
 			}
@@ -323,7 +323,9 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 			typ = ast.BoolType
 			break
 		}
-		if e.Package == "" && e.Callee == "scales" && len(e.Args) == 2 && depth == 0 {
+		relu := kernelPost && e.Callee == "relu" && len(e.Args) == 1
+		pointwise := kernelPost && e.Callee == "pointwise" && len(e.Args) == 2
+		if e.Package == "" && depth == 0 && (relu || pointwise || e.Callee == "scales" && len(e.Args) == 2) {
 			id, ok := e.Args[0].(*ast.IdentExpr)
 			if !ok {
 				return nil, typeError(e.Pos(), "expected device buffer")
@@ -332,14 +334,24 @@ func (c *checker) contractExpr(expr ast.Expression, inputs map[string]ast.Type, 
 			if !ok || buf.Elem != ast.FloatType {
 				return nil, typeError(e.Pos(), "expected float device buffer")
 			}
-			if _, ok := e.Args[1].(*ast.FloatLiteral); !ok {
-				return nil, typeError(e.Pos(), "expected float scale factor")
-			}
 			c.setExpr(id, buf, OriginOwned)
-			if _, err := child(e.Args[1]); err != nil {
-				return nil, err
+			if pointwise {
+				typ, err := child(e.Args[1])
+				if err != nil {
+					return nil, err
+				}
+				if typ != ast.FloatType {
+					return nil, typeError(e.Pos(), "expected a float expression over the input lane")
+				}
+			} else if !relu {
+				if _, ok := e.Args[1].(*ast.FloatLiteral); !ok {
+					return nil, typeError(e.Pos(), "expected float scale factor")
+				}
+				if _, err := child(e.Args[1]); err != nil {
+					return nil, err
+				}
 			}
-			e.ResolvedCallee = "$scales"
+			e.ResolvedCallee = "$" + e.Callee
 			typ = ast.BoolType
 			break
 		}

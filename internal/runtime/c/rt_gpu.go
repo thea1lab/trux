@@ -110,10 +110,13 @@ static RT_UNUSED rt_gpu_ws_slot* rt_gpu_ws_by_device(void* pointer) {
 // the allocation, even when a different alias was explicitly freed.
 struct rt_gpu_scope {
     rt_gpu_scope* parent = rt_gpu_current;
-    rt_gpu_scope* root = parent ? parent->root : this;
+    rt_gpu_scope* aggregate_owner;
     std::unordered_set<uint64_t> ids;
 
-    rt_gpu_scope() { rt_gpu_current = this; }
+    explicit rt_gpu_scope(bool isolated = false)
+        : aggregate_owner(parent && !isolated ? parent->aggregate_owner : this) {
+        rt_gpu_current = this;
+    }
     ~rt_gpu_scope();
 
     // Move only from a nested scope. A borrowed argument stays with its caller.
@@ -171,9 +174,9 @@ rt_gpu_scope::~rt_gpu_scope() {
 }
 
 // Aggregate storage can outlive its writer through pointers or collections.
-// Keep such buffers until the outermost host call returns.
+// Keep them through the nearest enclosing call that cannot publish a handle.
 template<typename T> static rt_gpu_buffer<T> rt_gpu_store(rt_gpu_buffer<T> buffer) {
-    rt_gpu_current->root->retain(buffer);
+    rt_gpu_current->aggregate_owner->retain(buffer);
     return buffer;
 }
 
@@ -402,6 +405,21 @@ template<bool track, typename T> static __device__ __forceinline__ T& rt_gpu_at(
 #endif
     }
     return buffer.data[index];
+}
+
+// The host validates the entire row span without multiplying dimensions.
+// Debug builds and failed launch guards retain every per-access check.
+template<typename T> static bool rt_gpu_rows_fit(rt_gpu_buffer<T> b, int64_t lanes, int64_t width) {
+    rt_gpu_validate(b);
+    return lanes > 0 && width > 0 && (uint64_t)lanes <= b.len / (uint64_t)width;
+}
+
+template<bool track, typename T> static __device__ __forceinline__ T& rt_gpu_row_at(
+    rt_gpu_view<T> b, int64_t index, const char* file, int line, bool write) {
+#ifndef TRUX_GPU_DEBUG
+    if (!track) return b.data[index];
+#endif
+    return rt_gpu_at<track>(b, index, file, line, write);
 }
 
 static RT_UNUSED void rt_gpu_check_launch(void) {

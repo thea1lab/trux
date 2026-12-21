@@ -1176,6 +1176,9 @@ func (e *funcEmitter) emitOrderedExpr(expr ir.Expr, targetArena string) (emitted
 		}
 		return emittedExpr{prelude: joinPreludes(collection, index), value: fmt.Sprintf("%s(%s, %s)", getter, collection.value, index.value)}, nil
 	case *ir.SliceExpr:
+		if compact := ir.CompactFreshSlice(expr); compact != nil {
+			return e.emitOrderedExpr(compact, targetArena)
+		}
 		collection, err := e.emitOrderedOperand(expr.Collection, targetArena)
 		if err != nil {
 			return emittedExpr{}, err

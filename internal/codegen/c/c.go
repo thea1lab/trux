@@ -433,7 +433,7 @@ func emitFunc(out *bytes.Buffer, program *ir.Program, fn *ir.Func, opts Options)
 	fmt.Fprintln(out, "    (void)trux_result_arena;")
 
 	if program.UsesCUDA() {
-		fmt.Fprintln(out, "    rt_gpu_scope trux_gpu_function;")
+		fmt.Fprintf(out, "    rt_gpu_scope trux_gpu_function(%t);\n", isolatesGPUStorage(program, fn))
 	}
 	plan := fn.Memory
 	needsFrame := plan.NeedsFrame
@@ -1147,7 +1147,9 @@ func (e *funcEmitter) emitStmt(out *bytes.Buffer, stmt ir.Stmt, level int, opts 
 			parent := out
 			defer func() {
 				if iteration != nil {
-					if e.gpuAllocation {
+					if isolatedGPUIteration(e.program, stmt.Body, stmt.Condition, stmt.Post) {
+						fmt.Fprintf(parent, "%s        rt_gpu_scope trux_gpu_iteration(true);\n", indent)
+					} else if e.gpuAllocation {
 						fmt.Fprintf(parent, "%s        rt_gpu_scope trux_gpu_iteration;\n", indent)
 					}
 					parent.Write(iteration.Bytes())

@@ -260,3 +260,115 @@ func TestMemoryBackedges(t *testing.T) {
 		})
 	}
 }
+
+func TestInductiveStateAndRecursion(t *testing.T) {
+	const down = `func f(n int) int requires n>=0 ensures result>=0 ensures result<=5 {
+	let x=n let last=0
+	for x>0 invariant x>=0 invariant last>=0 && last<=5 decreases x {
+	 if x>10 {last=5} else {last=3}
+	 x-=1
+	}
+	return last
+	}`
+	const rec = `func f(n int) int requires n>=0 ensures result==0 {
+	if n==0 {return 0}
+	return f(n-1)
+	}`
+	for _, tc := range []struct{ src, from, to string }{
+		{down, "", ""}, {strings.NewReplacer("x>0", "x>1", "x-=1", "x-=2").Replace(down), "", ""},
+		{down, "x-=1", "x-=0"}, {down, "x-=1", "x-=2"}, {down, "last=5", "last=6"}, {down, "last=3", "x+=1"},
+		{rec, "", ""}, {rec, "n-1", "n-0"}, {rec, "n-1", "n-2"}, {rec, "return 0", "return 1"},
+		{rec, "return f(n-1)", "if true { let n=2 return f(n-1) } return 0"},
+	} {
+		r := Check(fixture(t, strings.Replace(tc.src, tc.from, tc.to, 1)), DefaultLimit)
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("substitution %q: %+v", tc.to, r.Results[0])
+		}
+	}
+}
+
+func TestCloneLongRing(t *testing.T) {
+	nodes := make([]node, 600)
+	for i := range nodes {
+		fields := record{"next": {ref: &nodes[(i+1)%len(nodes)]}, "other": {ref: &nodes[0]}}
+		nodes[i].content = value{fields: &fields}
+	}
+	c := checker{program: &program{limit: DefaultLimit}, Result: &Result{}}
+	first := c.copyGraph(value{ref: &nodes[0]}).ref
+	cur := first
+	for i := range nodes {
+		if cur == &nodes[i] || (i > 0 && cur == first) || (*cur.content.fields)["other"].ref != first {
+			t.Fatalf("incorrect alias at %d", i)
+		}
+		cur = (*cur.content.fields)["next"].ref
+	}
+	if cur != first {
+		t.Fatal("missing back edge")
+	}
+}
+
+func TestPointwiseRelu(t *testing.T) {
+	const src = `import "gpu"
+kernel func activate(i int, data gpu.Buffer[float]) ensures relu(data) {
+	if data[i] < 0.0 { data[i] = 0.0 }
+}
+func run() int ensures result == 0 {
+	let host []float = make([]float, 8)
+	host[0] = -3.0
+	host[1] = 2.0
+	let buf = gpu.from(host)
+	gpu.launch1d(activate, 8, buf)
+	gpu.sync()
+	gpu.to(buf, host)
+	gpu.free(buf)
+	assert(host[0] >= 0.0, "nonnegative")
+	return 0
+}`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"< 0.0", "> 0.0"}, {"= 0.0 }", "= 1.0 }"}, {"= 0.0 }", "+= 0.0 }"},
+		{"8, buf", "7, buf"}, {"gpu.sync()", ""}, {">= 0.0", "> 0.0"},
+	} {
+		r := Check(fixture(t, strings.Replace(src, tc.from, tc.to, 1)), DefaultLimit)
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("substitution %q: %+v", tc.to, r.Results)
+		}
+	}
+}
+
+func TestPartialNetworkWrite(t *testing.T) {
+	const src = `import "net"
+func main() int ensures result >= 0 ensures result <= 4 {
+	let client, err = net.dialTcp("127.0.0.1", 9090)
+	if err != nil { return 0 }
+	defer net.close(client)
+	let n, _ = net.writeString(client, "ping")
+	return n
+}`
+	for _, bound := range []string{"4", "3"} {
+		r := checkSource(t, strings.Replace(src, "<= 4", "<= "+bound, 1))
+		if r.Passed() != (bound == "4") {
+			t.Errorf("bound %s: %+v", bound, r.Results)
+		}
+	}
+}
+
+func TestConditionalCyclicFields(t *testing.T) {
+	const src = `type Node struct { n int, next *Node, tags list[int] }
+func f(flag bool) int ensures result>=2 && result<=5 {
+	let a *Node=&Node{n:2,next:nil,tags:list[int]{4}}
+	a.next=a
+	let b=clone(a)
+	if flag { b.n=5 } else { b.n=b.next.n+1 }
+	assert(a.n==2,"isolated")
+	assert(b.tags[0]==4,"tags")
+	return b.next.n
+}`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"b.n=5", "b.n=6"}, {"b.n=5", "a.n=5"}, {"tags[0]", "tags[1]"}, {"b.next.n+1", "b.next.n+4"},
+	} {
+		r := Check(fixture(t, strings.Replace(src, tc.from, tc.to, 1)), DefaultLimit)
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("%q: %+v", tc.to, r.Results[0])
+		}
+	}
+}

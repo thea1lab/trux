@@ -86,7 +86,7 @@ func (e *funcEmitter) emitForRangeStmt(out *bytes.Buffer, stmt *ir.ForRangeStmt,
 		fmt.Fprintf(out, "%srt_arena_mark trux_mark = rt_arena_mark_current(%s);\n", inner, e.scratch)
 	}
 	if e.program.UsesCUDA() {
-		fmt.Fprintln(out, inner+"rt_gpu_scope trux_gpu_iteration;")
+		fmt.Fprintf(out, "%srt_gpu_scope trux_gpu_iteration(%t);\n", inner, isolatedGPUIteration(e.program, stmt.Body, nil, nil))
 	}
 	for i, b := range stmt.Bindings {
 		if b.Name == "_" {

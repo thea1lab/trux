@@ -35,6 +35,10 @@ A new feature usually touches the stages in order:
 
 When a change affects typed IR, check `internal/verify` as well. An operation without a sound proof rule must produce `unknown` on reachable paths. Test a valid implementation, a failing example and the arithmetic boundaries. Use `make verify` for the broader Linux suite and `make bench-verify` to measure cold checks.
 
+Run `make sanitize-gpu` on a CUDA host with Compute Sanitizer to check device memory, initialization and leaks.
+The tiled kernel also gets race and synchronization checks. For changes to generated code, [compare two builds](/docs/examples/performance-gpu/#compare-two-compiler-builds).
+For changes to the HTTP worker, [run the Docker client test](/docs/benchmarks/http/#mixed) with both socket modes.
+
 Use `trux run --debug` to inspect each stage while you work.
 
 ## Conventions

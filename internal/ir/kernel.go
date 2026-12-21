@@ -248,10 +248,12 @@ func uniformMul(a, b UniformExpr) (UniformExpr, bool) {
 // KernelAccessProof records the compiler's thread-independence proof for one
 // writable buffer parameter of a kernel.
 type KernelAccessProof struct {
-	Buffer    string      `json:",omitempty"`
-	RowStride UniformExpr `json:",omitempty"` // 1D: index stride; 2D: row stride
-	ColStride UniformExpr `json:",omitempty"` // 2D: col stride
-	Offset    UniformExpr `json:",omitempty"`
+	RowWidth   string      `json:",omitempty"`
+	RowDivisor string      `json:",omitempty"`
+	Buffer     string      `json:",omitempty"`
+	RowStride  UniformExpr `json:",omitempty"` // 1D: index stride; 2D: row stride
+	ColStride  UniformExpr `json:",omitempty"` // 2D: col stride
+	Offset     UniformExpr `json:",omitempty"`
 }
 
 // ExplainSafety returns a plain-English summary of whether the kernel can skip
@@ -275,7 +277,12 @@ func (fn *Func) ExplainSafety() string {
 		}
 	}
 	for _, proof := range fn.AccessProofs {
-		if fn.Injected == 1 {
+		if proof.RowWidth != "" {
+			addCond(fmt.Sprintf("disjoint rows of %s elements fit %s", proof.RowWidth, proof.Buffer))
+			if proof.RowDivisor != "" {
+				addCond(proof.RowDivisor + " > 0")
+			}
+		} else if fn.Injected == 1 {
 			if _, isConst := proof.RowStride.ConstValue(); !isConst {
 				addCond(fmt.Sprintf("%s != 0", proof.RowStride.String()))
 			}
@@ -384,14 +391,16 @@ func affineScale(a affineIndex, factor UniformExpr) (affineIndex, bool) {
 // conditions and loop headers. A shadowed or reassigned name is not a proof
 // of a thread coordinate, even if it looks like one at the store.
 type kernelAccesses struct {
-	atomic bool
-	indices map[string][]Expr
-	defs    map[string]Expr
-	changed map[string]bool
+	atomic      bool
+	indices     map[string][]*IndexExpr
+	loops       map[*IndexExpr]*ForStmt
+	checkedRows map[*ForStmt]bool
+	defs        map[string]Expr
+	changed     map[string]bool
 }
 
 func newKernelAccesses(fn *Func) *kernelAccesses {
-	k := &kernelAccesses{indices: make(map[string][]Expr), defs: make(map[string]Expr), changed: make(map[string]bool)}
+	k := &kernelAccesses{indices: make(map[string][]*IndexExpr), loops: make(map[*IndexExpr]*ForStmt), defs: make(map[string]Expr), changed: make(map[string]bool)}
 	for _, p := range fn.Params {
 		k.defs[p.Name] = nil
 	}
@@ -530,9 +539,13 @@ func (k *kernelAccesses) analyze(fn *Func) {
 			fn.TrackReason = fmt.Sprintf("writable buffer %q has no recorded accesses", name)
 			return
 		}
+		if proof, ok := k.disjointRows(fn, name); ok {
+			proofs = append(proofs, proof)
+			continue
+		}
 		var first affineIndex
-		for idxPos, index := range k.indices[name] {
-			parsed, reason, ok := k.parseAffine(fn, index, 0)
+		for idxPos, cell := range k.indices[name] {
+			parsed, reason, ok := k.parseAffine(fn, cell.Index, 0)
 			if !ok {
 				fn.Independent = false
 				fn.TrackReason = fmt.Sprintf("buffer %q index %s", name, reason)
@@ -585,6 +598,13 @@ func (k *kernelAccesses) analyze(fn *Func) {
 
 	fn.Independent = true
 	fn.AccessProofs = proofs
+	for _, proof := range proofs {
+		if proof.RowWidth != "" {
+			for _, cell := range k.indices[proof.Buffer] {
+				cell.RowCovered = true
+			}
+		}
+	}
 	if commonRowStrideValid {
 		fn.RowStride = commonRowStride
 	}

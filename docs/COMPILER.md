@@ -2,7 +2,7 @@
 
 The trux compiler must not hardcode `clang` or `gcc`.
 
-Every public compilation command proves [contracts](SPECS.md#function-contracts) on typed IR before calling the C backend. `trux verify` stops at the proof report. `trux check-proof` independently checks scalar certificates. With `--native` it also compares compiled results with certificate predictions on selected inputs.
+Every public compilation command proves [contracts](SPECS.md#function-contracts) on typed IR before calling the C backend. `trux verify` stops at the proof report. `trux check-proof` independently checks scalar certificates. With `--native` it also compares compiled results with certificate predictions on selected inputs. Use `--exhaustive` to require a native comparison for every admitted input.
 
 ## Decision
 

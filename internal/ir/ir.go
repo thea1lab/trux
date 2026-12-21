@@ -15,6 +15,7 @@ import (
 )
 
 type Program struct {
+	Callers map[string][]string `json:"-"`
 	Callbacks map[string]*ast.FunctionType `json:",omitempty"`
 	NativeHeaders []string `json:",omitempty"`
 	GPUFunctions map[string]bool `json:",omitempty"`
@@ -47,6 +48,7 @@ type Contract struct {
 }
 
 type Func struct {
+	HasCallbackCall bool `json:"-"`
 	Contracts    []Contract          `json:",omitempty"`
 	Independent  bool                `json:",omitempty"`
 	RowStride    string              `json:",omitempty"`
@@ -1405,6 +1407,7 @@ func (e *PopExpr) Ownership() types.Origin { return e.Origin }
 func (*PopExpr) exprNode() {}
 
 type IndexExpr struct {
+	RowCovered bool `json:",omitempty"`
 	Pos        token.Position
 	Collection Expr
 	Index      Expr
@@ -1558,14 +1561,17 @@ func (u *usedTypes) note(typ ast.Type) {
 
 type builder struct {
 	nativeHeaders *[]string
-	locals       map[string]*BlockLocal
-	accesses     *kernelAccesses
-	bufferWrites map[string]bool
-	current      string
-	callers      map[string][]string
-	gpu          map[string]bool
-	info         *types.Info
-	used         *usedTypes
+	locals        map[string]*BlockLocal
+	accesses      *kernelAccesses
+	kernelLoop    *ForStmt
+	bufferWrites  map[string]bool
+	current       string
+	callers       map[string][]string
+	callbacks     map[string]*ast.FunctionType
+	seenCallbacks map[*ast.FunctionType]bool
+	gpu           map[string]bool
+	info          *types.Info
+	used          *usedTypes
 }
 
 func (b builder) buildProgram(program *ast.Program) (*Program, error) {
@@ -1580,14 +1586,16 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	out := &Program{PackageName: program.PackageName, Structs: structs, Enums: enums, UsesHTTP: len(b.info.HTTPCalls) > 0, UsesSQLite: b.info.UsesSQLite, UsesJSON: b.info.UsesJSON, UsesJWT: b.info.UsesJWT, UsesNet: b.info.UsesNet, UsesEnv: b.info.UsesEnv, UsesArgs: b.info.UsesArgs}
 	// Record calls while lowering every expression. A separate traversal of
 	// selected statement types can miss a GPU helper nested in an argument.
+	out.Callers = make(map[string][]string)
+	b.callers = out.Callers
 	b.nativeHeaders = &out.NativeHeaders
 	out.Callbacks = make(map[string]*ast.FunctionType)
 	for ref, name := range b.info.FunctionRefs {
 		out.Callbacks[name] = b.info.ExprTypes[ref].(*ast.FunctionType)
 	}
+	b.callbacks = out.Callbacks
 	out.UsesGPULibrary = b.info.UsesGPULibrary
 	if out.UsesHTTP && (len(b.info.Kernels) > 0 || out.UsesGPULibrary) {
-		b.callers = make(map[string][]string)
 		b.gpu = make(map[string]bool)
 	}
 	for _, fn := range program.Functions {
@@ -1623,8 +1631,19 @@ func (b builder) buildProgram(program *ast.Program) (*Program, error) {
 	return out, nil
 }
 
+// Lowering visits one function at a time, so duplicate edges are adjacent.
+func (b builder) recordCall(name string) {
+	callers := b.callers[name]
+	if len(callers) == 0 || callers[len(callers)-1] != b.current {
+		b.callers[name] = append(callers, b.current)
+	}
+}
+
 func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 	b.current = fn.Name
+	if len(b.callbacks) != 0 {
+		b.seenCallbacks = make(map[*ast.FunctionType]bool)
+	}
 	b.used.note(fn.ReturnType)
 	out := &Func{
 		Name:       fn.Name,
@@ -1668,6 +1687,7 @@ func (b builder) buildFunc(fn *ast.FuncDecl) (*Func, error) {
 		}
 		b.accesses.analyze(out)
 	}
+	out.HasCallbackCall = len(b.seenCallbacks) != 0
 	return out, nil
 }
 
@@ -1731,7 +1751,13 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			return nil, err
 		}
 		if b.accesses != nil {
-			b.accesses.define(stmt.Name, value)
+			if len(stmt.Bindings) > 1 {
+				for _, binding := range stmt.Bindings {
+					b.accesses.changed[binding.Name] = true
+				}
+			} else {
+				b.accesses.define(stmt.Name, value)
+			}
 		}
 		stmtType := stmt.Type
 		if stmtType == nil && len(stmt.Bindings) <= 1 && stmt.Name != "_" {
@@ -1784,6 +1810,9 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 	case *ast.AssignStmt:
 		if b.accesses != nil {
 			b.accesses.changed[stmt.Name] = true
+			for _, target := range stmt.Targets {
+				b.accesses.changed[target.Name] = true
+			}
 		}
 		value, err := b.buildExpr(stmt.Value)
 		if err != nil {
@@ -1904,7 +1933,10 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 				return nil, err
 			}
 		}
-		body, err := b.buildStmts(stmt.Body.Statements)
+		loop := &ForStmt{Pos: stmt.Pos(), Init: init, Condition: condition}
+		inner := b
+		inner.kernelLoop = loop
+		body, err := inner.buildStmts(stmt.Body.Statements)
 		if err != nil {
 			return nil, err
 		}
@@ -1923,7 +1955,8 @@ func (b builder) buildStmt(stmt ast.Statement) (Stmt, error) {
 			}
 			contracts = append(contracts, Contract{cl.Pos, cl.Kind, cond})
 		}
-		return &ForStmt{Pos: stmt.Pos(), Contracts: contracts, Init: init, Condition: condition, Post: post, Body: body}, nil
+		loop.Contracts, loop.Post, loop.Body = contracts, post, body
+		return loop, nil
 	case *ast.ForRangeStmt:
 		iterable, err := b.buildExpr(stmt.Iterable)
 		if err != nil {
@@ -2534,10 +2567,11 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			if b.callers != nil {
-				for ref, name := range b.info.FunctionRefs {
-					if ast.TypeEqual(callback, b.info.ExprTypes[ref]) {
-						b.callers[name] = append(b.callers[name], b.current)
+			if b.seenCallbacks != nil && !b.seenCallbacks[callback] {
+				b.seenCallbacks[callback] = true
+				for name, typ := range b.callbacks {
+					if ast.TypeEqual(callback, typ) {
+						b.recordCall(name)
 					}
 				}
 			}
@@ -2552,9 +2586,7 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if b.callers != nil {
-			b.callers[sig.Name] = append(b.callers[sig.Name], b.current)
-		}
+		b.recordCall(sig.Name)
 		return &CallExpr{Callee: sig.Name, ReturnType: sig.ReturnType, Args: args, Origin: origin}, nil
 	case *ast.ConvertExpr:
 		val, err := b.buildExpr(expr.Value)
@@ -2613,14 +2645,16 @@ func (b builder) buildExpr(expr ast.Expression) (Expr, error) {
 		if mt, ok := b.info.MapLookups[expr]; ok {
 			return &MapLookupExpr{Map: collection, Key: index, MapType: mt, Typ: typ, Origin: origin}, nil
 		}
+		cell := &IndexExpr{Pos: expr.Pos(), Collection: collection, Index: index, Typ: typ, Origin: origin}
 		if _, global := collection.Type().(*ast.GPUBufferType); global && b.accesses != nil {
 			id, ok := collection.(*IdentExpr)
 			if !ok {
 				return nil, fmt.Errorf("unsupported kernel buffer %T", collection)
 			}
-			b.accesses.indices[id.Name] = append(b.accesses.indices[id.Name], index)
+			b.accesses.indices[id.Name] = append(b.accesses.indices[id.Name], cell)
+			b.accesses.loops[cell] = b.kernelLoop
 		}
-		return &IndexExpr{Pos: expr.Pos(), Collection: collection, Index: index, Typ: typ, Origin: origin}, nil
+		return cell, nil
 	case *ast.SliceExpr:
 		collection, err := b.buildExpr(expr.Collection)
 		if err != nil {

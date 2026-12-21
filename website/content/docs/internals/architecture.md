@@ -42,7 +42,7 @@ trux/
 | `compile.go` | the pipeline: `modules.Load` → `types.Check` → `ir.Build` → mandatory contract verification → `codegen.GenerateWithOptions`; writing generated files; invoking `cc`/`nvcc`; running executables |
 | `run.go` | `trux run`, and formatting compile errors with file, line, column, and source context |
 | `build.go` | `trux build [--verified] -o` |
-| `certificate.go` | `trux check-proof [--native]` and certificate export |
+| `certificate.go` | `trux check-proof` with optional native comparisons and certificate export |
 | `verify.go` | `trux verify [--all] [--json]`, formatting checks and proof reports |
 | `emit_c.go` | `trux emit-c --out-dir` |
 | `fmt.go` | `trux fmt [--check] [-r]` |

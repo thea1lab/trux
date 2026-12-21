@@ -23,7 +23,7 @@ they predate this site, so some of them use a terser style than the guide.
 | [Time package](/docs/design-notes/time/) | clocks and sleeping |
 | [Naming](/docs/design-notes/naming/) | lower camelCase for source names, and how internal names differ |
 | [Using cc or $CC](/docs/design-notes/compiler/) | why the compiler never hardcodes `gcc` or `clang` |
-| [Open issues](/docs/design-notes/open-issues/) | device memory checks, ownership, and performance testing |
+| [Verification and known limits](/docs/design-notes/open-issues/) | resolved issues, remaining proof limits and regression tests |
 
 The user-facing explanations of the same topics are in the [language guide](/docs/guide/) and the
 [standard library](/docs/stdlib/) section.

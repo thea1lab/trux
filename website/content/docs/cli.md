@@ -10,12 +10,13 @@ trux [command]
 
 Available Commands:
   build       Compile a trux program to an executable
+  check-proof Check a source-bound scalar proof with a separate interpreter
   completion  Generate the autocompletion script for the specified shell
   emit-c      Emit generated C or CUDA source for a trux program
   fmt         Format trux source files
   help        Help about any command
   run         Compile and run a trux program
-  test        Run trux unit tests
+  test        Run trux unit tests and benchmarks
   verify      Prove function contracts without generating C
 
 Flags:
@@ -102,10 +103,10 @@ trux build --verified -o scores examples/projects/verified_scores/main.tx
 ## `trux check-proof`
 
 ```text
-trux check-proof [--native] <file.tx> <certificate.json>
+trux check-proof [--native | --exhaustive] <file.tx> <certificate.json>
 ```
 
-Independently check the source snapshot, input partitions and scalar proof results. With `--native`, also run the main verifier and compare sampled native results at `-O0` and `-O2`. See [the certificate example](/docs/guide/contracts/#check-a-proof-independently).
+Independently check the source snapshot, input partitions and scalar proof results. With `--native`, also run the main verifier and compare native results at `-O0` and `-O2`, sampling intervals wider than 4,096 values. Use `--exhaustive` to require complete input coverage at both levels. See [the certificate example](/docs/guide/contracts/#check-a-proof-independently).
 
 ## `trux emit-c`
 

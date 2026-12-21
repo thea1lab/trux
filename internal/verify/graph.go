@@ -9,8 +9,7 @@ import (
 )
 
 // A node represents a live allocation, distinct from a pointer into a local
-// scope. Only deterministic paths can write these nodes. Unknown control
-// flow would require path-specific heap versions.
+// scope. Branches may change scalar fields while preserving topology.
 type node struct{ content value }
 
 func (c *checker) nodeValue(s scope, e ir.Expr) *node {
@@ -76,29 +75,49 @@ func (c *checker) returned(s scope, e ir.Expr) value {
 // resolves to the copy and repeated visits retain the same identity.
 func (c *checker) copyGraph(root value) value {
 	copies := map[*node]*node{}
-	var copyValue func(value, int) value
-	copyValue = func(v value, depth int) value {
+	// Iterate instead of following the native call stack. Allocate all
+	// destinations before queuing edges so cycles and shared tails agree.
+	type edge struct{ src, dst *node }
+	var pending []edge
+	var copyValue func(value) value
+	copyValue = func(v value) value {
 		c.charge(1)
-		if depth > 256 || v.heap || v.pointer != 0 || v.box != nil || v.mem != nil || v.rows != nil || v.dict != nil || v.native != nil || v.builder != nil {
-			c.stop("unsupported graph field or depth")
+		if v.heap || v.pointer != 0 || v.box != nil || v.rows != nil || v.dict != nil || v.native != nil || v.builder != nil {
+			c.stop("unsupported graph field")
+		}
+		if m := v.mem; m != nil {
+			// Collection fields are fresh, read-only scalar views. A clone
+			// gets its own backing allocation, including for sparse slices.
+			if m.borrowed || m.start != 0 {
+				c.stop("unsupported graph view")
+			}
+			c.charge(len(m.cells))
+			v.mem = &view{storage: &storage{cells: maps.Clone(m.cells)}, end: m.end}
 		}
 		if old := v.ref; old != nil {
 			if copies[old] == nil {
 				copies[old] = &node{}
-				copies[old].content = copyValue(old.content, depth+1)
+				pending = append(pending, edge{old, copies[old]})
 			}
 			v.ref = copies[old]
 		}
 		if v.fields != nil {
 			fields := record{}
 			for k, f := range *v.fields {
-				fields[k] = copyValue(f, depth+1)
+				fields[k] = copyValue(f)
 			}
 			v.fields = &fields
 		}
 		return v
 	}
-	return copyValue(root, 0)
+	out := copyValue(root)
+	for len(pending) > 0 {
+		last := len(pending) - 1
+		e := pending[last]
+		pending = pending[:last]
+		e.dst.content = copyValue(e.src.content)
+	}
+	return out
 }
 
 func (c *checker) writeNode(s scope, obj *node, t *ir.FieldAssignStmt) {
@@ -140,4 +159,85 @@ func (c *checker) mutateField(s scope, x *ir.CallExpr, field *ir.FieldExpr) valu
 	fields[field.Field] = inner[len(s)].v
 	s[slot].v.fields = &fields
 	return result
+}
+
+// For straight-line scalar field updates, run each alternative against
+// the same heap. A node can be reached through multiple aliases. Snapshot
+// the node itself on first write and join only the fields that changed.
+func (c *checker) graphAlternatives(yes, no scope, t *ir.IfStmt) bool {
+	if len(t.Then)+len(t.Else) == 0 {
+		return false
+	}
+	for _, arm := range [][]ir.Stmt{t.Then, t.Else} {
+		for _, stmt := range arm {
+			w, ok := stmt.(*ir.FieldAssignStmt)
+			if !ok || w.Operator != "" {
+				return false
+			}
+			if _, ok := w.Target.Object.(*ir.IdentExpr); !ok || c.nodeValue(yes, w.Target.Object) == nil {
+				return false
+			}
+			switch w.Value.Type() {
+			case ast.IntType, ast.BoolType, ast.FloatType, ast.StringType:
+			default:
+				return false
+			}
+		}
+	}
+	type key struct {
+		obj   *node
+		field string
+	}
+	changes := map[key]bool{}
+	eval := func(s scope, arm []ir.Stmt) map[key]value {
+		old := map[*node]*record{}
+		out := map[key]value{}
+		for _, stmt := range arm {
+			w := stmt.(*ir.FieldAssignStmt)
+			c.Pos = w.Pos
+			obj := c.nodeValue(s, w.Target.Object)
+			if obj.content.fields == nil {
+				c.stop("expected graph record")
+			}
+			if old[obj] == nil {
+				old[obj] = obj.content.fields
+				fields := maps.Clone(*obj.content.fields)
+				obj.content.fields = &fields
+				c.charge(len(fields))
+			}
+			k := key{obj, w.Target.Field}
+			if _, ok := (*old[obj])[k.field]; !ok {
+				c.stop("missing graph field")
+			}
+			changes[k] = true
+			out[k] = c.eval(s, w.Value)
+			(*obj.content.fields)[k.field] = out[k]
+		}
+		for obj, before := range old {
+			obj.content.fields = before
+		}
+		return out
+	}
+	a, b := eval(yes, t.Then), eval(no, t.Else)
+	updated := map[*node]record{}
+	for k := range changes {
+		fields := updated[k.obj]
+		if fields == nil {
+			fields = maps.Clone(*k.obj.content.fields)
+			updated[k.obj] = fields
+		}
+		x, ok := a[k]
+		if !ok {
+			x = fields[k.field]
+		}
+		y, ok := b[k]
+		if !ok {
+			y = fields[k.field]
+		}
+		fields[k.field] = join(x, y)
+	}
+	for obj, fields := range updated {
+		obj.content.fields = &fields
+	}
+	return true
 }

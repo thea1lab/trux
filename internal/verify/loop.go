@@ -1,11 +1,12 @@
 package verify
 
 import (
-	"github.com/claudioscheer/trux/internal/types"
 	"slices"
+	"strconv"
 
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
+	"github.com/claudioscheer/trux/internal/types"
 )
 
 func (c *checker) local(s scope, t *ir.LetStmt) binding {
@@ -168,6 +169,7 @@ func (c *checker) assign(s scope, t *ir.AssignStmt) {
 	if t.Operator != "" {
 		v = c.math(s, t.Operator, s[i].v, v)
 	}
+	v.writeCount = nil
 	s[i].v = v
 }
 
@@ -192,6 +194,9 @@ func (c *checker) loop(outer scope, t *ir.ForStmt) bool {
 	if c.appendLoop(s, t) || c.fold(s, t) {
 		copy(outer, s)
 		return true
+	}
+	if len(t.Contracts) == 0 {
+		t = c.inferCounter(s, t)
 	}
 	if len(t.Contracts) > 0 {
 		if !c.induction(s, t) {
@@ -232,9 +237,8 @@ func (c *checker) loop(outer scope, t *ir.ForStmt) bool {
 }
 
 // An inductive loop admits one unconditional counter update at the end.
-// Forget its initial value, assume the invariant for an arbitrary head,
-// then prove preservation and a strictly decreasing nonnegative measure.
-// The body must not change the counter or any other loop-carried state.
+// Forget all modified scalar locals before assuming the invariants at an
+// arbitrary loop head. Only the last statement may update the counter.
 func (c *checker) induction(s scope, t *ir.ForStmt) bool {
 	if t.Condition == nil {
 		c.stop("induction requires a loop condition")
@@ -249,11 +253,12 @@ func (c *checker) induction(s scope, t *ir.ForStmt) bool {
 		c.stop("expected unconditional loop counter update")
 	}
 	idx := s.find(update.Name)
-	if idx < len(c.fn.Params) || s[idx].v.mem != nil {
+	if idx < len(c.fn.Params) || s[idx].v.mem != nil || s[idx].v.box != nil {
 		c.stop("loop counter must be a local integer")
 	}
 	c.split = true
-	c.checkInductiveBody(body, update.Name)
+	changed := map[int]ast.Type{idx: ast.IntType}
+	c.checkInductiveBody(s, body, update.Name, changed, make(map[*ir.BlockLocal]bool))
 	var measure ir.Expr
 	for _, cl := range t.Contracts {
 		c.Pos = cl.Pos
@@ -268,8 +273,12 @@ func (c *checker) induction(s scope, t *ir.ForStmt) bool {
 	if measure == nil || len(t.Contracts) < 2 {
 		c.stop("loop requires invariant and decreases clauses")
 	}
-	c.fieldID++
-	s[idx].v = c.domain(ast.IntType, len(c.fn.Params)+c.fieldID)
+	for i := range s {
+		if typ, ok := changed[i]; ok {
+			c.fieldID++
+			s[i].v = c.domain(typ, len(c.fn.Params)+c.fieldID)
+		}
+	}
 	for _, cl := range t.Contracts {
 		if cl.Kind == "invariant" && !c.assume(s, cl.Condition, true) {
 			c.stop("inconsistent loop invariant")
@@ -307,25 +316,42 @@ func (c *checker) induction(s scope, t *ir.ForStmt) bool {
 	return c.assume(s, t.Condition, false)
 }
 
-func (c *checker) checkInductiveBody(body []ir.Stmt, counter string) {
+func (c *checker) checkInductiveBody(s scope, body []ir.Stmt, counter string, changed map[int]ast.Type, locals map[*ir.BlockLocal]bool) {
 	for _, stmt := range body {
 		c.charge(1)
 		switch t := stmt.(type) {
 		case *ir.IfStmt:
-			c.checkInductiveBody(t.Then, counter)
-			c.checkInductiveBody(t.Else, counter)
+			c.checkInductiveBody(s, t.Then, counter, changed, locals)
+			c.checkInductiveBody(s, t.Else, counter, changed, locals)
 		case *ir.SwitchStmt:
 			for _, sc := range t.Cases {
-				c.checkInductiveBody(sc.Body, counter)
+				c.checkInductiveBody(s, sc.Body, counter, changed, locals)
 			}
+		case *ir.AssignStmt:
+			if locals[t.Local] && len(t.Targets) <= 1 {
+				continue
+			}
+			i := s.find(t.Name)
+			typ := t.Value.Type()
+			if i < len(c.fn.Params) || t.Name == counter || len(t.Targets) > 1 || s[i].v.box != nil ||
+				(typ != ast.IntType && typ != ast.BoolType && typ != ast.FloatType && typ != ast.StringType) {
+				c.stop("unsupported inductive assignment")
+			}
+			changed[i] = typ
 		case *ir.DeleteStmt:
 		case *ir.IndexAssignStmt:
 			if _, ok := t.Target.Collection.Type().(*ast.MapType); !ok {
 				c.stop("unsupported inductive memory write")
 			}
 		case *ir.LetStmt:
-			if t.Name == counter || len(t.Bindings) > 1 {
+			if len(t.Bindings) > 1 {
+				c.stop("unsupported tuple binding in inductive loop")
+			}
+			if t.Name == counter {
 				c.stop("shadowed loop counter")
+			}
+			if t.Local != nil {
+				locals[t.Local] = true
 			}
 		case *ir.AssertStmt, *ir.PrintStmt, *ir.ReturnStmt, *ir.ExprStmt:
 		default:
@@ -347,24 +373,33 @@ func progress(step *ir.AssignStmt, measure ir.Expr) bool {
 	if !ok || counter.Name != step.Name {
 		return false
 	}
-	return unitStep(step, direction)
+	// The assignment proof has already ruled out arithmetic overflow.
+	n, err := strconv.ParseInt(stepAmount(step, direction), 10, 64)
+	return err == nil && n > 0
 }
 
 func unitStep(step *ir.AssignStmt, direction string) bool {
+	return stepAmount(step, direction) == "1"
+}
+
+func stepAmount(step *ir.AssignStmt, direction string) string {
 	op, amount := step.Operator, step.Value
 	if op == "" {
 		binary, ok := amount.(*ir.BinaryExpr)
 		if !ok {
-			return false
+			return ""
 		}
 		id, ok := binary.Left.(*ir.IdentExpr)
 		if !ok || id.Name != step.Name {
-			return false
+			return ""
 		}
 		op, amount = binary.Operator, binary.Right
 	}
 	n, ok := amount.(*ir.IntLiteral)
-	return ok && op == direction && n.Value == "1"
+	if !ok || op != direction {
+		return ""
+	}
+	return n.Value
 }
 
 func (c *checker) rangeLoop(s scope, t *ir.ForRangeStmt) bool {

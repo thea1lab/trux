@@ -53,8 +53,8 @@ func newMachine(p *ir.Program) (*machine, error) {
 		return nil, fmt.Errorf("GPU functions outside certificate rules")
 	}
 	for _, f := range p.Functions {
-		if f.Kernel || m.functions[f.Name] != nil || len(f.Params) > 1 || f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType {
-			return nil, fmt.Errorf("%s: certificate requires a scalar function with at most one parameter", f.Name)
+		if f.Kernel || m.functions[f.Name] != nil || len(f.Params) > 2 || f.ReturnType != ast.IntType && f.ReturnType != ast.BoolType {
+			return nil, fmt.Errorf("%s: certificate requires a scalar function with at most two parameters", f.Name)
 		}
 		for _, arg := range f.Params {
 			if arg.Mutable || arg.Type != ast.IntType && arg.Type != ast.BoolType {
@@ -80,7 +80,7 @@ func newMachine(p *ir.Program) (*machine, error) {
 	return m, nil
 }
 
-func (m *machine) evaluate(f *ir.Func, a, b int64) (row Row, err error) {
+func (m *machine) evaluate(f *ir.Func, a, b, second int64) (row Row, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			if r, ok := v.(rejection); ok {
@@ -92,8 +92,12 @@ func (m *machine) evaluate(f *ir.Func, a, b int64) (row Row, err error) {
 	}()
 	row.Low, row.High = a, b
 	var args []term
-	if len(f.Params) == 1 {
+	if len(f.Params) >= 1 {
 		args = []term{{a, b}}
+	}
+	if len(f.Params) == 2 {
+		row.Second = second
+		args = append(args, constant(second))
 	}
 	v, allowed := m.call(f, args)
 	switch {
@@ -138,7 +142,25 @@ func (m *machine) call(f *ir.Func, args []term) (term, bool) {
 	return v, true
 }
 
+// A block may update an outer binding, but its declarations disappear on
+// exit. Shadowed names are restored even on a return from a nested branch.
 func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
+	type saved struct {
+		name   string
+		old    term
+		exists bool
+	}
+	var locals []saved
+	defer func() {
+		for i := len(locals) - 1; i >= 0; i-- {
+			b := locals[i]
+			if b.exists {
+				s[b.name] = b.old
+			} else {
+				delete(s, b.name)
+			}
+		}
+	}()
 	for _, stmt := range body {
 		m.tick()
 		switch x := stmt.(type) {
@@ -146,7 +168,23 @@ func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
 			if len(x.Bindings) > 1 {
 				reject("tuple binding")
 			}
+			old, exists := s[x.Name]
+			locals = append(locals, saved{x.Name, old, exists})
 			s[x.Name] = m.expr(s, x.Value)
+		case *ir.AssignStmt:
+			old, ok := s[x.Name]
+			if !ok || len(x.Targets) > 1 {
+				reject("unsupported assignment")
+			}
+			v := m.expr(s, x.Value)
+			if x.Operator != "" {
+				v = calculate(x.Operator, old.number(), v.number())
+			}
+			s[x.Name] = v
+		case *ir.ForStmt:
+			if v, returned := m.loop(s, x); returned {
+				return v, true
+			}
 		case *ir.ReturnStmt:
 			if len(x.Values) > 1 {
 				reject("tuple return")
@@ -157,7 +195,7 @@ func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
 			if m.expr(s, x.Condition).number() == 0 {
 				branch = x.Else
 			}
-			if v, ok := m.block(maps.Clone(s), branch); ok {
+			if v, ok := m.block(s, branch); ok {
 				return v, true
 			}
 		case *ir.AssertStmt:
@@ -169,6 +207,69 @@ func (m *machine) block(s env, body []ir.Stmt) (term, bool) {
 		}
 	}
 	return term{}, false
+}
+
+// Replay every step under the same fuel limit as expression evaluation.
+// An inconclusive test splits the input row, never an assumed exit.
+func (m *machine) loop(s env, loop *ir.ForStmt) (term, bool) {
+	if init, ok := loop.Init.(*ir.LetStmt); ok {
+		if len(init.Bindings) > 1 {
+			reject("tuple loop initializer")
+		}
+		old, exists := s[init.Name]
+		defer func() {
+			if exists {
+				s[init.Name] = old
+			} else {
+				delete(s, init.Name)
+			}
+		}()
+		s[init.Name] = m.expr(s, init.Value)
+	} else if loop.Init != nil {
+		if _, ok := loop.Init.(*ir.AssignStmt); !ok {
+			reject("unsupported loop initializer")
+		}
+		m.block(s, []ir.Stmt{loop.Init})
+	}
+	var previous int64
+	for first := true; ; first = false {
+		m.tick()
+		var measure ir.Expr
+		for _, cl := range loop.Contracts {
+			switch cl.Kind {
+			case "invariant":
+				if m.expr(s, cl.Condition).number() != 1 {
+					reject("failed loop invariant")
+				}
+			case "decreases":
+				if measure != nil {
+					reject("duplicate loop measure")
+				}
+				measure = cl.Condition
+			default:
+				reject("unsupported loop clause")
+			}
+		}
+		if loop.Condition != nil && m.expr(s, loop.Condition).number() == 0 {
+			return term{}, false
+		}
+		if measure != nil {
+			n := m.expr(s, measure).number()
+			if n < 0 || !first && n >= previous {
+				reject("invalid loop progress")
+			}
+			previous = n
+		}
+		if v, returned := m.block(s, loop.Body); returned {
+			return v, true
+		}
+		if loop.Post != nil {
+			if _, ok := loop.Post.(*ir.AssignStmt); !ok {
+				reject("unsupported loop update")
+			}
+			m.block(s, []ir.Stmt{loop.Post})
+		}
+	}
 }
 
 func (m *machine) expr(s env, e ir.Expr) term {

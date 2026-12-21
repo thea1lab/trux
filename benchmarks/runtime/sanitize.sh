@@ -11,24 +11,42 @@ sources=(
     examples/{hello,arithmetic,assertions,collections,control_flow,else_if,fibonacci,greet,jagged_lists,loops,range,return_paths,strings}.tx
     examples/projects/{scorebook,verified_scores,verified_loops,native_stats}/main.tx
     examples/{callbacks,methods,try,generic,primitives,matrix_multiply_2x2,nested_slices,mut_parameters,ownership_clone,performance_integer}.tx
-    examples/modules/mut_parameters/main.tx
+    examples/modules/{basic,mut_parameters,private_names,same_package_math,transitive}/main.tx
+    examples/greeting/main.tx
+    examples/projects/{io_basics,interactive_counter,file_notes,csv_roster,csv_quoting}/main.tx
+    examples/{json_parsing,sqlite_database}.tx
     benchmarks/runtime/{map_churn,loop_field,read_csv,string_builder,mut_replace,ownership,nested_lifetimes}.tx
 )
+# Run programs with file effects in an isolated fixture tree.
+mkdir -p "$work/examples/projects"
+cp --parents examples/projects/{io_basics/input.{txt,csv},file_notes/seed.txt,csv_roster/roster.csv,csv_quoting/items.csv} "$work/"
 for source in "${sources[@]}"; do
     name=$(basename "$source" .tx)
     ./bin/trux emit-c --out-dir "$work" "$source" >/dev/null
+    extra=()
+    case "$name" in
+        json_parsing) extra=(internal/runtime/c/yyjson/yyjson.c) ;;
+        sqlite_database) extra=(internal/runtime/c/sqlite/sqlite3.c -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION) ;;
+    esac
     "${CC:-cc}" -std=c11 -O1 -g -no-pie -fno-omit-frame-pointer -fsanitize=address,undefined \
-        "$work/$name.c" -lm -o "$work/check"
+        "$work/$name.c" "${extra[@]}" -lm -o "$work/check"
     if [[ $name == read_csv ]]; then
         awk 'BEGIN {for (i=0;i<500000;i++) print "one,two,three,four"}' > "$work/data.csv"
         echo "$work/data.csv" | "$work/check"
     else
-        "$work/check" > "$work/output"
         case "$source" in
-            examples/projects/scorebook/main.tx) name=scorebook ;;
-            examples/greet.tx) name=greeting ;;
-            examples/modules/mut_parameters/main.tx) name=modules_mut_parameters ;;
+            examples/projects/verified_*/main.tx) name=main ;;
+            examples/projects/*/main.tx) name=$(basename "$(dirname "$source")") ;;
+            examples/greet.tx|examples/greeting/main.tx) name=greeting ;;
+            examples/modules/*/main.tx) name=modules_$(basename "$(dirname "$source")") ;;
         esac
+        case "$name" in
+            io_basics) printf 'Ada\n41\n' ;;
+            interactive_counter) printf 'Ada\n7\n' ;;
+            file_notes) printf 'review IO examples\n' ;;
+            csv_roster) printf 'Cara\nops\n' ;;
+        esac > "$work/input"
+        (cd "$work" && ./check <input >output)
         if [[ -f website/outputs/$name.txt ]]; then
             diff -u "website/outputs/$name.txt" "$work/output"
         fi

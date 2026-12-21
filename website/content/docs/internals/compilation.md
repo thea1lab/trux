@@ -69,8 +69,8 @@ trade-offs are discussed in [Modules design](/docs/design-notes/modules/).
   `scratch` / `frame-owned` (allocated in this function), `owned`, or `unknown` (returned by a call). This is what
   rejects mutating a borrowed collection and decides when a returned value must be copied. Origins are merged
   correctly across `if` branches and loop exits, including `break` and `continue`;
-- checks kernels with a separate, stricter set of rules (only scalars and GPU buffers, no calls except coordinate
-  helpers) and records whether each kernel is launched 1D, 2D, or manually.
+- checks kernel parameters, device function calls and GPU operations, then records whether the launch
+  uses one injected coordinate, two injected coordinates or an explicit grid and block.
 
 The result is an `Info` table that maps AST nodes to types, origins, and resolved calls.
 
@@ -198,8 +198,10 @@ Each kernel becomes a `__global__` function. Here is the kernel from `examples/g
   They are computed from `blockIdx`, `blockDim`, and `threadIdx`, and the launch extents are passed as hidden
   `trux_dim_x` / `trux_dim_y` parameters. The body is wrapped in a bounds check, so threads outside the grid do nothing.
 - `rt_gpu_arg` validates each allocation and records which arguments the kernel may write.
-  A kernel receives a pointer and length in `rt_gpu_view`. Every read and write goes through `rt_gpu_at`.
-  With `--debug` the view also carries a pointer to a record for the first failed index check.
+  A kernel receives a pointer and length in `rt_gpu_view`. Ordinary accesses use `rt_gpu_at`.
+  For proven disjoint rows, `rt_gpu_rows_fit` checks the span at launch. If every guard passes,
+  `rt_gpu_row_at` can skip the repeated index checks. A failed guard keeps bounds checks and race tracking.
+  With `--debug`, Trux checks every access and records the first invalid index.
 - Integer arithmetic still uses `rt_add_i64` and friends. Inside device code (`__CUDA_ARCH__`) those macros switch to
   `__device__` versions that execute a `trap` instruction on overflow instead of printing a message.
 
@@ -208,10 +210,11 @@ error check:
 
 {{< include "website/outputs/generated/matmul_launch.cu" "cpp" >}}
 
-`gpu.from` becomes an allocation plus a host-to-device copy, `gpu.to` a device-to-host copy, and `gpu.free` a
-`cudaFree` wrapper. The host runtime tracks each allocation by ID. A function or loop iteration releases
-its remaining local buffers on exit. Returning a buffer transfers ownership to the caller, and freeing an
-alias removes the allocation from automatic cleanup. CUDA API errors are turned into `trux runtime error: CUDA ... failed` messages.
+`gpu.from` allocates a device buffer and copies the host data into it. `gpu.to` copies data back.
+The runtime tracks each allocation by ID. `gpu.free` invalidates every alias immediately and can return
+the storage to a [reuse pool](/docs/design-notes/gpu/#reusing-device-memory). Returning a new buffer
+transfers ownership to the caller. A loop can release buffers in local records after each iteration
+when the compiler proves that no handle escapes. Otherwise an enclosing scope retains them.
 
 ## Formatting and the language server
 

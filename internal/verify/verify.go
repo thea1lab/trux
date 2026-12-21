@@ -43,6 +43,7 @@ func (r Report) Passed() bool {
 }
 
 type program struct {
+	group     map[string]int
 	layout    int
 	attention bool
 	batches   map[string]map[int]value
@@ -96,6 +97,7 @@ func checkLayout(input *ir.Program, limit, layout int) Report {
 		}
 		p.report.Roots = append(p.report.Roots, f.Name)
 	}
+	p.group = recursionGroups(input.Callers, p.functions)
 	p.roles = callbacks(p.functions["main"])
 	for _, fn := range input.Functions {
 		if p.roles[fn.Name] != route {
@@ -136,6 +138,7 @@ type operation struct {
 }
 
 type checker struct {
+	blockDepth int
 	stream     string
 	events     map[string]gpuEvent
 	indices    map[string]string
@@ -198,6 +201,10 @@ func (c *checker) run() {
 			c.rotationKernel(c.fn)
 		} else if c.fn.Injected == 2 {
 			c.gridKernel(c.fn)
+		} else if pointwiseKernel(c.fn) {
+			c.laneTransform(c.fn)
+		} else if reluKernel(c.fn) {
+			c.checkRelu(c.fn)
 		} else if indexFill(c.fn) {
 			c.indexKernel(c.fn)
 		} else {
@@ -332,10 +339,14 @@ func (s scope) find(name string) int {
 }
 
 func (c *checker) block(s scope, body []ir.Stmt) bool {
+	c.blockDepth++
 	// A let can reallocate the scope. Propagate writes to outer bindings
 	// regardless of slice capacity, but discard block-local declarations.
 	outer := s
-	defer func() { copy(outer, s) }()
+	defer func() {
+		c.blockDepth--
+		copy(outer, s)
+	}()
 	for pc := 0; pc < len(body); pc++ {
 		stmt := body[pc]
 		c.charge(1)
@@ -404,6 +415,10 @@ func (c *checker) block(s scope, body []ir.Stmt) bool {
 			yes, no := slices.Clone(s), slices.Clone(s)
 			takeYes, takeNo := c.assume(yes, t.Condition, true), c.assume(no, t.Condition, false)
 			c.defers = slices.Clone(baseDefers)
+			if takeYes && takeNo && c.blockDepth == 1 && !c.inlined && c.before == nil && c.graphAlternatives(yes, no, t) {
+				c.merge(s, yes, no)
+				continue
+			}
 			thenLive := takeYes && c.block(yes, t.Then)
 			thenDefers := slices.Clone(c.defers)
 			c.Pos = t.Pos
@@ -776,6 +791,16 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 			c.stop("pixel count does not match dimensions")
 		}
 		return value{hi: 1}
+	case *ir.CreateDirExpr:
+		c.outputPath(s, x.Path)
+		return value{hi: 1}
+	case *ir.RemoveExpr:
+		c.outputPath(s, x.Path)
+		return value{hi: 1}
+	case *ir.PathQueryExpr:
+		// Each observation can change independently of earlier calls.
+		c.outputPath(s, x.Path)
+		return value{hi: 1}
 	case *ir.WriteFileExpr:
 		c.outputPath(s, x.Path)
 		c.eval(s, x.Contents)
@@ -1075,10 +1100,14 @@ func (c *checker) directCall(s scope, x *ir.CallExpr, values []value) value {
 			return point(result)
 		}
 	}
-	if r.Status == "checking" {
+	// Every edge inside a mutually recursive component must decrease,
+	// even calls to a member whose body was checked earlier.
+	mutual := f != c.fn && c.group[c.fn.Name] != 0 && c.group[c.fn.Name] == c.group[f.Name]
+	inductive := mutual || r.Status == "checking"
+	if inductive && (f != c.fn && !mutual || values != nil || !c.decreasingCall(s, x, f, args)) {
 		c.stop("recursive call to " + x.Callee)
 	}
-	if r.Status != "proven" {
+	if r.Status != "proven" && r.Status != "checking" {
 		c.stop("unproven callee " + x.Callee)
 	}
 	for _, cl := range f.Contracts {
@@ -1090,7 +1119,7 @@ func (c *checker) directCall(s scope, x *ir.CallExpr, values []value) value {
 	for i, b := range args {
 		exact = exact && f.Params[i].Type == ast.IntType && b.v.lo == b.v.hi
 	}
-	if needsBody(f) && !tables(f) || exact {
+	if !inductive && (needsBody(f) && !tables(f) || exact) {
 		return c.specialize(f, args)
 	}
 	// Use only facts proved for the callee. An exact equality transfers

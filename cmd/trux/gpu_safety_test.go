@@ -249,6 +249,13 @@ func wrapped() Device {
   return Device{data: create(true)}
 }
 
+func consume() int {
+  let local Device = wrapped()
+  let host []int = make([]int, 1)
+  gpu.to(local.data, host)
+  return host[0]
+}
+
 func create(early bool) gpu.Buffer[int] {
   let host []float = make([]float, 8)
   let scratch gpu.Buffer[float] = gpu.from(host)
@@ -284,6 +291,14 @@ func main() int {
   }
   gpu.to(outer, host)
   gpu.free(outer)
+  for let n int = 0; n < 4; n += 1 {
+    assert(consume() == 42, "nested aggregate")
+  }
+  for let k int = 0; k < 4; k += 1 {
+    let local Device = wrapped()
+    gpu.to(local.data, host)
+    assert(host[0] == 42, "loop aggregate")
+  }
   let box Device = wrapped()
   gpu.to(box.data, host)
   return 0
@@ -370,6 +385,12 @@ kernel func addReadAlias(i int, a gpu.Buffer[int], b gpu.Buffer[int], out gpu.Bu
   out[i] = a[i] + b[i]
 }
 
+kernel func rows(i int, dst gpu.Buffer[int], width int) {
+  for let j int = 0; j < width; j += 1 {
+    dst[i * width + j] = i + j
+  }
+}
+
 kernel func compoundStride(i int, dst gpu.Buffer[int], a int, b int) {
   dst[i * (a * b)] = i
 }
@@ -397,7 +418,12 @@ func main() int {
     gpu.launch2d(strided2d, 4, 3, dst, 3, 2)
   } else if mode == 6 {
     gpu.launch1d(compoundStride, 2, dst, 4000000000, 4000000000)
+  } else if mode == 7 {
+    gpu.launch1d(rows, 1, dst, 17)
   } else {
+    gpu.launch1d(rows, 4, dst, 4)
+    gpu.to(dst, host)
+    assert(host[0] == 0 && host[7] == 4 && host[15] == 6, "disjoint rows")
     gpu.launch1d(offsetCopy, 4, dst, src, 2)
     gpu.to(dst, host)
     assert(host[2] == 2 && host[5] == 5, "offset copy")
@@ -447,6 +473,7 @@ func main() int {
 			"GPU data race at index 1",
 			"GPU data race at index 6",
 			"trux runtime error: CUDA",
+			"GPU index 16 out of bounds for length 16",
 		} {
 			t.Run(fmt.Sprintf("debug=%t/mode=%d", debug, mode), func(t *testing.T) {
 				err := runExecutable(io.Discard, strings.NewReader(fmt.Sprint(mode, "\n")), exe)

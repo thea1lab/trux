@@ -15,7 +15,7 @@ much smaller language and is not Go-compatible. The compiler happens to be writt
 ### Is Trux ready for production?
 
 No. Trux is a learning project: a complete, readable compiler pipeline built by hand. The language version is `0.1.0`
-and the language is still changing. See [open issues](/docs/design-notes/open-issues/) for current risks and planned checks.
+and the language is still changing. See [verification and known limits](/docs/design-notes/open-issues/) for resolved issues, unsupported cases and commands to repeat the checks.
 
 ### What does a verified build guarantee?
 

@@ -18,7 +18,7 @@ The integer workload runs on a CPU alone. The comparison programs also need an N
 ## Read the results
 
 Check for `workload checksum 496477` in the integer test and `mismatches 0` in each comparison.
-The matrix and stencil programs compare every integer exactly. The CNN allows an absolute difference of `0.000001` per output.
+The matrix, stencil and CNN programs compare every output element for equality. The CNN checks the individual floating-point values even when the printed checksums match.
 
 In one run on a Ryzen 9 5900X and GeForce GTX 1660, the CPU finished the small matrix first.
 The GPU finished the stencil and CNN first. All three programs reported zero mismatches.
@@ -40,6 +40,32 @@ For your own comparison, build once with `./bin/trux build -o bin/matrix example
 Run `./bin/matrix` several times and compare the median times. Record the hardware, input size, and what the timer covers.
 A timer stopped right after a launch can miss most of the work. Use [gpu.sync](/docs/guide/gpu/#gpu-sync) before
 stopping the clock if you are timing a kernel without copying results back.
+
+## Compare two compiler builds
+
+Run the first command on the baseline revision and the second on the revision you want to check.
+Keep the same machine, CPU and compiler settings. Save the baseline outside the checkout.
+
+```bash
+make -s bench-runtime BENCH_FLAGS="--runs 15 --check-bounds" > /tmp/trux-before.json
+make -s bench-runtime BENCH_FLAGS="--runs 15 --check-bounds --baseline /tmp/trux-before.json"
+```
+
+The harness pins the process to one CPU, discards a warm-up run and compares median elapsed time and
+peak resident memory. It measures map updates, CSV parsing, loop allocations, string building and collection
+replacement. By default, a metric more than 25% above the baseline fails the comparison. Use
+`--max-regression 0.10` for a 10% limit. The separate `--check-bounds` flag enforces memory limits on
+the last three workloads. Add `--gpu` to both commands to compare CUDA work too.
+
+Use `make bench-verify` to time verification separately. It builds the typed IR before timing the
+scorebook and 1,000 clamp functions. Each result reports the median and 95th percentile over 200 checks.
+
+In a comparison with [commit 4e132b3](https://github.com/thea1lab/trux/commit/4e132b346bf0159005ee115ccf7702ed4394d347),
+the five CPU workloads and the integer example produced byte-for-byte identical executables.
+On a GeForce GTX 1660, the matrix, stencil and CNN kernels also produced identical GPU instructions.
+The transformer kept all 18 original kernels and added optimized versions of layer normalization and
+both softmax kernels. Its executable grew by 4.1%. Other workloads shared the GPU during the comparison,
+so repeat the timings on your target hardware.
 
 ## Measure worker transfers
 

@@ -46,6 +46,9 @@ func (c *checker) released(s scope, start int) {
 
 func (c *checker) nativeBackedge(before, after scope) {
 	for i, b := range before {
+		if b.v.dynamic != nil && (b.v.dynamic != after[i].v.dynamic || b.v.lo != after[i].v.lo || b.v.hi != after[i].v.hi) {
+			c.stop("list length changed across loop backedge")
+		}
 		if b.v.builder != after[i].v.builder || b.v.grid != after[i].v.grid || b.v.pending != after[i].v.pending || b.v.mem != after[i].v.mem || b.v.rows != after[i].v.rows || b.v.fields != after[i].v.fields {
 			c.stop("storage changed across loop backedge")
 		}

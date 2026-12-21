@@ -151,13 +151,17 @@ Run `trux verify examples/projects/scorebook/main.tx` for a full report. A repla
 
 The verifier tracks signed 64-bit integers, booleans, byte lengths, string literals and finite binary64 values. It checks arithmetic, bounds, branches, assertions and function calls. Float operations round separately. Possible division by zero, overflow or a nonfinite result stops the proof.
 
-**Loops and recursion.** For a short loop, Trux can check every iteration. A single counter can use an inductive `invariant` and a nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations. Bounded recursion can use earlier proven cases on small integer domains.
+**Loops and recursion.** Trux can check every iteration of a short loop. For longer loops, an inductive proof can track several scalar locals and one counter. Write an `invariant` for each fact that must survive an iteration. The counter must change unconditionally by a positive integer literal in the direction that reduces the nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations.
+
+Trux keeps exact counter values when the loop can fit the work budget. For longer loops, it can infer bounds for a nonnegative local counter that moves one step at a time toward a literal limit. The body can print values or assert facts about them. Trux submits the inferred bounds to the same checks as explicit invariants.
+
+On small integer domains, recursive calls can use earlier proven cases. Direct and mutually recursive functions with one `int` parameter and an `int` or `bool` result can also use a call such as `f(n - 1)`. Each call within the recursive group must decrease the original parameter by a positive literal. The verifier checks that the new value is nonnegative and all preconditions hold. Mutual induction requires direct calls. If a callback could participate in the cycle, Trux checks the possible targets and rejects unresolved recursion.
 
 **Collections and memory.** Use `requires len(values) <= 10` and `requires allBetween(values, 0, 200)` to bound a sequence and its integer elements. Both endpoints are inclusive. Float collections take float endpoints. Trux can enumerate admitted lengths with symbolic elements. It tracks selected array and slice views, returned subslices, list growth, map entries, nested rows, clones and fresh heap records. The ordinary mutation rule allows one leading mutable collection or a live, exclusive reference to an integer record with a list field. Use a separate statement or bind the call result to a local. Postconditions refer to entry values. The caller also receives the updated storage, including changes visible through its views.
 
-For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Selected deterministic pointer graphs support cyclic and shared copies. The proof follows each node once and reuses its copy for repeated references. The runtime still has to implement this model correctly.
+For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Cloning a pointer graph preserves cycles and repeated references. The verifier also tracks fresh scalar collections in these records. A top-level conditional can update scalar fields without changing which nodes the pointers reference. Each branch starts from the same heap. The runtime still has to implement this model correctly.
 
-**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
+**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Directory listings have unknown lengths. Check the length before indexing or removing an entry. An inductive loop cannot assume that the length stays fixed after a removal. Creating or removing a directory can fail, and later path queries can observe independent changes. TCP writes and UDP sends can report any byte count up to the payload length. Checking the TCP write error against `nil` lets Trux use the full payload length on success. A successful write does not guarantee receipt by the peer. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
 
 **Servers.** Use `ensures serving(8080)` on a server entry point. Trux checks the static route table, the listening port and a zero return on normal shutdown. A route must answer once or transfer its live request to a checked GPU continuation. Middleware returns zero to continue or one after answering. A failed startup model check may return status 1 before listening. The contract permits indefinite service. It makes no promise about availability, authentication policy or network delivery.
 
@@ -165,8 +169,10 @@ For several mutable arguments the proof requires disjoint local outputs and fixe
 
 | Contract | Property checked |
 | --- | --- |
-| `dst[i] == i` or `dst[i + base] == i` | Each lane writes its index once to an integer buffer. The [launch](../compare.tx) must cover the whole buffer and prove that any offset is zero. |
-| `scales(data, factor)` | Each active lane multiplies its own element in a named float workspace by a literal factor. |
+| `dst[i] == i` or `dst[i + base] == i` | Each lane writes its index once to an integer buffer. The [launch](https://github.com/thea1lab/trux/blob/main/compare.tx) must cover the whole buffer and prove that any offset is zero. |
+| `scales(data, factor)` | Each active lane multiplies its own element in a float buffer by a literal factor. |
+| `pointwise(data, (data[i] + 1.0) * 2.0)` | The kernel stores the declared expression in its own lane. The checker matches the operation order and checks each intermediate value at launch. Supported expressions use float literals, reads of `data[i]`, negation and the four arithmetic operators. |
+| `relu(data)` | A 1D kernel uses `if data[i] < 0.0 { data[i] = 0.0 }`. The launch must cover the entire initialized float buffer. |
 | `matmul(a, b, out, n)` | Each output cell is the row by column dot product of two square integer matrices. |
 | `jacobi(src, dst, width, height)` | Borders stay unchanged. Each interior cell is the truncated mean of the center and four neighbors. |
 | `rotateRGB(src, dst, width, height, stride, turns)` | A clockwise rotation by zero through three quarter turns copies all three channels per pixel. |
@@ -868,7 +874,7 @@ kernel func fill(i int, out gpu.Buffer[int]) {
 }
 ```
 
-Every kernel buffer access requires an index in `[0, length)`. A failed check traps in optimized builds.
+Every kernel buffer access requires an index in `[0, length)`. For proven disjoint row loops, an optimized launch can validate the entire span once. If a launch guard fails, Trux checks individual accesses and tracks races at runtime. An invalid access traps in optimized builds.
 Debug builds synchronize each launch and report the failing source location, index and length.
 A buffer assignment shares the allocation. Freeing it invalidates all aliases. The runtime rejects freeing
 a borrowed workspace or mounted tensor and writing to a mounted tensor.

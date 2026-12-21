@@ -2710,3 +2710,19 @@ func main() int {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
 	}
 }
+
+func TestCompactFreshSlice(t *testing.T) {
+	src := mustGenerateC(t, `package main
+func part() []int {return make([]int,100)[10:13]}
+func checked(n int) []int {return make([]int,100)[10:n]}
+func main() int {
+	let a=part()
+	let b=checked(11)
+	return len(a)+len(b)
+}`)
+	part := generatedFunctionBody(t, src, "part")
+	checked := generatedFunctionBody(t, src, "checked")
+	if !strings.Contains(part, "rt_make_slice_int(trux_result_arena, 3)") || strings.Contains(part, "_slice_int_slice(") || !strings.Contains(checked, "_slice_int_slice(") {
+		t.Fatalf("unexpected slice lowering:\n%s\n%s", part, checked)
+	}
+}

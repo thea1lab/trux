@@ -197,7 +197,7 @@ func TestNativeCertificate(t *testing.T) {
 	if err := compareNative(&out, p, proof); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "passed at both") {
+	if !strings.Contains(out.String(), "passed at both") || sampledRows(proof) == 0 || !strings.Contains(out.String(), "wide intervals were sampled") {
 		t.Fatal(out.String())
 	}
 }
@@ -215,5 +215,50 @@ func TestMissingProofStopsDefaultOptions(t *testing.T) {
 	var out bytes.Buffer
 	if err := runTests(&out, test, testOptions{}); err == nil || !strings.Contains(out.String(), "missing ensures") {
 		t.Fatal(err, out.String())
+	}
+}
+
+func TestNativeCertificateCoversSmallRows(t *testing.T) {
+	requireCC(t)
+	path := writeTempSource(t, `package main
+
+func shift(x int, delta int) int
+  requires delta >= -2 && delta <= 2
+  requires x >= 0 && x <= 4
+  ensures result == x + delta
+{
+  return x + delta
+}
+func identity(n int) int
+  requires n >= 0 && n <= 10
+  ensures result == n
+{
+  return n
+}
+func main() int
+  ensures result == 0
+{
+  return 0
+}
+`)
+	loaded, err := modules.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := frontend(path, loaded, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := certificate.Generate(p, snapshot(loaded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := compareNative(&out, p, proof); err != nil {
+		t.Fatal(err)
+	}
+	// 25 pairs, eleven identity inputs and the zero-argument entry point.
+	if !strings.HasPrefix(out.String(), "37 native cases passed") || !strings.Contains(out.String(), "Every admitted input") {
+		t.Fatal(out.String())
 	}
 }

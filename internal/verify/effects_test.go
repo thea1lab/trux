@@ -195,3 +195,142 @@ func main() int ensures result == 0 {
 		})
 	}
 }
+
+func TestDirectoryOperations(t *testing.T) {
+	const src = `import "io"
+func main() int ensures result == 0 || result == 1 {
+	let dir = "work"
+	let create = io.createDir(dir)
+	if create != nil { return 1 }
+	if !io.exists(dir) || !io.isDir(dir) { return 1 }
+	let entries, err = io.readDir(dir)
+	if err != nil { return 1 }
+	if len(entries) > 0 { print(entries[0]) }
+	let removed = io.remove(dir)
+	if removed != nil { return 1 }
+	return 0
+}`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"len(entries) > 0", "len(entries) >= 0"},
+		{"return 1", "return 2"}, {"return 0", "assert(!io.exists(dir), \"gone\") return 0"},
+		{"\"work\"", "io.readLine()"},
+	} {
+		r := checkSource(t, strings.Replace(src, tc.from, tc.to, 1))
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("substitution %q: %+v", tc.to, r.Results)
+		}
+	}
+}
+
+func TestTCPWriteOutcome(t *testing.T) {
+	const src = `import "net"
+func main() int ensures result==0 {
+	let client, err = net.dialTcp("127.0.0.1", 9090)
+	if err != nil { return 0 }
+	defer net.close(client)
+	let n, sent = net.writeString(client,"ping")
+	if sent != nil { return 0 }
+	assert(n==4,"complete")
+	return 0
+}`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"sent != nil", "sent == nil"}, {"if sent", "n=3 if sent"}, {"if sent", "let _, other=net.writeString(client,\"pong\") if other"},
+	} {
+		r := checkSource(t, strings.Replace(src, tc.from, tc.to, 1))
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("%q: %+v", tc.to, r.Results[0])
+		}
+	}
+}
+
+func TestTensorComposition(t *testing.T) {
+	const src = `import "gpu"
+import "tensor"
+kernel func affine(i int,a gpu.Buffer[float]) ensures pointwise(a,(a[i]+1.0)*2.0) {
+	a[i]=(a[i]+1.0)*2.0
+}
+func main() int ensures result==0 {
+	let host=make([]float,4)
+	host[1]=3.0
+	let owner=gpu.from(host)
+	let matrix=tensor.reshape(owner,2,2)
+	let first=tensor.slice(matrix,0,1)
+	gpu.launch1d(affine,2,first)
+	let trans=tensor.transpose(matrix)
+	gpu.sync()
+	gpu.to(trans,host)
+	assert(host[2]==8.0 && host[1]==0.0,"transpose")
+	gpu.to(owner,host)
+	assert(host[1]==8.0 && host[2]==0.0,"alias")
+	gpu.free(trans)
+	gpu.free(owner)
+	return 0
+}`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""}, {"*2.0)", "*3.0)"}, {"affine,2", "affine,1"}, {"8.0", "7.0"}, {"gpu.sync()", ""}, {"=3.0", "=" + strings.Repeat("9", 308) + ".0"}, {"a[i]=", "a[0]="},
+	} {
+		r := checkSource(t, strings.Replace(src, tc.from, tc.to, 1))
+		if r.Passed() != (tc.from == "") {
+			t.Errorf("%q: %+v", tc.to, r.Results[0])
+			for _, res := range r.Results {
+				t.Log(res.Reason)
+			}
+		}
+	}
+}
+
+func TestSparseScaleDownload(t *testing.T) {
+	const src = `import "gpu"
+    kernel func twice(i int, data gpu.Buffer[float]) ensures scales(data,2.0) {
+        data[i] = data[i]*2.0
+    }
+    func main() int ensures result==0 {
+        let a=make([]float,100000)
+        a[99999]=1.5
+        let data=gpu.from(a)
+        a[0]=4.0
+        gpu.launch1d(twice,100000,data)
+        gpu.sync()
+        gpu.to(data,a)
+        gpu.free(data)
+        assert(a[0]==0.0 && a[99999]==3.0,"download")
+        return 0
+    }`
+	if r := checkSource(t, src); !r.Passed() {
+		t.Fatal(r.Results[0])
+	}
+	if checkSource(t, strings.Replace(src, "==0.0", "==4.0", 1)).Passed() {
+		t.Fatal("download retained stale host write")
+	}
+}
+
+func TestDirectoryPopBackedge(t *testing.T) {
+	const src = `import "io"
+    func main() int ensures result==0 {
+        let entries, err=io.readDir("dir")
+        if err!=nil {return 0}
+        if len(entries)!=1 {return 0}
+        let i=2
+        for i>0 invariant i>=0 decreases i {
+            let x=pop(entries)
+            print(x)
+            i-=1
+        }
+        return 0
+    }`
+	if r := checkSource(t, src); r.Passed() {
+		t.Fatal("second pop of empty list accepted")
+	}
+}
+
+func TestGraphCollectionIndex(t *testing.T) {
+	const src = `type Node struct {tags list[int]}
+    func f(i int) int requires i>=0 && i<=1 ensures result>=1 {
+        let a=&Node{tags:list[int]{1,2}}
+        return a.tags[i]
+    }
+    func main() int ensures result==0 {return 0}`
+	if r := checkSource(t, src); !r.Passed() {
+		t.Fatal(r.Results[0])
+	}
+}

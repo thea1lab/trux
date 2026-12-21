@@ -10,7 +10,9 @@ make verify-programs
 ./benchmarks/runtime/sanitize.sh
 ```
 
-The first command checks the proof examples, seven Trux tests, scalar proof certificates and native comparisons. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 36 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
+The first command checks the proof examples, seven Trux tests and a scalar proof certificate. It compares 8,447 native cases at both `-O0` and `-O2`, sampling 51 wide intervals. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 48 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
+
+Run `make sanitize-gpu` separately on a CUDA host with Compute Sanitizer installed. It checks eight GPU examples for device memory errors, leaks and uninitialized reads. The tiled matrix kernel also runs under the race and synchronization checkers.
 
 ## Which programs build?
 

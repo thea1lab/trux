@@ -757,6 +757,7 @@ func main() int {
 
 func TestKernelAffineIndependenceAndExplanations(t *testing.T) {
 	t.Run("1d", func(t *testing.T) {
+		const causal = "let h = i / batch\n let t = i - h * batch\n let start = (h * batch + t) * size\n"
 		for _, tc := range []struct {
 			name        string
 			body        string
@@ -764,6 +765,17 @@ func TestKernelAffineIndependenceAndExplanations(t *testing.T) {
 			wantExplain string
 		}{
 			{"direct", "dst[i] = i", true, "no runtime guards needed"},
+			{"rows", "for let j int = 0; j < size; j += 1 { dst[i * size + j] = j }", true, "disjoint rows of size elements fit dst"},
+			{"reverse_rows", "for let j = size - 1; j >= 0; j -= 1 { dst[i * size + j] = j }", true, "disjoint rows"},
+			{"reverse_overflow", "for let j = size - 1; j >= 0; j += 1 { dst[i * size + j] = j }", false, "tracked:"},
+			{"causal_rows", causal + "for let j = 0; j <= t + (size - batch); j += 1 { dst[start + j] = j }", true, "batch > 0"},
+			{"unbounded_remainder", causal + "for let j = 0; j <= t; j += 1 { dst[start + j] = j }", false, "tracked:"},
+			{"wrong_gap", causal + "for let j = 0; j <= t + (batch - size); j += 1 { dst[start + j] = j }", false, "tracked:"},
+			{"changed_remainder", causal + "t += 1\n for let j = 0; j <= t + (size - batch); j += 1 { dst[start + j] = j }", false, "tracked:"},
+			{"overlap", "for let j int = 0; j <= size; j += 1 { dst[i * size + j] = j }", false, "tracked:"},
+			{"mutate_counter", "for let j int = 0; j < size; j += 1 { j += 1\n dst[i * size + j] = j }", false, "tracked:"},
+			{"mutate_width", "size = i\n for let j int = 0; j < size; j += 1 { dst[i * size + j] = j }", false, "tracked:"},
+			{"neighbor", "for let j int = 0; j < size; j += 1 { dst[i * size + j] = dst[i] }", false, "tracked:"},
 			{"offset", "dst[i + base] = i", true, "no runtime guards needed"},
 			{"commuted_offset", "dst[base + i] = dst[i + base] + 1", true, "no runtime guards needed"},
 			{"sub_offset", "dst[i - base] = i", true, "no runtime guards needed"},
@@ -902,4 +914,26 @@ func containsAll(s string, subs ...string) bool {
 		}
 	}
 	return true
+}
+
+func TestRepeatedCallbackEdges(t *testing.T) {
+	program := mustParse(t, `package main
+    func id(x int) int {return x}
+    func main() int {
+        let f func(int) int=id
+        print(f(1))
+        f=id
+        return f(2)
+    }`)
+	info, err := semtypes.Check(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Build(program, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Callers["id"]; len(got) != 1 || got[0] != "main" {
+		t.Fatalf("duplicate or missing callback edges: %v", got)
+	}
 }

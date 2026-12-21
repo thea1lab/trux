@@ -23,13 +23,17 @@ Use `trux verify --json main.tx` for a per-function report without generating C.
 
 The verifier tracks signed 64-bit integers, booleans, byte lengths, string literals and finite binary64 values. It checks arithmetic, bounds, branches, assertions and function calls. Float operations round separately. Possible division by zero, overflow or a nonfinite result stops the proof.
 
-**Loops and recursion.** For a short loop, Trux can check every iteration. A single counter can use an inductive `invariant` and a nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations. Bounded recursion can use earlier proven cases on small integer domains.
+**Loops and recursion.** Trux can check every iteration of a short loop. For longer loops, an inductive proof can track several scalar locals and one counter. Write an `invariant` for each fact that must survive an iteration. The counter must change unconditionally by a positive integer literal in the direction that reduces the nonnegative `decreases` measure. Trux checks entry, preservation, progress and exit. It also recognizes some counted loops, including string builder appends and integer reductions. The integer benchmark checks every transition and charges the proof budget in batches of up to 8,192 operations.
+
+Trux keeps exact counter values when the loop can fit the work budget. For longer loops, it can infer bounds for a nonnegative local counter that moves one step at a time toward a literal limit. The body can print values or assert facts about them. Trux submits the inferred bounds to the same checks as explicit invariants.
+
+On small integer domains, recursive calls can use earlier proven cases. Direct and mutually recursive functions with one `int` parameter and an `int` or `bool` result can also use a call such as `f(n - 1)`. Each call within the recursive group must decrease the original parameter by a positive literal. The verifier checks that the new value is nonnegative and all preconditions hold. Mutual induction requires direct calls. If a callback could participate in the cycle, Trux checks the possible targets and rejects unresolved recursion.
 
 **Collections and memory.** Use `requires len(values) <= 10` and `requires allBetween(values, 0, 200)` to bound a sequence and its integer elements. Both endpoints are inclusive. Float collections take float endpoints. Trux can enumerate admitted lengths with symbolic elements. It tracks selected array and slice views, returned subslices, list growth, map entries, nested rows, clones and fresh heap records. The ordinary mutation rule allows one leading mutable collection or a live, exclusive reference to an integer record with a list field. Use a separate statement or bind the call result to a local. Postconditions refer to entry values. The caller also receives the updated storage, including changes visible through its views.
 
-For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Selected deterministic pointer graphs support cyclic and shared copies. The proof follows each node once and reuses its copy for repeated references. The runtime still has to implement this model correctly.
+For several mutable arguments the proof requires disjoint local outputs and fixed collection lengths. Two returned integer lists use `result0` and `result1` in postconditions. Cloning a pointer graph preserves cycles and repeated references. The verifier also tracks fresh scalar collections in these records. A top-level conditional can update scalar fields without changing which nodes the pointers reference. Each branch starts from the same heap. The runtime still has to implement this model correctly.
 
-**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
+**Input and output.** Operations such as `io.tryReadInt`, file reads and CSV parsing can fail. Check the error and validate lengths before indexing. Directory listings have unknown lengths. Check the length before indexing or removing an entry. An inductive loop cannot assume that the length stays fixed after a removal. Creating or removing a directory can fail, and later path queries can observe independent changes. TCP writes and UDP sends can report any byte count up to the payload length. Checking the TCP write error against `nil` lets Trux use the full payload length on success. A successful write does not guarantee receipt by the peer. Trux tracks lifetimes for selected JSON and SQLite operations, including the obligation to finalize statements before closing the connection. A status contract such as `ensures result == 0 || result == 1` allows either outcome. It leaves the content of the output, the database and the reason for failure unspecified.
 
 **Servers.** Use `ensures serving(8080)` on a server entry point. Trux checks the static route table, the listening port and a zero return on normal shutdown. A route must answer once or transfer its live request to a checked GPU continuation. Middleware returns zero to continue or one after answering. A failed startup model check may return status 1 before listening. The contract permits indefinite service. It makes no promise about availability, authentication policy or network delivery.
 
@@ -37,7 +41,9 @@ For several mutable arguments the proof requires disjoint local outputs and fixe
 
 | Contract | Property checked |
 | --- | --- |
-| `scales(data, factor)` | Each active lane multiplies its own element in a named float workspace by a literal factor. |
+| `scales(data, factor)` | Each active lane multiplies its own element in a float buffer by a literal factor. |
+| `pointwise(data, (data[i] + 1.0) * 2.0)` | The kernel stores the declared expression in its own lane. The checker matches the operation order and checks each intermediate value at launch. Supported expressions use float literals, reads of `data[i]`, negation and the four arithmetic operators. |
+| `relu(data)` | A 1D kernel uses `if data[i] < 0.0 { data[i] = 0.0 }`. The launch must cover the entire initialized float buffer. |
 | `matmul(a, b, out, n)` | Each output cell is the row by column dot product of two square integer matrices. |
 | `jacobi(src, dst, width, height)` | Borders stay unchanged. Each interior cell is the truncated mean of the center and four neighbors. |
 | `rotateRGB(src, dst, width, height, stride, turns)` | A clockwise rotation by zero through three quarter turns copies all three channels per pixel. |
@@ -71,9 +77,13 @@ src=examples/projects/verified_scores/main.tx
 ./bin/trux check-proof --native "$src" "$work/proof.json"
 ```
 
-The certificate covers a smaller fragment with zero or one integer or boolean input per function. A separate checker validates the source snapshot, complete input partitions, calculations and contracts against freshly loaded typed IR. It rejects missing cases and altered conclusions. It shares the frontend with the main verifier. Certificates are additional evidence and are unavailable for most programs.
+Certificates support scalar functions with up to two `int` or `bool` parameters. A second integer parameter needs a literal inclusive range of at most 256 values in the first clause, such as `requires delta >= -2 && delta <= 2`. The checker verifies a complete partition of the first input for each allowed second value.
 
-The native check also runs generated C at two optimization levels and compares sampled results to certified predictions. A mismatch fails the command. Matching samples leave the general compiler and runtime equivalence question open.
+A separate checker validates the source snapshot, complete input partitions, calculations and contracts against freshly loaded typed IR. It replays scalar assignments and loop iterations, checking invariants and decreasing measures when present. It rejects missing cases, altered conclusions and proofs that exhaust the work limit. It shares the frontend with the main verifier. Certificates are additional evidence and are unavailable for most programs.
+
+The native check runs generated C at `-O0` and `-O2`. It checks every input in an admitted interval of up to 4,096 values. For larger intervals it checks both endpoints and the midpoint and reports how many intervals it sampled. Use `trux check-proof --exhaustive` to reject certificates that would require sampling. A mismatch fails the command. Passing these comparisons leaves general compiler and runtime equivalence open.
+
+For the `verified_scores` example above, `--native` checks 8,447 cases at each optimization level and reports 51 sampled intervals. Expect `--exhaustive` to reject this certificate because some intervals require sampling.
 
 ## A counterexample beyond the test inputs
 
@@ -200,16 +210,17 @@ Report formatting time separately within the 50 ms budget. Measure canonical inp
 
 ## Milestones and acceptance criteria
 
-The checkboxes track the full acceptance criteria, including measurements and independent validation where specified.
+These milestones describe the original design. A checked item meets the full acceptance criteria, including any required measurements. See [verification and known limits](OPEN_ISSUES.md) for current support and outstanding work.
 
 ### 1. Establish the host C11 baseline and compiler boundary
 
 - [x] Extract the shared path through `modules.Load`, `types.Check` and `ir.Build` from [compile.go](../cmd/trux/compile.go#L55). Preserve debug output, source locations and existing diagnostics. Give verification and code generation the same [typed program](../internal/ir/ir.go).
-- [ ] Before adding proof rules, compile and run the current clamp through the host C11 backend at `-O0` and `-O2`. Record the results for the signed integer extremes, `-1`, `0`, `1`, `98`, `99`, `100` and `101`. Reuse these cases for each verifier and emitter change.
-- [ ] Create `internal/verify` with a program, an explicit target list and limits as inputs. Return per-function results, source spans, failed obligations and work counters. Reject missing targets and unrecognized IR nodes. Start with test-selected targets and a fixed contract for `capScore`.
-- [ ] Add `benchmarks/verify` fixtures and a `make bench-verify` runner. Generate `cap0` through `cap999` from the example and a `main` returning zero. Keep annotated and unannotated variants. Add deep branches, sequential joins, many callers and a failing last function.
+- [x] Compile and run the clamp through the host C11 backend at `-O0` and `-O2`. Record the results for the signed integer extremes, `-1`, `0`, `1`, `98`, `99`, `100` and `101`. Reuse these cases for each verifier and emitter change.
+- [x] Check every loaded function in `internal/verify`. Report each result, source location, failure reason and work count. Reject empty programs and unsupported operations. Mandatory verification replaced the proposed selection of individual targets.
+- [x] Add the scorebook and 1,000 generated clamps to [`make bench-verify`](../benchmarks/verify/main.go). Report median and 95th percentile proof times after IR construction.
+- [ ] Extend the benchmark with deep branches, sequential joins, many callers and a failing last function. The original proposal also called for a comparison with unannotated programs, which mandatory verification rejects.
 
-I ran the unannotated scorebook helper through a temporary public wrapper with GCC 13.3.0. After formatting the fixture, both `trux run --debug` and `trux run` produced `0, 0, 0, 1, 98, 99, 100, 100, 100` for the inputs above in ascending order. A second formatting pass left the entry file unchanged. Keep this as a baseline until the automated fixture lands.
+I ran the unannotated scorebook helper through a temporary public wrapper with GCC 13.3.0. After formatting the fixture, both `trux run --debug` and `trux run` produced `0, 0, 0, 1, 98, 99, 100, 100, 100` for the inputs above in ascending order. A second formatting pass left the entry file unchanged. The [native clamp test](../cmd/trux/verify_test.go) now checks all nine cases in both builds.
 
 Exit when the runner reproduces the frontend measurements within recorded machine variance, existing tests pass and a missing or unsupported target cannot report success. Publish the exact CPU, Go version, revision, flags and raw timings.
 
@@ -248,8 +259,8 @@ func divide(a int, b int) int
 ```
 
 - [x] Model checked addition, subtraction, multiplication, negation, division and remainder using the [runtime rules](../internal/runtime/c/rt.go#L164). Use checked endpoint calculations. Include zero divisors and the minimum integer divided by or reduced modulo `-1`. Respect short-circuit evaluation.
-- [x] Follow calls and prove callees before using their contracts. Prove each precondition at the call site before using a postcondition. Require a verified body for each dependency. Reject recursive cycles until we support termination proofs. Require an unconditional entry point for a verified build.
-- [ ] Add `--verified` to [build.go](../cmd/trux/build.go). Use a recording compiler wrapper in tests. Require zero invocations for formatting errors, failed proofs, unknown results and unsupported targets. Confirm an existing output remains untouched on failure.
+- [x] Follow calls and prove callees before using their contracts. Prove each precondition at the call site before using a postcondition. Require a verified body for each dependency. Require a termination proof for recursive cycles. Require an unconditional entry point for a verified build.
+- [x] Add `--verified` to [build.go](../cmd/trux/build.go). Use a recording compiler wrapper in tests. Require zero invocations for formatting errors, failed proofs, unknown results and unsupported targets. Confirm an existing output remains untouched on failure.
 - [ ] Run the [host C11 checks](#support-host-c11-first) at both optimization levels. Compare annotated and unannotated versions of the same function. Inspect emitted C for redundant contract evaluation and for missing runtime guards. Exercise the arithmetic edge cases under the existing sanitizer suite.
 
 Exit when `divide(100, x)` fails for unrestricted `x` and passes after an early return for `x <= 0`. Add a scalar version of [`curve`](../examples/projects/scorebook/scores.tx#L76). It must catch overflow at `capScore(INT64_MAX + 1)` before the call. Compare the evaluator and compiled C on boundary values and randomized inputs, including failures.

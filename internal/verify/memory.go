@@ -66,6 +66,7 @@ func growListCap(oldLo, oldHi, need int64) (int64, int64) {
 	}
 	return lo, hi
 }
+
 type view struct {
 	*storage
 	start, end int
@@ -93,8 +94,13 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 		}
 		return *s[i].v.mem
 	case *ir.FieldExpr:
-		i := c.fieldSlot(s, x.Object)
-		m := (*s[i].v.fields)[x.Field].mem
+		var m *view
+		if c.nodeValue(s, x.Object) != nil {
+			m = c.fieldValue(s, x).mem
+		} else {
+			i := c.fieldSlot(s, x.Object)
+			m = (*s[i].v.fields)[x.Field].mem
+		}
 		if m == nil {
 			c.stop("missing list field")
 		}
@@ -201,6 +207,9 @@ func (c *checker) read(s scope, x *ir.IndexExpr) value {
 		if f, ok := x.Collection.(*ir.FieldExpr); ok {
 			idx := c.eval(s, x.Index)
 			if idx.source != 0 {
+				if c.nodeValue(s, f.Object) != nil {
+					return c.identify(v, "index", value{mem: c.fieldValue(s, f).mem}, idx)
+				}
 				return c.identify(v, "index", value{mem: (*s[c.fieldSlot(s, f.Object)].v.fields)[f.Field].mem}, idx)
 			}
 		}
