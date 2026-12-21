@@ -162,13 +162,15 @@ make verify        # full suite, including native builds and sanitizers
 make bench-verify  # measure cold proofs on the scorebook and 1,000 functions
 make bench         # CPU and CUDA examples with result checks
 make bench-runtime # elapsed time and peak memory on Linux
-make sanitize-gpu  # NVIDIA Compute Sanitizer on eight CUDA examples
+make sanitize-gpu  # NVIDIA Compute Sanitizer on nine CUDA examples
 make soak-http     # Two 60-second runs with a 256 MiB server limit
 make soak-http SOAK_FLAGS=--gpu  # Serve CPU and CUDA requests together
 make soak-http SOAK_FLAGS="--docker-client --gpu"  # Clients on a temporary Docker bridge
 ```
 
-See [verification and known limits](docs/OPEN_ISSUES.md) for resolved issues, remaining limits and test dependencies.
+See [Mandatory proof coverage](docs/VERIFICATION_STATUS.md#repeat-the-checks) for test dependencies and coverage.
+[How Trux proves correctness](https://trux.thea1lab.com/docs/internals/correctness/#remaining-limits) explains which programs the verifier can prove.
+We track [engineering work on GitHub](https://github.com/thea1lab/trux/issues).
 The [performance guide](https://trux.thea1lab.com/docs/examples/performance-gpu/) explains how to compare two builds on the same machine.
 Use `./bin/trux run --debug file.tx` to locate an out-of-bounds kernel access.
 

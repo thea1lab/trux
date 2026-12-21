@@ -2,17 +2,39 @@
 
 **All 70 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 280 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
 
-Run these commands from the repository root.
+## Repeat the checks
+
+Run these commands from the repository root. The full build inventory needs Linux, Go, a C compiler, liburing and the native dependencies listed in the [README](https://github.com/thea1lab/trux#readme). CUDA builds need `nvcc`. Running the CUDA programs also requires a compatible NVIDIA GPU.
+
+| Command | What it checks |
+| --- | --- |
+| `make verify-core` | Proof examples, seven Trux tests and a certificate for the score program. The native comparison checks 8,447 cases at both `-O0` and `-O2`, sampling 51 wide intervals. |
+| `make verify-programs` | Every entry point listed below. The command reports all failures before exiting. |
+| `./benchmarks/runtime/sanitize.sh` | 51 generated programs under AddressSanitizer and UndefinedBehaviorSanitizer. Three are HTTP servers. The harness binds them to loopback, checks responses and terminates them, so those runs omit exit-time leak checks. |
+| `make verify` | All three checks above, Go vet, compiler and runtime tests, the Go race detector for internal packages and 30 seconds of formatter fuzzing. The formatter tests check that tokens survive and formatting twice gives the same text. |
+| `make sanitize-gpu` | All nine `gpu_*.tx` examples under NVIDIA Compute Sanitizer for memory errors, leaks and uninitialized reads. The tiled matrix kernel also runs under the race and synchronization checkers. |
+| `website/update-example-outputs.sh --check` | Recorded website examples, proof failures and generated CUDA excerpts against the current compiler. |
+
+### Performance and integration checks
+
+| Command | What to compare |
+| --- | --- |
+| `make bench-verify` | Cold proof times after IR construction for 11 scorebook functions and a separate program with 1,000 clamps. |
+| `make bench` | Integer checksum and element-by-element CPU and GPU comparisons for matrix multiplication, the stencil and the CNN. |
+| `make transformer` | CPU and GPU outputs against the committed reference model. |
+| `make soak-http` | Two 60-second loopback runs with health checks and large uploads under a 256 MiB server limit. Requires a systemd user session, cgroup v2 and direct socket support. |
+| `make soak-http SOAK_FLAGS="--docker-client --gpu"` | The same two socket modes with a Docker client on a temporary bridge. Eight upload clients, 16 health clients and eight CUDA clients check the responses. |
+
+For a runtime comparison, run the first command before a change and the second afterward on the same machine. A regression over 25% fails the comparison. The harness records median elapsed time and peak resident memory for maps, CSV, loop allocations, string building and collection replacement.
 
 ```sh
-make verify-core
-make verify-programs
-./benchmarks/runtime/sanitize.sh
+make -s bench-runtime > before.json
+make -s bench-runtime BENCH_FLAGS="--baseline before.json"
 ```
 
-The first command checks the proof examples, seven Trux tests and a scalar proof certificate. It compares 8,447 native cases at both `-O0` and `-O2`, sampling 51 wide intervals. The second attempts every build and exits unsuccessfully if any entry point fails. The third runs 51 programs on Linux with AddressSanitizer and UndefinedBehaviorSanitizer. Three are HTTP servers. The harness binds them to loopback, checks responses and terminates them, so these runs omit exit-time leak checks. The full `make verify` runs all three checks, the Go test suite, vet, race tests and formatter fuzzing. Native builds need the corresponding libraries and CUDA tools. The website output check runs independently with `website/update-example-outputs.sh --check`.
+To include GPU matrix and worker timings, add `BENCH_FLAGS="--gpu"` to the first command and use `BENCH_FLAGS="--gpu --baseline before.json"` in the second.
 
-Run `make sanitize-gpu` separately on a CUDA host with Compute Sanitizer installed. It checks nine GPU examples for device memory errors, leaks and uninitialized reads. The tiled matrix kernel also runs under the race and synchronization checkers.
+The Docker client and server share one machine. The [HTTP benchmark guide](https://trux.thea1lab.com/docs/benchmarks/http/#mixed) covers separate hosts, slow uploads, delayed reads, reconnects and latency limits.
 
 ## Which programs build?
 

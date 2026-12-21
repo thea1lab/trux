@@ -3,6 +3,7 @@ title: "How Trux proves correctness"
 description: "Follow a score through the verifier, see what a unit test can miss and learn why a correct function can still fail verification."
 icon: "verified"
 weight: 150
+aliases: ["/docs/design-notes/open-issues/"]
 ---
 
 Suppose a grading function changes a score of 99 to 100. Tests for −10, 0, 50, 100 and 150 could all give the expected answers. How can Trux catch the mistake before anyone thinks to test 99?
@@ -130,20 +131,37 @@ The `decreases` clause supplies a separate argument for termination. A nonnegati
 
 The [contract guide](/docs/guide/contracts/#what-the-proof-covers) shows how several counters can work together when an inner counter resets. The implementation is in `internal/verify/loop.go` and `internal/verify/termination.go`.
 
+## Which programs can Trux prove? {#remaining-limits}
+
+When a build reports `unknown`, look at the operation where the proof stopped. Sometimes a missing precondition explains the failure. In other cases the verifier has no rule for the operation.
+
+| Operation | What the verifier needs |
+| --- | --- |
+| Loops and recursive calls | Each path must make progress. Several counters can decrease in order, but a cycle through a callback can prevent Trux from establishing which function runs next. See [loop and recursion rules](/docs/guide/contracts/#what-the-proof-covers). |
+| Shared storage | Trux must know which reads a write can change. It can follow cycles and some branches that reconnect nodes. Shared writable fields and pointers that escape a function can exceed those rules. See [borrowing limits](/docs/guide/memory/#borrowing-limits). |
+| GPU kernels | Each launch must establish the kernel's contract, including valid index ranges and any required separation between buffers. Large inputs can exhaust the work limit. See [kernel proofs](/docs/guide/gpu/#kernel-proofs). |
+| External operations | The proof must cover the documented error outcomes. A failed TCP write may have sent a prefix. A successful write establishes the byte count accepted by the local socket. Only the peer can confirm receipt. |
+
+The optional certificate checker covers a smaller set of programs. It can replay bounded scalar inputs, local integer and boolean slices, views and clones. It does not model arbitrary heap structures or external I/O. For `print`, it checks argument evaluation. A certificate alone cannot tell you what a user saw.
+
 ## Where the guarantee ends
 
 For a returning function, a proof establishes termination, safety against modeled failures and the declared postconditions for every admitted input. A server with a `serving` contract can keep running. Its proof covers obligations such as handling a request or transferring it to a continuation. A network outage can still prevent delivery.
 
-The proof assumes sufficient resources and relies on the frontend and verifier being correct. Translating the checked IR to native instructions introduces further assumptions. We use several checks for different parts of that process.
+The proof assumes sufficient resources and relies on the frontend and verifier being correct. Translating the checked IR to native instructions introduces further assumptions.
+
+## Repeat the checks
+
+Sanitizers and native comparisons cover the executions you run. Repeat them on the hardware and inputs you plan to use.
 
 | Question | How to check it |
 | --- | --- |
 | Did we specify the result users expect? | Write tests for normal cases, boundaries and past bugs. Review the contract against those expectations. |
 | Can another implementation check this proof? | For supported programs, [generate a certificate and replay it](/docs/guide/contracts/#check-a-proof-independently) with a separate interpreter. It shares the frontend. |
 | Does the compiled function agree with the proof? | `check-proof --native` compares results at two optimization levels and reports sampling. `--exhaustive` requires complete coverage of admitted inputs. |
-| Does the runtime behave correctly on real workloads? | Run the [sanitizers and integration checks](/docs/design-notes/open-issues/#repeat-the-checks) on the target hardware. |
+| Does the runtime behave correctly on real workloads? | Run the [sanitizers and integration checks](/docs/design-notes/verification-status/#repeat-the-checks) on the target hardware. |
 
-[See the current proof coverage and known limits](/docs/design-notes/verification-status/).
+[Mandatory proof coverage](/docs/design-notes/verification-status/) lists verified programs and results. Follow implementation work in [GitHub Issues](https://github.com/thea1lab/trux/issues).
 
 ## Editable diagrams
 

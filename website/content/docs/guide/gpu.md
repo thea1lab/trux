@@ -25,6 +25,11 @@ The program compares 250,000 output cells. Check for `mismatches 0` before compa
 
 Every kernel needs an operation contract and every launch must establish its assumptions. [Supported operations](/docs/guide/contracts/#what-the-proof-covers) include matrix multiplication, Jacobi steps, image rotation, convolution, pointwise scaling, RBF scores, dense layers and causal attention. The lower-level runtime checks described below provide additional diagnostics. Snippets that illustrate other kernels describe syntax only.
 
+A successful proof can still leave runtime checks in the kernel. For a gather, the verifier can prove that
+every uploaded key is valid while the GPU still checks each indirect read. For [sparse tensors](/docs/stdlib/tensor/#sparse-inputs),
+the verifier can skip implicit zeros in zero-preserving operations. A large gather can still use up the proof budget
+because the checker visits each output lane.
+
 ## The shape of a GPU program
 
 Every GPU program follows the same four steps:
@@ -175,6 +180,14 @@ Give each thread its own output element, or use atomics for shared updates.
 Trux checks for conflicting accesses even when two buffer arguments start
 at different offsets in the same allocation.
 
+### When Trux can skip per-access checks
+
+For a row loop such as `dst[i * width + j]`, Trux checks that each thread stays in its own row.
+It also recognizes reflected columns such as `width - 1 - j` and the two transformer softmax loops.
+The host checks row capacity and overlap between writable ranges and the other buffers before taking the optimized path.
+If the compiler cannot establish disjoint rows or a launch guard fails, the runtime keeps bounds checks and race tracking.
+[GPU design](/docs/design-notes/gpu/#bounds-checks-compiler-proofs-and-runtime-race-detection) describes the guards.
+
 **Related:** [Launches](#launches), [Checked integer arithmetic](/docs/guide/operators/#checked-integer-arithmetic).
 
 ## Device buffers {#device-buffers}
@@ -251,7 +264,9 @@ passes ownership to the caller.
 
 An aggregate such as a struct can keep its buffers alive. Trux checks for handles in nested fields, collections
 and pointers. If the loop keeps the aggregate local, Trux can release its buffers after each iteration.
-For a conditional, both arms must keep the handles local. Otherwise an enclosing call retains them. Reuse buffers in long loops or call `gpu.free` after their last use.
+For a conditional, both arms must keep the handles local. If a handle might escape, the nearest enclosing call
+that cannot pass it on retains the buffer. Reuse buffers in long loops or call `gpu.free` after their last use.
+Freeing the allocation invalidates every view, even if a later allocation reuses the same device address.
 
 **When you don't need it.** Host-only programs never need buffers. Inside a multi-step GPU algorithm, don't copy back
 after every step; copy once at the end.
@@ -426,6 +441,7 @@ Launches on the same stream also run in order, so the next kernel can read the p
 
 `gpu.finish` copies borrowed float results back to their host mirrors. It skips the copy for a fully uploaded input
 when every kernel uses it read-only. A write through any alias keeps the copy, so in-place results reach `gpu.ready`.
+Read the completed request's workspace in its continuation. A different request cannot claim that result.
 
 A request handler copies the input into the borrowed workspace, launches, then calls `gpu.finish(request, continuation)`. The continuation is `func(request int) int`. The worker goes back to the `io_uring` loop while the kernel runs, so other sockets on that worker still accept and receive. One request is in flight per worker. The continuation runs when the kernel finishes, reads `gpu.ready`, and sends the response. `examples/projects/digits_server` is the handwritten-digits SVM on that path. `benchmarks/digits` times it (`make bench-digits` on Linux with liburing and CUDA). The measured run is on the [HTTP + GPU](/docs/benchmarks/http-gpu/) page.
 

@@ -231,7 +231,7 @@ Report formatting time separately within the 50 ms budget. Measure canonical inp
 
 ## Milestones and acceptance criteria
 
-These milestones describe the original design. A checked item meets the full acceptance criteria, including any required measurements. See [verification and known limits](OPEN_ISSUES.md) for current support and outstanding work.
+These milestones describe the original design. A checked item meets the full acceptance criteria, including any required measurements. See [Mandatory proof coverage](VERIFICATION_STATUS.md) for current results and [GitHub Issues](https://github.com/thea1lab/trux/issues) for ongoing work.
 
 ### 1. Establish the host C11 baseline and compiler boundary
 

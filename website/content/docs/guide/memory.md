@@ -88,6 +88,17 @@ can leave a field borrowed, Trux rejects a later mutation. Once a writable point
 rejects assignments that would let the pointer change a borrowed collection. A pointer to `b.mine` still lets you
 assign a borrowed list to `b.borrowed` because the two fields have separate storage.
 
+### Shared fields and cycles
+
+A deep clone preserves cycles and repeated references within the copy. If two pointers in the original reach the same node,
+their copies reach the same cloned node. A write to that node must also be visible through a slice taken from one of its
+integer collections before the write.
+
+Trux can check some branches that reconnect local nodes by following each possible graph through the rest of the function.
+It can lose track of ownership when several fields share a writable collection or a pointer outlives the local graph.
+If the data should be independent, use `clone`. If the sharing is intentional, keep the mutation in one place so the
+verifier can follow it.
+
 ## Pointers to locals {#pointers-to-locals}
 
 A pointer to a local variable or one of its fields stays valid after the block ends.
@@ -121,6 +132,13 @@ A variable declared in the loop initializer is shared across iterations.
   is constructed directly in the caller's result arena when safe, or copied into it during `return`.
 - You can return **`&x`** for a local variable. Trux copies the value of `x` into the caller's result arena before
   the function returns. The caller gets a pointer to that copy. You can also return `new(T)` or `&StructLiteral{...}`.
+
+### When a slice needs a copy
+
+Returning a full view such as `out[0:len(out)]` can avoid a copy when the caller already owns the result storage.
+A fresh numeric slice can also use less memory. For `make([]int, 100)[10:13]`, only three zeroed elements are needed.
+With local bounds `[lo:hi]`, Trux checks the original range against 100 before allocating `hi - lo` elements.
+Existing aliases, indirect stores or bounds with side effects can require the original allocation or a copy.
 
 **Related:** [Returning structs and collections](/docs/guide/functions/#returning-collections).
 
@@ -179,6 +197,9 @@ per function that allocates, released on return, and a **result arena** (`trux_r
 where returned values are constructed or copied. Lists and maps are heap-backed handles freed when their owning arena is
 reset or released, and each list or map records its owning arena. Reusable frame chunks are pooled per context up to a
 bounded size cap so one-off large allocations are returned to the OS instead of staying retained.
+
+The compiler skips the frame arena when a function needs no temporary storage. For example, `borrowedMiddle` in
+`examples/ownership_clone.tx` returns a view into the caller's slice without creating a frame arena.
 
 When you store a dynamic value into a `mut` list or `mut` map, Trux allocates or copies it into that destination
 collection's owning arena so it is released when the collection's owner finishes. When you store a dynamic value through
