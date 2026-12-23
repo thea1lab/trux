@@ -278,12 +278,14 @@ func (c *checker) writeGraphCell(s scope, obj *node, f *ir.FieldExpr, t *ir.Inde
 	}
 	c.charge(len(s) + len(m.cells) + len(*obj.content.fields))
 	next := *m.storage
+	next.stores = nil
 	next.cells = maps.Clone(m.cells)
 	next.cells[index] = rhs
 	for i, b := range s {
 		if old := b.v.mem; old != nil && old.fieldSource == m.storage {
 			version := *old.storage
 			version.fieldSource = &next
+			version.stores = nil
 			version.cells = next.cells
 			s[i].v.mem = &view{&version, old.start, old.end}
 		}

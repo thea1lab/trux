@@ -158,7 +158,7 @@ func (c *checker) builderResult(s scope, x *ir.StringsCallExpr) value {
 		if hi < math.MaxInt64 {
 			hi++
 		}
-		return value{lo: 0, hi: hi, dynamic: &dynamicList{ast.StringType}, listHandle: true}
+		return value{lo: 0, hi: hi, dynamic: &dynamicList{element: ast.StringType}, listHandle: true}
 	default:
 		c.stop("unsupported strings operation")
 		return value{}

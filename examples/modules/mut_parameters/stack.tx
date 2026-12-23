@@ -1,7 +1,6 @@
 package stack
 
 pub func push(mut xs list[int], value int) int
-  requires len(xs) <= 32
   ensures result == len(xs) + 1
 {
   append(xs, value)
@@ -17,7 +16,6 @@ pub func setMiddle(mut xs [3]int, value int) int
 
 pub func setFirst(mut xs []int, value int) int
   requires len(xs) >= 1
-  requires len(xs) <= 32
   ensures result == value
 {
   xs[0] = value

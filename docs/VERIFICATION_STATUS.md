@@ -1,6 +1,6 @@
 # Mandatory proof coverage
 
-**All 70 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 280 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
+**All 71 example and benchmark entry points build with mandatory verification.** This count includes the programs with HTTP, SQLite and CUDA dependencies. It excludes intentional errors and counts each entry point once. Across these builds, `trux verify --json` reports 287 distinct source declarations proven, with zero unchecked. That includes imports and unused helpers.
 
 ## Repeat the checks
 
@@ -40,7 +40,7 @@ The Docker client and server share one machine. The [HTTP benchmark guide](https
 
 | Location | Passing entry points |
 | --- | --- |
-| `examples/` | `arithmetic`, `assertions`, `callbacks`, `collections`, `control_flow`, `else_if`, `fibonacci`, `generic`, `gpu_device`, `gpu_gather`, `gpu_histogram`, `gpu_matrix_multiply`, `gpu_reductions`, `gpu_streams`, `gpu_tensor`, `gpu_tiled`, `gpu_views`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `methods`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings`, `try` |
+| `examples/` | `arithmetic`, `assertions`, `callbacks`, `collections`, `control_flow`, `else_if`, `fibonacci`, `generic`, `gpu_device`, `gpu_gather`, `gpu_histogram`, `gpu_matrix_multiply`, `gpu_reductions`, `gpu_streams`, `gpu_tensor`, `gpu_tiled`, `gpu_views`, `greet`, `hello`, `jagged_lists`, `json_parsing`, `loops`, `matrix_multiply_2x2`, `methods`, `mut_parameters`, `nested_slices`, `ownership_clone`, `performance_cnn`, `performance_integer`, `performance_stencil`, `primitives`, `range`, `return_paths`, `sqlite_database`, `strings`, `try`, `verified_index` |
 | `examples/greeting/` | `main.tx` and the separate greeting test |
 | `examples/modules/` | `basic`, `mut_parameters`, `private_names`, `same_package_math`, `transitive` |
 | `examples/projects/` | `csv_quoting`, `csv_roster`, `digits_server`, `file_notes`, `gradebook`, `http_multi_file`, `http_server`, `interactive_counter`, `io_basics`, both `mnist_mlp` programs, `native_stats`, `rotate_image`, `scorebook`, `shakespeare_server`, `tiny_transformer`, `verified_loops`, `verified_scores` |
@@ -48,9 +48,9 @@ The Docker client and server share one machine. The [HTTP benchmark guide](https
 | `benchmarks/http/` | `mixed`, `server` |
 | `benchmarks/runtime/` | `loop_field`, `map_churn`, `mut_replace`, `nested_lifetimes`, `ownership`, `read_csv`, `string_builder` |
 
-The examples use explicit domains. Arithmetic helpers use bounded operands. Recursive Fibonacci accepts 0 through 92. The scorebook accepts up to ten scores in the range 0 through 200 and curve adjustments from −200 to 200. The jagged-list example accepts rows with up to ten elements from 0 through 100. These limits affect callers. Verify them against your requirements before reusing a function.
+The examples use explicit domains. Arithmetic helpers use bounded operands. Recursive Fibonacci accepts 0 through 92. The scorebook accepts up to ten scores in the range 0 through 200 and curve adjustments from −200 to 200. In `jagged_lists.tx`, the `summarize` function accepts rows with up to ten elements from 0 through 100. In `verified_index.tx`, `setJagged` checks both indices without requiring an upper bound on the number of rows or the length of a row. These limits affect callers. Verify them against your requirements before reusing a function.
 
-The mutable examples bound collection lengths, use a live queue reference, and saturate counters at the largest integer. The 2×2 matrix example limits each input cell to ±1,000,000. The integer benchmark fixes the workload at 12 rounds of one million iterations. Image rotation checks the bundled 1280×720 dimensions. Update these contracts and checks when changing the workloads.
+The mutable list and slice examples verify without a declared maximum length. The map and queue examples still bound collection lengths. The 2×2 matrix example limits each input cell to ±1,000,000. The integer benchmark fixes the workload at 12 rounds of one million iterations. Image rotation checks the bundled 1280×720 dimensions. Update these contracts and checks when changing the workloads.
 
 ## What do the inference proofs cover?
 

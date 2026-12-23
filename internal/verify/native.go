@@ -49,7 +49,7 @@ func (c *checker) nativeBackedge(before, after scope) {
 		if b.v.dynamic != nil && (b.v.dynamic != after[i].v.dynamic || b.v.lo != after[i].v.lo || b.v.hi != after[i].v.hi) {
 			c.stop("list length changed across loop backedge")
 		}
-		if b.v.builder != after[i].v.builder || b.v.grid != after[i].v.grid || b.v.pending != after[i].v.pending || b.v.mem != after[i].v.mem || b.v.rows != after[i].v.rows || b.v.fields != after[i].v.fields {
+		if b.v.stores != after[i].v.stores || b.v.builder != after[i].v.builder || b.v.grid != after[i].v.grid || b.v.pending != after[i].v.pending || b.v.mem != after[i].v.mem || b.v.rows != after[i].v.rows || b.v.fields != after[i].v.fields {
 			c.stop("storage changed across loop backedge")
 		}
 		if b.v.native != nil && b.v.hi != after[i].v.hi {

@@ -19,6 +19,81 @@ Every loaded function needs a proven postcondition, including unused helpers, im
 
 Use `trux verify --json main.tx` for a per-function report without generating C. A successful build replaces the executable only after compilation succeeds.
 
+## Verify a collection index
+
+You can prove indexed reads and writes on a list or slice of scalar values without declaring a maximum length. The caller must prove both bounds because Trux uses signed indices. The postcondition checks that the function returns the element at that index.
+
+```trux
+func at(values list[int], i int) int
+  requires i >= 0 && i < len(values)
+  ensures result == values[i]
+{
+  return values[i]
+}
+```
+
+If the caller accepts any integer, it can return early when `i < 0` or `i >= len(values)`. On the remaining path Trux can prove the call to `at`. A check against another list's length does not establish this bound. After removing an element, check the index against the new length.
+
+For a mutable parameter, the postcondition refers to the collection on entry. In `replace`, the postcondition checks the value we return. The assertion checks the new value in the list.
+
+```trux
+func replace(mut values list[int], i int, next int) int
+  requires i >= 0 && i < len(values)
+  ensures result == values[i]
+{
+  let previous = values[i]
+  values[i] = next
+  assert(values[i] == next, "stored value")
+  return previous
+}
+```
+
+Use one leading `mut` parameter. An indexed write preserves the length. For `pop`, prove the list is nonempty. For `remove`, prove the index is valid. When a function appends, Trux also checks growth with the caller's storage. The verifier models list storage up to 2³⁰ elements, so an external list of unknown size may need a guard before it can grow.
+
+A fixed-size array can also take an index that the caller chooses at runtime. Trux checks the write for every valid index. If we read `xs[i]` again, we get the value we just stored. A later write to `xs[j]` can change that result unless we can prove the indices are different.
+
+```trux
+func set(mut xs [5]int, i int, value int) int
+  requires i >= 0 && i < len(xs)
+  ensures result == value
+{
+  xs[i] = value
+  return xs[i]
+}
+```
+
+For a nested array, prove each index in order. In a `[2][3]int` grid, the valid rows are 0 and 1. The valid columns are 0, 1 and 2. The first clause makes it safe to evaluate `len(grid[row])` in the second clause.
+
+```trux
+func setCell(mut grid [2][3]int, row int, col int, value int) int
+  requires row >= 0 && row < len(grid)
+  requires col >= 0 && col < len(grid[row])
+  ensures result == value
+{
+  grid[row][col] = value
+  return grid[row][col]
+}
+```
+
+Trux tracks the coordinates together. A later write to `grid[row][0]` leaves `grid[row][1]` unchanged, even when the row is unknown. If a live view can refer to a row being changed, the verifier can reject the write. These rules cover fixed arrays with scalar elements.
+
+In a jagged collection, each row has its own length. Check the column against `len(rows[row])`. With row lengths 1, 2 and 0, column 1 is valid only in the second row. The empty row has no valid column.
+
+```trux
+func setJagged(mut rows list[list[int]], row int, col int, value int) int
+  requires row >= 0 && row < len(rows)
+  requires col >= 0 && col < len(rows[row])
+  ensures result == value
+{
+  rows[row][col] = value
+  return rows[row][col]
+}
+```
+
+The same checks work for `[][]int`, `list[[]int]` and `[]list[int]`. Neither dimension needs a fixed upper bound. Writing a cell preserves the row length. After replacing a row, check its length again. Use independent rows because a write through a shared list or live row view can prevent a proof.
+
+Run `./bin/trux verify examples/verified_index.tx` to check the [complete example](../examples/verified_index.tx). Change the upper bound to `i <= len(values)` and the proof fails because `values[len(values)]` is past the end.
+
 ## What the proof depends on
 
 The verifier tracks signed 64-bit integers, booleans, byte lengths, string literals and finite binary64 values. It checks arithmetic, bounds, branches, assertions and function calls. Float operations round separately. Possible division by zero, overflow or a nonfinite result stops the proof.

@@ -94,12 +94,19 @@ func (c *checker) statementValue(s scope, e ir.Expr) value {
 		c.stop("cannot modify borrowed input")
 	}
 	old := s[slot].v
+	if (fixedMatrix(target.Type()) || jagged(target.Type())) && old.rows != nil {
+		c.exclusiveMatrix(s, slot, nil)
+	}
 	for i, p := range f.Params {
 		a := x.Args[i]
 		if i == 0 {
 			a = target
 		}
-		args[i] = binding{p.Name, c.eval(s, a)}
+		if i == 0 && old.dynamic != nil && a == root {
+			args[i] = binding{p.Name, old}
+		} else {
+			args[i] = binding{p.Name, c.eval(s, a)}
+		}
 		_, args[i].v.listHandle = p.Type.(*ast.ListType)
 	}
 	if old.mem != nil && old.mem.borrowed {
@@ -184,10 +191,17 @@ func (c *checker) referenceInputs() bool {
 	if !effectful(c.fn) {
 		return false
 	}
+	base := c.fn.Params[0]
+	if elem, ok := ast.ElementType(base.Type); ok {
+		// Only whole-slice replacement needs a bounded table of opaque
+		// rows. Cell writes use the same proof with or without a bound.
+		if _, list := base.Type.(*ast.ListType); !list || !intSlice(elem) || !replacesRow(c.fn.Body, base.Name) {
+			return false
+		}
+	}
 	if c.fn.ReturnType != ast.IntType {
 		c.stop("expected scalar result for mutation")
 	}
-	base := c.fn.Params[0]
 	for _, p := range c.fn.Params[1:] {
 		if p.Mutable || p.Type != ast.IntType && p.Type != ast.StringType && p.Type != ast.BoolType {
 			c.stop("expected one mutable argument and scalar inputs")
@@ -264,6 +278,7 @@ func (c *checker) referenceInputs() bool {
 				rows[i] = view{&storage{borrowed: true}, 0, 0}
 			}
 			v.rows = &rows
+			v.shape = newShape()
 		} else if sig == nil {
 			elem := base.Type.(*ast.MapType).Value
 			if intSlice(elem) {

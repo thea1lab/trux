@@ -1,0 +1,82 @@
+package main
+
+func at(values list[int], i int) int
+  requires i >= 0 && i < len(values)
+  ensures result == values[i]
+{
+  return values[i]
+}
+
+func atOrZero(values list[int], i int) int
+  ensures (i >= 0 && i < len(values)) || result == 0
+  ensures i < 0 || i >= len(values) || result == values[i]
+{
+  if i < 0 {
+    return 0
+  }
+  if i >= len(values) {
+    return 0
+  }
+  return at(values, i)
+}
+
+func replace(mut values list[int], i int, next int) int
+  requires i >= 0 && i < len(values)
+  ensures result == values[i]
+{
+  let previous = values[i]
+  values[i] = next
+  assert(values[i] == next, "stored value")
+  return previous
+}
+
+func set(mut xs [5]int, i int, value int) int
+  requires i >= 0 && i < len(xs)
+  ensures result == value
+{
+  xs[i] = value
+  return xs[i]
+}
+
+func setCell(mut grid [2][3]int, row int, col int, value int) int
+  requires row >= 0 && row < len(grid)
+  requires col >= 0 && col < len(grid[row])
+  ensures result == value
+{
+  grid[row][col] = value
+  return grid[row][col]
+}
+
+func setJagged(mut rows list[list[int]], row int, col int, value int) int
+  requires row >= 0 && row < len(rows)
+  requires col >= 0 && col < len(rows[row])
+  ensures result == value
+{
+  rows[row][col] = value
+  return rows[row][col]
+}
+
+func main() int
+  ensures result == 0
+{
+  let values = list[int]{10, 20, 30}
+  assert(at(values, 0) == 10, "first")
+  assert(at(values, len(values) - 1) == 30, "last")
+  assert(atOrZero(values, -1) == 0, "negative index")
+  assert(atOrZero(values, len(values)) == 0, "past the end")
+  assert(atOrZero(list[int]{}, 0) == 0, "empty list")
+  let old = replace(values, 1, 42)
+  assert(old == 20 && values[1] == 42, "replacement")
+  let xs = [5]int{1, 2, 3, 4, 5}
+  let middle = xs[1:4]
+  let stored = set(xs, 2, 99)
+  assert(stored == 99 && middle[1] == 99, "array write through a view")
+  let grid = [2][3]int{[3]int{1, 2, 3}, [3]int{4, 5, 6}}
+  let cell = setCell(grid, 1, 2, 99)
+  assert(cell == 99 && grid[1][2] == 99 && grid[0][2] == 3, "matrix write")
+  let rows = list[list[int]]{list[int]{1}, list[int]{2, 3}, list[int]{}}
+  let updated = setJagged(rows, 1, 1, 42)
+  assert(updated == 42 && rows[1][1] == 42, "jagged write")
+  assert(rows[0][0] == 1 && rows[1][0] == 2 && len(rows[2]) == 0, "other cells")
+  return 0
+}

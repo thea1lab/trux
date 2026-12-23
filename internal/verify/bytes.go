@@ -96,7 +96,7 @@ func (c *checker) bytesMutate(s scope, b *ir.BytesCallExpr) bool {
 		c.stop("cannot modify borrowed byte buffer")
 	}
 	if s[slot].v.dynamic != nil {
-		s[slot].v.netValue = nil
+		c.changeDynamic(s, slot)
 		if exact {
 			n := int64(len(addCells))
 			if s[slot].v.lo <= math.MaxInt64-n {
@@ -153,7 +153,7 @@ func (c *checker) bytesMutate(s scope, b *ir.BytesCallExpr) bool {
 		c.stop("symbolic byte buffer growth with aliases")
 	}
 	s[slot].v = value{
-		dynamic: &dynamicList{ast.Uint8Type},
+		dynamic: &dynamicList{element: ast.Uint8Type},
 		lo:      int64(m.end) + minAdd,
 		hi:      math.MaxInt64,
 	}
@@ -203,7 +203,7 @@ func (c *checker) bytesExpr(s scope, b *ir.BytesCallExpr) value {
 			m := view{storage: &storage{cells: cells, capLo: n, capHi: n}, start: 0, end: len(sv.text)}
 			return value{mem: &m, listHandle: true}
 		}
-		return value{dynamic: &dynamicList{ast.Uint8Type}, lo: max(sv.lo, 0), hi: sv.hi}
+		return value{dynamic: &dynamicList{element: ast.Uint8Type}, lo: max(sv.lo, 0), hi: sv.hi}
 	case types.BytesCallToString, types.BytesCallHexEncode, types.BytesCallBase64Encode, types.BytesCallBase64URLEncode:
 		c.inspectBytesArg(s, b.Args[0])
 		return c.domain(ast.StringType, 0)

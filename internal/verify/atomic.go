@@ -133,6 +133,7 @@ func (c *checker) downloadCells(s scope, src value, target ir.Expr) {
 	n := dst.end - dst.start
 	c.charge(len(dst.cells) + min(n, len(from.cells)) + len(s))
 	next := *dst.storage
+	next.stores = nil
 	next.cells = maps.Clone(dst.cells)
 	if n <= len(from.cells) {
 		for i := 0; i < n; i++ {

@@ -41,6 +41,7 @@ Here is a complete CPU program you can save as `main.tx`.
 - Use `for` for loops. Use ordinary functions for operations on structs. See the [language guide](/docs/guide/) and [current limitations](/docs/faq/).
 - Import built-in packages by name, such as `import "io"`. Import [source files](/docs/guide/modules/) by path relative to the importing file, such as `import "greeting.tx"`. Use the declared package name to call its `pub` functions.
 - Collection parameters are borrowed by default. Use `mut` to change the caller's collection or `clone` for a private copy. See [ownership](/docs/guide/memory/).
+- [Prove index bounds](/docs/guide/contracts/#verify-a-collection-index) with `i >= 0 && i < len(xs)`. For `rows[r][c]`, check `r` first, then check `c` against `len(rows[r])`.
 - Check returned errors against `nil` before using the result. See [error handling](/docs/guide/errors/).
 
 ## Choose an implementation

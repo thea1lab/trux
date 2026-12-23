@@ -18,6 +18,11 @@ type value struct {
 	builder, byteCount  *value
 	netKind             string
 	dynamic, rangeOf    *dynamicList
+	stores              *indexedStore
+	symbolicList        bool         // generic mutable list, rechecked at each actual call
+	lengthOf            *dynamicList // exact length of this sequence version
+	atOrPast            *dynamicList // integer >= this version's length
+	shape               *rowShape
 	rows                *[]view
 	mem                 *view
 	dict                *dictionary
@@ -65,6 +70,12 @@ func compare(op string, a, b value) value {
 	case ">=":
 		return compare("<=", b, a)
 	case "<":
+		if a.rangeOf != nil && a.rangeOf == b.lengthOf {
+			return truth(true)
+		}
+		if b.lengthOf != nil && b.lengthOf == a.atOrPast || a.lengthOf != nil && a.lengthOf == b.rangeOf {
+			return truth(false)
+		}
 		if a.same(b) || a.lo >= b.hi {
 			return truth(false)
 		}
@@ -80,6 +91,9 @@ func compare(op string, a, b value) value {
 func negate(a value) value { return value{lo: 1 - a.hi, hi: 1 - a.lo} }
 
 func extrema(op string, a, b value) value {
+	// Clipping can change both the index and the length it was compared to.
+	a.rangeOf, a.lengthOf, a.atOrPast = nil, nil, nil
+	b.rangeOf, b.lengthOf, b.atOrPast = nil, nil, nil
 	// Clipping a nonzero value to a zero bound can introduce zero.
 	a.excludesZero = false
 	b.excludesZero = false

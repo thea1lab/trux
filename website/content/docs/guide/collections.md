@@ -33,6 +33,8 @@ xs[1] = 9
 print(len(xs), " ", xs[0], " ", xs[1])   // 3 1 9
 ```
 
+When the caller chooses the index, use `requires i >= 0 && i < len(xs)` to [prove the write is in bounds](/docs/guide/contracts/#verify-a-collection-index). A `mut` array parameter lets the function update an element while the length stays fixed.
+
 **Common mistakes.** A literal with the wrong number of elements:
 
 {{< include "examples/errors/collections_array_length.tx" "trux" >}}
@@ -182,10 +184,14 @@ let m [2][2]int = [2][2]int{[2]int{1, 2}, [2]int{3, 4}}
 print(m[1][0])   // 3
 ```
 
+When both indices come from the caller, [prove the row and column bounds](/docs/guide/contracts/#verify-a-collection-index) before writing `m[row][col]`. Check the row first because `len(m[row])` already indexes the outer array.
+
 {{% /tab %}}
 {{% tab tabName="Jagged lists" %}}
 
 {{< include "examples/jagged_lists.tx" "trux" >}}
+
+Before writing `rows[r][c]`, [prove both bounds](/docs/guide/contracts/#verify-a-collection-index). First check `r >= 0 && r < len(rows)`, then check `c >= 0 && c < len(rows[r])`. A neighboring row can be longer or shorter.
 
 {{% /tab %}}
 {{% tab tabName="Slices of slices" %}}
@@ -200,11 +206,11 @@ print(m[1][0])   // 3
 
 ## Bounds checks {#bounds-checks}
 
-**What it is.** Every array, slice, list, and string index or slice expression is checked at run time.
+Trux checks bounds during verification and at runtime. If the verifier cannot prove that an index is valid, the build stops before C generation.
 
-**Why.** An out-of-range access in C reads or overwrites unrelated memory. In Trux it stops the program at once.
+An index must satisfy `i >= 0 && i < len(values)`. Put that condition in a [function contract](/docs/guide/contracts/#verify-a-collection-index) when callers must supply a valid index. If the function accepts any integer, handle invalid indices first. Here, `atOrZero` returns zero for a negative index, an index past the last element, or an empty list.
 
-**How to use it.** Nothing to write. Keep indexes below `len(xs)`.
+{{< include "examples/verified_index.tx:3:21" "trux" >}}
 
 **Common mistakes.**
 

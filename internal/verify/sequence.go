@@ -15,6 +15,10 @@ func collectionType(t ast.Type) bool {
 	return sequence || dict
 }
 
+func scalarElement(elem ast.Type) bool {
+	return ast.IsNumericType(elem) || elem == ast.BoolType || elem == ast.StringType
+}
+
 // Enumerate lengths, keeping each element symbolic. Only an unconditional
 // upper bound from a top-level requires clause may restrict the search.
 func (c *checker) sequenceInputs() bool {
@@ -32,7 +36,11 @@ func (c *checker) sequenceInputs() bool {
 	}
 	param := c.fn.Params[index]
 	elem, _ := ast.ElementType(param.Type)
-	if elem != ast.StringType && elem != ast.FloatType && elem != ast.Float32Type && elem != ast.IntType && elem != ast.Int32Type && elem != ast.Uint8Type && elem != ast.Uint32Type && elem != ast.BoolType {
+	if jagged(param.Type) {
+		c.symbolicSequence(index, elem)
+		return true
+	}
+	if !fixedMatrix(param.Type) && !scalarElement(elem) {
 		c.stop("unsupported input elements")
 	}
 	low, high := 0, -1
@@ -57,6 +65,12 @@ func (c *checker) sequenceInputs() bool {
 				}
 			}
 		}
+		// Enumerating 0..high costs at least high*(high+1)/2 cells.
+		// Use division so even a maximum int bound cannot overflow.
+		if high < 0 || high > 0 && high/2 > c.limit/high {
+			c.symbolicSequence(index, elem)
+			return true
+		}
 	}
 	if high < 0 || high > c.limit {
 		c.stop("expected bounded collection length (requires len(input) <= N)")
@@ -71,6 +85,10 @@ func (c *checker) sequenceInputs() bool {
 			}
 			if i != index {
 				env = append(env, binding{p.Name, c.domain(p.Type, i+1)})
+				continue
+			}
+			if fixedMatrix(p.Type) {
+				env = append(env, binding{p.Name, c.matrixDomain(p.Type.(*ast.ArrayType))})
 				continue
 			}
 			cells := make(map[int]value, n)
@@ -114,6 +132,70 @@ func (c *checker) sequenceInputs() bool {
 		c.stop("no satisfiable collection domain established")
 	}
 	return true
+}
+
+// For a sequence without a small bound, quantify over the length and identify elements
+// on demand. No allocation or iteration depends on the caller's length.
+func (c *checker) symbolicSequence(index int, elem ast.Type) {
+	env := make(scope, len(c.fn.Params))
+	for i, p := range c.fn.Params {
+		c.charge(1)
+		if p.Mutable && (i != 0 || i != index) {
+			c.stop("expected one leading mutable collection")
+		}
+		if i == index {
+			v := c.unknownList(elem)
+			if jagged(p.Type) {
+				v.shape = newShape()
+			} else if _, list := p.Type.(*ast.ListType); list && p.Mutable {
+				// Cover the verifier's full list domain. Actual callers specialize
+				// the body with their own storage and must still prove growth fits.
+				v.hi = 1 << 30
+				v.symbolicList = true
+			}
+			env[i] = binding{p.Name, v}
+		} else {
+			env[i] = binding{p.Name, c.domain(p.Type, i+1)}
+		}
+	}
+	for _, cl := range c.fn.Contracts {
+		c.Pos = cl.Pos
+		if cl.Kind == "requires" && !c.assume(env, cl.Condition, true) {
+			c.stop("no satisfiable collection domain established")
+		}
+	}
+	// Check an independent witness without relying on the assumed relation.
+	witness := slices.Clone(env)
+	for i, b := range witness {
+		if c.fn.Params[i].Type == ast.IntType {
+			witness[i].v = point(b.v.lo)
+			if b.v.rangeOf == env[index].v.dynamic {
+				witness[index].v.lo = max(witness[index].v.lo, b.v.lo+1)
+			}
+		}
+	}
+	if witness[index].v.lo > witness[index].v.hi {
+		c.stop("no satisfiable collection domain established")
+	}
+	witness[index].v.hi = witness[index].v.lo
+	if env[index].v.shape != nil {
+		// Rebuild row constraints with the witness indices. Distinct index
+		// parameters can now select the same row.
+		witness[index].v.shape = newShape()
+		for _, cl := range c.fn.Contracts {
+			if cl.Kind == "requires" && !c.assume(witness, cl.Condition, true) {
+				c.stop("no satisfiable jagged domain established")
+			}
+		}
+	}
+	for _, cl := range c.fn.Contracts {
+		if cl.Kind == "requires" && c.eval(witness, cl.Condition).lo != 1 {
+			c.stop("no satisfiable collection domain established")
+		}
+	}
+	if c.execute(env) {
+		c.stop("missing return")
+	}
 }
 
 func (c *checker) allBetween(s scope, x *ir.CallExpr) value {
@@ -191,13 +273,18 @@ func (c *checker) grow(s scope, t *ir.AppendStmt) {
 		return
 	}
 	if i := dynamicSlot(s, t.List); i >= 0 {
-		c.eval(s, t.Value)
-		if s[i].v.hi >= 1<<30 {
+		item := c.eval(s, t.Value)
+		old := s[i].v
+		// In the generic proof the upper endpoint may include a full
+		// list. Every actual call replays the append with its own storage.
+		if old.lo >= 1<<30 || !old.symbolicList && old.hi >= 1<<30 {
 			c.stop("unproved list growth")
 		}
-		s[i].v.netValue = nil
-		s[i].v.lo++
-		s[i].v.hi++
+		c.resizeDynamic(s, i, "+")
+		list := &s[i].v
+		list.dynamic.appendedTo = &old
+		last := c.math(s, "-", c.dynamicLength(*list), point(1))
+		list.stores = &indexedStore{index: last, item: item}
 		return
 	}
 	if x, ok := t.List.(*ir.FieldExpr); ok {
@@ -288,13 +375,13 @@ func (c *checker) removeList(s scope, x *ir.ListRemoveExpr) value {
 	}
 	idx := c.eval(s, x.Index)
 	if i := dynamicSlot(s, x.List); i >= 0 {
-		if idx.lo < 0 || idx.hi >= s[i].v.lo {
+		idx = c.dynamicIndex(s, s[i].v, idx)
+		if !s[i].v.containsIndex(idx) {
 			c.stop("cannot prove remove index within list bounds")
 		}
-		s[i].v.netValue = nil
-		s[i].v.lo--
-		s[i].v.hi--
-		return c.domain(x.Type(), 0)
+		removed := c.dynamicElement(s[i].v, idx)
+		c.resizeDynamic(s, i, "-")
+		return removed
 	}
 	m := c.collection(s, x.List)
 	if m.borrowed || m.start != 0 {
@@ -363,10 +450,17 @@ func (c *checker) popList(s scope, x *ir.PopExpr) value {
 		if s[i].v.lo < 1 {
 			c.stop("cannot prove list is non-empty for pop")
 		}
-		s[i].v.netValue = nil
-		s[i].v.lo--
-		s[i].v.hi--
-		return c.domain(x.Type(), 0)
+		last := c.math(s, "-", c.dynamicLength(s[i].v), point(1))
+		old := s[i].v
+		removed := c.dynamicElement(old, last)
+		c.resizeDynamic(s, i, "-")
+		// Popping an untouched append restores the exact prefix, including
+		// its original length identity. A later write rules out this shortcut.
+		if prior := old.dynamic.appendedTo; prior != nil && old.stores.previous == nil {
+			s[i].v = *prior
+			s[i].v.netValue = nil
+		}
+		return removed
 	}
 	m := c.collection(s, x.List)
 	if m.borrowed || m.start != 0 {
@@ -471,7 +565,7 @@ func (c *checker) rows(s scope, t *ir.LetStmt) binding {
 		rows[i] = c.collection(s, elem)
 		rows[i].borrowed = true
 	}
-	return binding{t.Name, value{rows: &rows}}
+	return binding{t.Name, value{rows: &rows, shape: newShape()}}
 }
 
 func (c *checker) row(s scope, x *ir.IndexExpr) (int, int) {
@@ -498,14 +592,13 @@ func (c *checker) growRow(s scope, x *ir.IndexExpr, elem ir.Expr) {
 	rows := *s[slot].v.rows
 	m := rows[index]
 	c.charge(len(s) + len(rows) + len(m.cells))
-	for _, b := range s {
-		if b.v.mem != nil && b.v.mem.storage == m.storage {
-			c.stop("append with a live row alias")
-		}
+	c.exclusiveMatrix(s, slot, []int{index})
+	if m.sharedRow || m.cells == nil {
+		c.stop("append to shared list row")
 	}
 	next := &storage{cells: maps.Clone(m.cells), borrowed: true}
 	next.cells[m.end] = c.eval(s, elem)
 	updated := slices.Clone(rows)
 	updated[index] = view{next, 0, m.end + 1}
-	s[slot].v.rows = &updated
+	s[slot].v = value{rows: &updated, shape: newShape()}
 }

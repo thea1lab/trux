@@ -95,7 +95,7 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 		if maxBytes.lo < 0 {
 			c.stop("net.read maxBytes must be non-negative")
 		}
-		return emptyOnFailure(s, value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
+		return emptyOnFailure(s, value{dynamic: &dynamicList{element: ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
 	case types.NetCallReadString:
 		c.checkNetHandle(s, x.Args[0], "conn")
 		maxBytes := c.eval(s, x.Args[1])
@@ -125,7 +125,7 @@ func (c *checker) netRead(s scope, x *ir.NetCallExpr) (value, value, bool) {
 		if maxBytes.lo < 0 {
 			c.stop("net.udpRecv maxBytes must be non-negative")
 		}
-		return emptyOnFailure(s, value{dynamic: &dynamicList{ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
+		return emptyOnFailure(s, value{dynamic: &dynamicList{element: ast.Uint8Type}, lo: 0, hi: maxBytes.hi})
 	case types.NetCallHTTPGet:
 		c.eval(s, x.Args[0])
 		return value{netKind: "response"}, value{hi: 1}, true

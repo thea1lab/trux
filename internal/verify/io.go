@@ -28,7 +28,10 @@ func (c *checker) readInput(s scope, e ir.Expr) (value, value, bool) {
 		if !x.Checked {
 			c.stop("use io.tryReadInt to handle invalid input")
 		}
-		result = c.domain(ast.IntType, 0)
+		// A checked input can be used as an index repeatedly. Each read
+		// introduces a distinct integer, even across calls and iterations.
+		c.fieldID++
+		result = c.domain(ast.IntType, len(c.fn.Params)+c.fieldID)
 	case *ir.ReadPPMExpr:
 		if x.Width == nil {
 			c.stop("use image.readPpmSized with known dimensions")
@@ -88,12 +91,29 @@ func (c *checker) outputPath(s scope, e ir.Expr) {
 	}
 }
 
-// Input-dependent lists have no aliases. Track length on the binding so
-// guards can refine it. Reads return arbitrary values of the element type.
-type dynamicList struct{ element ast.Type }
+// Each version of a dynamic list has its own identity. Length guards and
+// repeated reads refer to that version only. Dynamic lists have no aliases.
+type dynamicList struct {
+	element    ast.Type
+	appendedTo *value // old length is the new last index
+}
+
+func (c *checker) changeDynamic(s scope, slot int) {
+	if slot < len(c.fn.Params) && !c.fn.Params[slot].Mutable {
+		c.stop("cannot mutate borrowed collection")
+	}
+	v := &s[slot].v
+	if v.shape != nil {
+		c.stop("unsupported jagged resize")
+	}
+	v.dynamic = &dynamicList{element: v.dynamic.element}
+	v.stores = nil
+	v.source = 0
+	v.netValue = nil
+}
 
 func (c *checker) unknownList(elem ast.Type) value {
-	return value{dynamic: &dynamicList{elem}, hi: math.MaxInt64}
+	return value{dynamic: &dynamicList{element: elem}, hi: math.MaxInt64}
 }
 
 func dynamicSlot(s scope, e ir.Expr) int {
@@ -105,24 +125,27 @@ func dynamicSlot(s scope, e ir.Expr) int {
 	return -1
 }
 
+func (list value) containsIndex(index value) bool {
+	if index.lo < 0 {
+		return false
+	}
+	if index.hi < list.lo || index.rangeOf == list.dynamic {
+		return true
+	}
+	prior := list.dynamic.appendedTo
+	return prior != nil && index.rangeOf == prior.dynamic
+}
+
 func (c *checker) dynamicRead(s scope, slot int, e ir.Expr) value {
 	list := s[slot].v
-	index := c.eval(s, e)
+	index := c.dynamicIndex(s, list, c.eval(s, e))
 	if index.lo < 0 {
 		c.stop("negative index possible")
 	}
-	if index.hi >= list.lo {
-		// An index from range and its nonnegative predecessors are within
-		// the very list that supplied the index. Arithmetic must still fit.
-		if diff, ok := e.(*ir.BinaryExpr); ok && diff.Operator == "-" && c.eval(s, diff.Right).lo >= 0 {
-			e = diff.Left
-		}
-		id, ok := e.(*ir.IdentExpr)
-		if !ok || s.find(id.Name) < 0 || s[s.find(id.Name)].v.rangeOf != list.dynamic {
-			c.stop("cannot prove input collection bounds")
-		}
+	if !list.containsIndex(index) {
+		c.stop("cannot prove input collection bounds (need index < len(collection))")
 	}
-	return c.domain(list.dynamic.element, 0)
+	return c.dynamicElement(list, index)
 }
 
 func (c *checker) dynamicRange(s scope, slot int, t *ir.ForRangeStmt) bool {
@@ -163,13 +186,15 @@ func (c *checker) dynamicRange(s scope, slot int, t *ir.ForRangeStmt) bool {
 		}
 	}
 	examine(t.Body)
+	c.fieldID++
+	index := value{hi: list.hi - 1, rangeOf: list.dynamic, source: len(c.fn.Params) + c.fieldID}
 	for j, b := range t.Bindings {
-		v := value{hi: list.hi - 1, rangeOf: list.dynamic}
+		v := index
 		if j == len(t.Bindings)-1 {
 			if _, ok := list.dynamic.element.(*ast.MapType); ok {
 				v = value{dict: &dictionary{size: value{hi: math.MaxInt64}, element: c.domain(ast.StringType, 0)}}
 			} else {
-				v = c.domain(list.dynamic.element, 0)
+				v = c.dynamicElement(list, index)
 			}
 		}
 		body = append(body, binding{b.Name, v})

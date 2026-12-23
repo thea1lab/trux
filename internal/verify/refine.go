@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"slices"
+
 	"github.com/claudioscheer/trux/internal/ast"
 	"github.com/claudioscheer/trux/internal/ir"
 )
@@ -35,11 +37,17 @@ func (c *checker) refine(s scope, e ir.Expr, want bool) bool {
 			return c.refine(s, x.Left, want) && c.refine(s, x.Right, want)
 		}
 		if op == "||" && want {
-			if c.eval(s, x.Left).hi == 0 {
+			left := c.eval(s, x.Left)
+			if left.hi == 0 {
 				return c.refine(s, x.Right, true)
 			}
-			if c.eval(s, x.Right).hi == 0 {
-				return c.refine(s, x.Left, true)
+			// The right side can index a row guarded by the left side.
+			if left.lo == 0 {
+				c.charge(len(s))
+				right := slices.Clone(s)
+				if !c.refine(right, x.Left, false) || c.eval(right, x.Right).hi == 0 {
+					return c.refine(s, x.Left, true)
+				}
 			}
 		}
 		if x.Left.Type() == ast.StringType {
@@ -55,7 +63,10 @@ func (c *checker) refine(s scope, e ir.Expr, want bool) bool {
 		if compare(op, a, b).hi == 0 {
 			return false
 		}
-		return narrow(s, x.Left, op, b) && narrow(s, x.Right, reverse[op], a) && c.narrowStringCell(s, x.Left, op, b) && c.narrowStringCell(s, x.Right, reverse[op], a)
+		return c.narrowRowLength(s, x.Left, op, b) &&
+			c.narrowRowLength(s, x.Right, reverse[op], a) &&
+			narrow(s, x.Left, op, b) && narrow(s, x.Right, reverse[op], a) &&
+			c.narrowStringCell(s, x.Left, op, b) && c.narrowStringCell(s, x.Right, reverse[op], a)
 	}
 	return true
 }
@@ -85,7 +96,10 @@ func narrow(s scope, e ir.Expr, op string, b value) bool {
 	if i < 0 {
 		return false
 	}
-	a := &s[i].v
+	return narrowValue(s, &s[i].v, id.Type(), op, b)
+}
+
+func narrowValue(s scope, a *value, typ ast.Type, op string, b value) bool {
 	if compare(op, *a, b).hi == 0 {
 		return false
 	}
@@ -105,12 +119,18 @@ func narrow(s scope, e ir.Expr, op string, b value) bool {
 		}
 	case "<":
 		a.hi = min(a.hi, b.hi-1)
+		if b.lengthOf != nil && typ == ast.IntType {
+			a.rangeOf = b.lengthOf
+		}
 	case "<=":
 		a.hi = min(a.hi, b.hi)
 	case ">":
 		a.lo = max(a.lo, b.lo+1)
 	case ">=":
 		a.lo = max(a.lo, b.lo)
+		if b.lengthOf != nil && typ == ast.IntType {
+			a.atOrPast = b.lengthOf
+		}
 	}
 	if a.excludesZero {
 		if a.lo == 0 {

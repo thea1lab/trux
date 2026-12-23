@@ -8,7 +8,6 @@ type Queue struct {
 // A `mut` list parameter can grow the caller's list.
 // The call site stays ordinary: `push(items, 2)`, not `push(mut items, 2)`.
 func push(mut xs list[int], value int) int
-  requires len(xs) <= 32
   ensures result == len(xs) + 1
 {
   append(xs, value)
@@ -17,7 +16,6 @@ func push(mut xs list[int], value int) int
 
 // Dynamic string data appended through a `mut` list stays valid for the caller.
 func addGreeting(mut words list[string], name string) int
-  requires len(words) <= 32
   requires len(name) <= 1024
   ensures result == len(words) + 1
 {
@@ -37,7 +35,6 @@ func setMiddle(mut xs [3]int, value int) int
 // If the slice came from an array, the array observes the write too.
 func setFirst(mut xs []int, value int) int
   requires len(xs) >= 1
-  requires len(xs) <= 32
   ensures result == value
 {
   xs[0] = value

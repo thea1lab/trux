@@ -72,6 +72,38 @@ Every loaded function needs a proven postcondition, including unused helpers, im
 
 Run `trux fmt file.tx` to fix a reported formatting difference. Use `trux fmt --check file.tx` for a read-only check. A failed build leaves the previous executable in place.
 
+## Verify a collection index
+
+You can prove indexed reads and writes on a list or slice of scalar values without declaring a maximum length. The caller must prove both bounds because Trux uses signed indices. The postcondition checks that the function returns the element at that index.
+
+{{< include "examples/verified_index.tx:3:8" "trux" >}}
+
+If the caller accepts any integer, it can return early when `i < 0` or `i >= len(values)`. On the remaining path Trux can prove the call to `at`. A check against another list's length does not establish this bound. After removing an element, check the index against the new length.
+
+For a mutable parameter, the postcondition refers to the collection on entry. In `replace`, the postcondition checks the value we return. The assertion checks the new value in the list.
+
+{{< include "examples/verified_index.tx:23:31" "trux" >}}
+
+Use one leading `mut` parameter. An indexed write preserves the length. For `pop`, prove the list is nonempty. For `remove`, prove the index is valid. When a function appends, Trux also checks growth with the caller's storage. The verifier models list storage up to 2³⁰ elements, so an external list of unknown size may need a guard before it can grow.
+
+A fixed-size array can also take an index that the caller chooses at runtime. Trux checks the write for every valid index. If we read `xs[i]` again, we get the value we just stored. A later write to `xs[j]` can change that result unless we can prove the indices are different.
+
+{{< include "examples/verified_index.tx:33:39" "trux" >}}
+
+For a nested array, prove each index in order. In a `[2][3]int` grid, the valid rows are 0 and 1. The valid columns are 0, 1 and 2. The first clause makes it safe to evaluate `len(grid[row])` in the second clause.
+
+{{< include "examples/verified_index.tx:41:48" "trux" >}}
+
+Trux tracks the coordinates together. A later write to `grid[row][0]` leaves `grid[row][1]` unchanged, even when the row is unknown. If a live view can refer to a row being changed, the verifier can reject the write. These rules cover fixed arrays with scalar elements.
+
+In a jagged collection, each row has its own length. Check the column against `len(rows[row])`. With row lengths 1, 2 and 0, column 1 is valid only in the second row. The empty row has no valid column.
+
+{{< include "examples/verified_index.tx:50:57" "trux" >}}
+
+The same checks work for `[][]int`, `list[[]int]` and `[]list[int]`. Neither dimension needs a fixed upper bound. Writing a cell preserves the row length. After replacing a row, check its length again. Use independent rows because a write through a shared list or live row view can prevent a proof.
+
+Run `./bin/trux verify examples/verified_index.tx` to check the complete example. Change the upper bound to `i <= len(values)` and the proof fails because `values[len(values)]` is past the end.
+
 ## Prove a loop
 
 {{< include "examples/projects/verified_loops/main.tx" "trux" >}}

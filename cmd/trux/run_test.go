@@ -748,6 +748,10 @@ func TestRunFileCompilesAndExecutesCollectionExamples(t *testing.T) {
 			want: "19 22\n43 50\n19 22\n43 50\n",
 		},
 		{
+			path: "../../examples/verified_index.tx",
+			want: "",
+		},
+		{
 			path: "../../examples/jagged_lists.tx",
 			want: "3 3 1\n12 12 6\n",
 		},

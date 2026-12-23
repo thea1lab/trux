@@ -33,7 +33,7 @@ func (c *checker) nestedValue(s scope, e ir.Expr) value {
 		return (*obj.fields)[x.Field]
 	case *ir.ListLiteral:
 		for _, elem := range x.Elements {
-			if _, fresh := elem.(*ir.MakeExpr); !fresh || !intSlice(elem.Type()) {
+			if _, fresh := elem.(*ir.MakeExpr); !fresh || !jagged(x.Type()) {
 				c.stop("expected a freshly allocated slice row")
 			}
 			row := c.collection(s, elem)
@@ -46,12 +46,21 @@ func (c *checker) nestedValue(s scope, e ir.Expr) value {
 			if _, ok := elem.(*ir.ArrayLiteral); !ok {
 				c.stop("expected fresh array rows")
 			}
+			if fixedMatrix(elem.Type()) {
+				inner := c.nestedValue(s, elem)
+				rows = append(rows, (*inner.rows)...)
+				continue
+			}
 			row := c.collection(s, elem)
 			row.borrowed = true
 			rows = append(rows, row)
 		}
 	case *ir.MakeExpr:
-		if row, ok := x.Type().(*ast.SliceType); ok && intList(row.Elem) {
+		t, ok := x.Type().(*ast.SliceType)
+		if !ok {
+			c.stop("expected nested slice")
+		}
+		if _, list := t.Elem.(*ast.ListType); list {
 			n := c.eval(s, x.Len)
 			if n.lo != n.hi || n.lo < 0 || n.lo > int64(c.limit-c.Work) {
 				c.stop("unknown list row count")
@@ -62,10 +71,6 @@ func (c *checker) nestedValue(s scope, e ir.Expr) value {
 				rows[i] = view{&storage{borrowed: true}, 0, 0}
 			}
 			break
-		}
-		t, ok := x.Type().(*ast.SliceType)
-		if !ok {
-			c.stop("expected nested slice")
 		}
 		if _, ok := t.Elem.(*ast.SliceType); !ok {
 			c.stop("expected slice rows")
@@ -89,11 +94,21 @@ func (c *checker) nestedValue(s scope, e ir.Expr) value {
 	default:
 		c.stop("unsupported nested source")
 	}
+	if jagged(e.Type()) {
+		return value{rows: &rows, shape: newShape()}
+	}
 	return value{rows: &rows}
 }
 
 func (c *checker) nestedWrite(s scope, t *ir.IndexAssignStmt) {
 	x := t.Target
+	if r, ok := x.Collection.(*ir.IndexExpr); ok && (fixedMatrix(r.Collection.Type()) || jagged(r.Collection.Type())) {
+		if collectionType(x.Type()) {
+			c.stop("unsupported array row replacement")
+		}
+		c.matrixWrite(s, t)
+		return
+	}
 	row, cell := x, false
 	if r, ok := x.Collection.(*ir.IndexExpr); ok {
 		row = r
@@ -133,8 +148,12 @@ func (c *checker) nestedWrite(s scope, t *ir.IndexAssignStmt) {
 		next = view{&storage{cells: maps.Clone(old.cells), borrowed: true}, old.start, old.end}
 		next.cells[lo] = c.eval(s, t.Value)
 	} else {
-		if intList(t.Value.Type()) {
+		if _, fresh := t.Value.(*ir.ListLiteral); fresh && slot >= len(c.fn.Params) {
+			next = c.collection(s, t.Value)
+			next.borrowed = true
+		} else if intList(t.Value.Type()) {
 			next = *c.publishList(s, t.Value).mem
+			next.sharedRow = true
 		} else {
 			next = c.takeRow(s, t.Value)
 		}
@@ -142,21 +161,37 @@ func (c *checker) nestedWrite(s scope, t *ir.IndexAssignStmt) {
 	updated := slices.Clone(rows)
 	updated[idx] = next
 	s[slot].v.rows = &updated
+	if jagged(row.Collection.Type()) {
+		s[slot].v.shape = newShape()
+		s[slot].v.stores = nil
+	}
 }
 
 func (c *checker) matrixDomain(t *ast.ArrayType) value {
-	row, ok := t.Elem.(*ast.ArrayType)
-	if !ok || row.Elem != ast.IntType {
-		c.stop("expected integer matrix field")
+	count := 1
+	row := t
+	for fixedMatrix(row) {
+		if row.Length > c.limit/count {
+			c.stop("matrix exceeds work limit")
+		}
+		count *= row.Length
+		row = row.Elem.(*ast.ArrayType)
 	}
-	c.charge(t.Length)
-	rows := make([]view, t.Length)
+	if row == t || !scalarElement(row.Elem) {
+		c.stop("expected fixed scalar array rows")
+	}
+	// Check by division before multiplying dimensions or allocating cells.
+	c.charge(count)
+	if row.Length > (c.limit-c.Work)/count {
+		c.stop("matrix exceeds work limit")
+	}
+	c.charge(count * row.Length)
+	rows := make([]view, count)
 	for i := range rows {
-		c.charge(row.Length)
-		cells := map[int]value{}
+		cells := make(map[int]value, row.Length)
 		for j := range row.Length {
 			c.fieldID++
-			cells[j] = c.domain(ast.IntType, len(c.fn.Params)+c.fieldID)
+			cells[j] = c.domain(row.Elem, len(c.fn.Params)+c.fieldID)
 		}
 		rows[i] = view{&storage{cells: cells, borrowed: true}, 0, row.Length}
 	}
@@ -165,29 +200,16 @@ func (c *checker) matrixDomain(t *ast.ArrayType) value {
 
 // Narrow one row on a copy so that assumptions stay local to this path.
 func (c *checker) constrainRow(s scope, x *ir.IndexExpr, lo, hi value) bool {
-	field, ok := x.Collection.(*ir.FieldExpr)
-	if !ok {
+	if !fixedMatrix(x.Collection.Type()) {
 		return true
 	}
-	id, ok := field.Object.(*ir.IdentExpr)
-	if !ok {
+	a := c.matrixAccess(s, x)
+	if len(a.rows) != 1 {
 		return true
 	}
-	slot := s.find(id.Name)
-	if slot < 0 || s[slot].v.fields == nil {
-		return true
-	}
-	fields := maps.Clone(*s[slot].v.fields)
-	old := fields[field.Field].rows
-	if old == nil {
-		return true
-	}
-	k := c.eval(s, x.Index)
-	if k.lo != k.hi || k.lo < 0 || k.hi >= int64(len(*old)) {
-		return true
-	}
-	rows := slices.Clone(*old)
-	cells := maps.Clone(rows[k.lo].cells)
+	k := a.rows[0]
+	rows := slices.Clone(*a.matrix.rows)
+	cells := maps.Clone(rows[k].cells)
 	c.charge(len(rows) + len(cells))
 	for i, v := range cells {
 		v.lo = max(v.lo, lo.lo)
@@ -197,9 +219,23 @@ func (c *checker) constrainRow(s scope, x *ir.IndexExpr, lo, hi value) bool {
 		}
 		cells[i] = v
 	}
-	rows[k.lo].storage = &storage{cells: cells, borrowed: true}
-	fields[field.Field] = value{rows: &rows}
-	s[slot].v.fields = &fields
+	rows[k].storage = &storage{cells: cells, borrowed: true}
+	switch root := a.root.(type) {
+	case *ir.IdentExpr:
+		s[s.find(root.Name)].v = value{rows: &rows}
+	case *ir.FieldExpr:
+		id, ok := root.Object.(*ir.IdentExpr)
+		if !ok {
+			return true
+		}
+		slot := s.find(id.Name)
+		if slot < 0 || s[slot].v.fields == nil {
+			return true
+		}
+		fields := maps.Clone(*s[slot].v.fields)
+		fields[root.Field] = value{rows: &rows}
+		s[slot].v.fields = &fields
+	}
 	return true
 }
 

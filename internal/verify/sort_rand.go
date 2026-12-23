@@ -21,9 +21,7 @@ func (c *checker) inspectSeqLen(s scope, arg ir.Expr) (int64, int64) {
 
 func (c *checker) permuteCollection(s scope, target ir.Expr) {
 	if slot := dynamicSlot(s, target); slot >= 0 {
-		if slot < len(c.fn.Params) && !c.fn.Params[slot].Mutable {
-			c.stop("cannot mutate borrowed collection")
-		}
+		c.changeDynamic(s, slot)
 		return
 	}
 	m := c.collection(s, target)

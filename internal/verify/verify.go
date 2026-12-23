@@ -858,6 +858,7 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 			return g.elem
 		}
 		if slot := dynamicSlot(s, x.Collection); slot >= 0 {
+			c.Pos = x.Pos
 			return c.dynamicRead(s, slot, x.Index)
 		}
 		if x.Collection.Type() == ast.StringType {
@@ -891,7 +892,19 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		}
 		if slot := dynamicSlot(s, x.Value); slot >= 0 {
 			v := s[slot].v
-			return value{lo: v.lo, hi: v.hi}
+			return c.dynamicLength(v)
+		}
+		if row, ok := x.Value.(*ir.IndexExpr); ok && jagged(row.Collection.Type()) {
+			_, _, n := c.jaggedRow(s, row)
+			return n
+		}
+		if row, ok := x.Value.(*ir.IndexExpr); ok && fixedMatrix(row.Collection.Type()) {
+			c.matrixAccess(s, row)
+			return point(int64(row.Type().(*ast.ArrayType).Length))
+		}
+		if fixedMatrix(x.Value.Type()) {
+			c.nestedValue(s, x.Value)
+			return point(int64(x.Value.Type().(*ast.ArrayType).Length))
 		}
 		if nested(x.Value.Type()) {
 			v := c.nestedValue(s, x.Value)
@@ -911,6 +924,9 @@ func (c *checker) eval(s scope, e ir.Expr) value {
 		return point(int64(m.end - m.start))
 	case *ir.CapExpr:
 		if slot := dynamicSlot(s, x.Value); slot >= 0 {
+			if s[slot].v.symbolicList {
+				return value{lo: s[slot].v.lo, hi: math.MaxInt64}
+			}
 			return value{lo: s[slot].v.lo, hi: 1 << 30}
 		}
 		m := c.collection(s, x.Value)
@@ -1035,6 +1051,13 @@ func (c *checker) math(s scope, op string, a, b value) value {
 	if problem != "" {
 		c.violation(s, problem)
 	}
+	// A nonnegative predecessor is still below the same upper bound.
+	if op == "-" && b.lo >= 0 {
+		v.rangeOf = a.rangeOf
+		if a.lengthOf != nil && b.lo > 0 {
+			v.rangeOf = a.lengthOf
+		}
+	}
 	return c.identify(v, op, a, b)
 }
 
@@ -1108,6 +1131,8 @@ func (c *checker) directCall(s scope, x *ir.CallExpr, values []value) value {
 	for i, a := range x.Args {
 		if values != nil {
 			args[i] = binding{f.Params[i].Name, values[i]}
+		} else if slot := dynamicSlot(s, a); slot >= 0 {
+			args[i] = binding{f.Params[i].Name, s[slot].v}
 		} else if g := c.readGrid(s, a, false); g != nil && tables(f) {
 			args[i] = binding{f.Params[i].Name, value{grid: &grid{op: "table", w: g.length(), h: 1, elem: g.elem}}}
 		} else {

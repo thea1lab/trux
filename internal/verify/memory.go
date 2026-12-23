@@ -7,6 +7,14 @@ import (
 	"github.com/claudioscheer/trux/internal/ir"
 )
 
+// Stores form an immutable history. Branches and entry snapshots can share
+// its tail. A store changes the contents, but preserves length proofs.
+type indexedStore struct {
+	index, item value
+	axes        []value // coordinates of a nested collection
+	previous    *indexedStore
+}
+
 // A view belongs to one local backing allocation. A write creates a new
 // version and retargets every alias in the current path. Branches never
 // mutate storage that another branch might still read. No collection may
@@ -15,7 +23,9 @@ import (
 // cheap to reason about while charging for each inspected element.
 type storage struct {
 	cells        map[int]value
+	stores       *indexedStore // absolute indices in this version of the backing storage
 	borrowed     bool
+	sharedRow    bool     // a published list may occur in several containers
 	fieldSource  *storage // backing version of a borrowed field view
 	capLo, capHi int64
 }
@@ -136,13 +146,12 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 			}
 			return *v.mem
 		}
-		if _, ok := x.Collection.(*ir.FieldExpr); ok {
-			rows := c.nestedValue(s, x.Collection).rows
-			i := c.eval(s, x.Index)
-			if i.lo != i.hi || i.lo < 0 || i.hi >= int64(len(*rows)) {
+		if fixedMatrix(x.Collection.Type()) {
+			a := c.matrixAccess(s, x)
+			if len(a.rows) != 1 {
 				c.stop("unproved matrix row index")
 			}
-			return (*rows)[i.lo]
+			return (*a.matrix.rows)[a.rows[0]]
 		}
 		slot, index := c.row(s, x)
 		m := (*s[slot].v.rows)[index]
@@ -188,68 +197,109 @@ func (c *checker) collection(s scope, e ir.Expr) view {
 }
 
 func (c *checker) index(s scope, x *ir.IndexExpr) (view, int, int) {
+	m, index := c.checkedIndex(s, x)
+	return m, int(index.lo), int(index.hi)
+}
+
+// Check bounds relative to the view, then use absolute indices so that
+// a write through a slice is visible through the array and other views.
+func (c *checker) checkedIndex(s scope, x *ir.IndexExpr) (view, value) {
 	m := c.collection(s, x.Collection)
-	i := c.eval(s, x.Index)
-	if i.lo < 0 || i.hi >= int64(m.end-m.start) {
+	index := c.eval(s, x.Index)
+	if index.lo < 0 || index.hi >= int64(m.end-m.start) {
 		c.Pos = x.Pos
 		c.stop("cannot prove index within collection bounds")
 	}
-	return m, m.start + int(i.lo), m.start + int(i.hi)
+	if m.start != 0 {
+		index = c.math(s, "+", index, point(int64(m.start)))
+	}
+	return m, index
 }
 
 func (c *checker) read(s scope, x *ir.IndexExpr) value {
-	m, lo, hi := c.index(s, x)
+	if row, ok := x.Collection.(*ir.IndexExpr); ok && (fixedMatrix(row.Collection.Type()) || jagged(row.Collection.Type())) {
+		return c.matrixRead(c.matrixAccess(s, x))
+	}
+	m, index := c.checkedIndex(s, x)
+	return c.readAt(s, x, m, index)
+}
+
+func (c *checker) readAt(s scope, x *ir.IndexExpr, m view, index value) value {
+	lo, hi := int(index.lo), int(index.hi)
+	if lo == hi {
+		return m.cells[lo]
+	}
+	// Never look through a possibly overlapping, more recent store.
+	for store := m.stores; store != nil; store = store.previous {
+		c.charge(1)
+		if index.same(store.index) {
+			return store.item
+		}
+		if compare("!=", index, store.index).lo != 1 {
+			break
+		}
+	}
 	c.charge(hi - lo + 1)
 	v := m.cells[lo]
 	for i := lo + 1; i <= hi; i++ {
 		v = join(v, m.cells[i])
 	}
-	if lo != hi {
-		if f, ok := x.Collection.(*ir.FieldExpr); ok {
-			idx := c.eval(s, x.Index)
-			if idx.source != 0 {
-				if c.nodeValue(s, f.Object) != nil {
-					return c.identify(v, "index", value{mem: c.fieldValue(s, f).mem}, idx)
-				}
-				return c.identify(v, "index", value{mem: (*s[c.fieldSlot(s, f.Object)].v.fields)[f.Field].mem}, idx)
+	if index.source != 0 {
+		var backing *view
+		switch obj := x.Collection.(type) {
+		case *ir.IdentExpr:
+			backing = s[s.find(obj.Name)].v.mem
+		case *ir.FieldExpr:
+			if c.nodeValue(s, obj.Object) != nil {
+				backing = c.fieldValue(s, obj).mem
+			} else {
+				backing = (*s[c.fieldSlot(s, obj.Object)].v.fields)[obj.Field].mem
 			}
 		}
-		if id, ok := x.Collection.(*ir.IdentExpr); ok {
-			if index, ok := x.Index.(*ir.IdentExpr); ok {
-				idx := s[s.find(index.Name)].v
-				if idx.source != 0 {
-					return c.identify(v, "index", value{mem: s[s.find(id.Name)].v.mem}, idx)
-				}
-			}
+		if backing != nil {
+			return c.identify(v, "index", value{mem: backing}, index)
 		}
 	}
 	return v
 }
 
 func (c *checker) write(s scope, t *ir.IndexAssignStmt) {
+	if slot := dynamicSlot(s, t.Target.Collection); slot >= 0 {
+		c.dynamicWrite(s, slot, t)
+		return
+	}
 	if f, ok := t.Target.Collection.(*ir.FieldExpr); ok {
 		if obj := c.nodeValue(s, f.Object); obj != nil {
 			c.writeGraphCell(s, obj, f, t)
 			return
 		}
 	}
-	m, lo, hi := c.index(s, t.Target)
+	m, index := c.checkedIndex(s, t.Target)
 	if m.borrowed {
 		c.stop("write to borrowed input")
-	}
-	if lo != hi {
-		c.stop("ambiguous write index")
 	}
 	v := c.eval(s, t.Value)
 	if t.Operator != "" {
 		if t.Value.Type() != ast.IntType {
 			c.stop("expected integer update")
 		}
-		v = c.math(s, t.Operator, m.cells[lo], v)
+		v = c.math(s, t.Operator, c.readAt(s, t.Target, m, index), v)
 	}
-	c.charge(len(m.cells) + len(s))
-	updated := &storage{cells: maps.Clone(m.cells)}
-	updated.cells[lo] = v
+	lo, hi := int(index.lo), int(index.hi)
+	c.charge(len(m.cells) + len(s) + hi - lo)
+	updated := &storage{cells: maps.Clone(m.cells), capLo: m.capLo, capHi: m.capHi}
+	if lo == hi {
+		updated.cells[lo] = v
+	} else {
+		// Consumers such as range and allBetween inspect individual cells.
+		// Any candidate may still hold its old value.
+		for i := lo; i <= hi; i++ {
+			updated.cells[i] = join(m.cells[i], v)
+		}
+	}
+	if lo != hi || m.stores != nil {
+		updated.stores = &indexedStore{index: index, item: v, previous: m.stores}
+	}
 	for i, b := range s {
 		if old := b.v.mem; old != nil && old.storage == m.storage {
 			s[i].v.mem = &view{updated, old.start, old.end}
@@ -261,7 +311,11 @@ func join(a, b value) value {
 	if a == b {
 		return a
 	}
-	return value{lo: min(a.lo, b.lo), hi: max(a.hi, b.hi)}
+	v := value{lo: min(a.lo, b.lo), hi: max(a.hi, b.hi)}
+	if a.rangeOf == b.rangeOf {
+		v.rangeOf = a.rangeOf
+	}
+	return v
 }
 
 func (c *checker) merge(s, yes, no scope) {
@@ -277,11 +331,23 @@ func (c *checker) merge(s, yes, no scope) {
 		if a.grid != b.grid || a.pending != b.pending || a.device != b.device {
 			c.stop("conditional grid change")
 		}
+		if a.shape != nil || b.shape != nil {
+			c.mergeJagged(&s[i].v, a, b)
+			continue
+		}
 		if a.dynamic != nil || b.dynamic != nil {
-			if a.dynamic != b.dynamic {
-				c.stop("conditional collection identity")
+			version := a.dynamic
+			stores := a.stores
+			source := a.source
+			if a.dynamic != b.dynamic || a.stores != b.stores {
+				if a.dynamic == nil || b.dynamic == nil || a.dynamic.element != b.dynamic.element {
+					c.stop("conditional collection identity")
+				}
+				version = &dynamicList{element: a.dynamic.element}
+				stores = nil
+				source = 0
 			}
-			s[i].v = value{dynamic: a.dynamic, lo: min(a.lo, b.lo), hi: max(a.hi, b.hi)}
+			s[i].v = value{dynamic: version, stores: stores, source: source, symbolicList: a.symbolicList && b.symbolicList, lo: min(a.lo, b.lo), hi: max(a.hi, b.hi)}
 			continue
 		}
 		// A failed open and a successful close both leave no usable handle.
